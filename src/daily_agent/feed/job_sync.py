@@ -1,0 +1,166 @@
+"""Find jobs and score them, on the Mac (#192).
+
+``JobSync.run_once`` is one pass of the jobs inbox's background work, run in
+the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
+
+1. **Find.** Each ``JobSource`` whose ``interval`` has passed is asked for
+   jobs since its last good check; what it returns is stored with
+   ``JobPostings.add`` (duplicates are dropped there). How each check went is
+   recorded in ``job_sources``. A source that fails is recorded and skipped;
+   it never stops the others or the scoring.
+2. **Score.** Up to ``per_run`` new postings are claimed and Claude scores
+   each against the job profile and the current resume
+   (``agents/job_matcher.py``). Below ``min_score`` a job is skipped (it
+   stays under Skipped). A company on the profile's skip list is skipped
+   without asking Claude. Nothing is scored while there's neither a profile
+   nor a resume to score against.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import date, datetime
+from pathlib import Path
+
+from ..agents.job_matcher import Match, MatchRequest
+from .job_postings import JobPostings, JobSource, Posting, PostingError
+from .job_profile import JobProfile, Profile
+from .resume import Resumes
+from .story_queue import SyncReport, first_line, now_utc
+
+_LOG = logging.getLogger(__name__)
+
+PER_RUN = 3
+
+Scorer = Callable[[MatchRequest], Awaitable[Match]]
+
+
+class JobSync:
+    """Finds jobs from the sources that are due, then scores new ones."""
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        sources: Sequence[JobSource],
+        score: Scorer,
+        *,
+        today: Callable[[], date],
+        min_score: int = 60,
+        per_run: int = PER_RUN,
+        clock: Callable[[], datetime] = now_utc,
+    ) -> None:
+        self.postings = JobPostings(db_path)
+        self.profiles = JobProfile(db_path)
+        self.resumes = Resumes(db_path)
+        self.sources = list(sources)
+        self.score = score
+        self.today = today
+        self.min_score = min_score
+        self.per_run = max(1, per_run)
+        self.clock = clock
+
+    async def run_once(self, *, limit: int | None = None) -> SyncReport:
+        """Check the sources that are due, then score up to ``limit`` (default
+        ``per_run``) new postings. ``checked`` counts sources checked,
+        ``queued`` new postings, ``written`` jobs scored, ``remaining`` jobs
+        still waiting for a score."""
+        report = await self.find()
+        scored = await self.score_new(limit=limit or self.per_run)
+        report.written += scored.written
+        report.failed += scored.failed
+        report.remaining = scored.remaining
+        report.errors.extend(scored.errors)
+        return report
+
+    async def find(self, *, force: bool = False) -> SyncReport:
+        """Ask each source that's due (every source, with ``force``)."""
+        report = SyncReport()
+        for source in self.sources:
+            started = self.clock()
+            state = self.postings.source_state(source.name)
+            if (
+                not force
+                and state is not None
+                and not state.due(source.interval, started)
+            ):
+                continue
+            report.checked += 1
+            try:
+                found = await source.find(since=state.last_ok_at if state else None)
+            except Exception as exc:  # noqa: BLE001 - recorded; others go on
+                error = first_line(exc)
+                self.postings.record_check(source.name, now=started, error=error)
+                report.errors.append(f"{source.name}: {error}")
+                _LOG.warning("Job source %s: %s", source.name, exc)
+                continue
+            added = 0
+            for new in found:
+                try:
+                    if self.postings.add(new, now=self.clock()) is not None:
+                        added += 1
+                except Exception as exc:  # noqa: BLE001 - one bad posting, not the source
+                    title = getattr(new, "title", "?")
+                    report.errors.append(f"{source.name}: {title!r}: {first_line(exc)}")
+            self.postings.record_check(source.name, now=started, found=added)
+            report.queued += added
+        return report
+
+    def request_for(
+        self, posting: Posting, profile: Profile, resume: str
+    ) -> MatchRequest:
+        """What Claude is given to score ``posting``."""
+        return MatchRequest(
+            company=posting.company,
+            title=posting.title,
+            location=posting.location,
+            description=posting.description,
+            source=posting.source_label,
+            url=posting.url,
+            profile=profile.for_matcher(),
+            resume=resume,
+            today=self.today().isoformat(),
+        )
+
+    async def score_new(self, *, limit: int) -> SyncReport:
+        """Claim and score up to ``limit`` new postings."""
+        report = SyncReport()
+        profile = self.profiles.get()
+        current = self.resumes.current()
+        resume = current.text if current else ""
+        if profile.is_empty and not resume:
+            return report  # nothing to score against; /jobs asks for a profile
+        for posting in self.postings.claim_for_scoring(now=self.clock(), limit=limit):
+            if profile.skips(posting.company):
+                try:
+                    self.postings.skip(
+                        posting.id,
+                        f"{posting.company} is on your skip list",
+                        now=self.clock(),
+                    )
+                except PostingError:
+                    pass  # the reader moved it meanwhile; their call stands
+                continue
+            try:
+                match = await self.score(self.request_for(posting, profile, resume))
+            except Exception as exc:  # noqa: BLE001 - retried after CLAIM_TTL
+                error = first_line(exc)
+                self.postings.score_failed(posting.id, error, now=self.clock())
+                report.failed += 1
+                report.errors.append(
+                    f"score {posting.company} ({posting.title}): {error}"
+                )
+                _LOG.warning("Scoring job %s: %s", posting.id, exc)
+                continue
+            self.postings.score(
+                posting.id,
+                match.score,
+                match.reasons,
+                match.concerns,
+                verdict=match.verdict,
+                min_score=self.min_score,
+                now=self.clock(),
+            )
+            report.written += 1
+        report.remaining = self.postings.waiting_for_score(now=self.clock())
+        return report

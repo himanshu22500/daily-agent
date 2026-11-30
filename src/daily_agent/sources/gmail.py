@@ -13,6 +13,10 @@ those), messages from or to them since the last sync (the first sync looks
 back 120 days). Each message's plain text is kept, without the quoted reply
 below it.
 
+**Searching** (#192): ``Gmail.search`` runs a Gmail query (job alerts,
+application updates) and returns each message's text and HTML. Only the
+jobs inbox's sources call it, with queries for those senders.
+
 **Sending**: a plain-text email, in the same Gmail thread when it's a reply
 (``In-Reply-To``/``References`` from the last message), from the connected
 account.
@@ -26,6 +30,7 @@ import html
 import re
 import secrets
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid
@@ -141,8 +146,8 @@ def _b64(data: str) -> str:
     )
 
 
-def body_text(payload: dict) -> str:
-    """A message's plain text (from its HTML if it has no text part)."""
+def _bodies(payload: dict) -> tuple[list[str], list[str]]:
+    """A message's ``text/plain`` and ``text/html`` parts, decoded."""
     plain, rich = [], []
 
     def walk(part: dict) -> None:
@@ -156,6 +161,12 @@ def body_text(payload: dict) -> str:
             walk(child)
 
     walk(payload)
+    return plain, rich
+
+
+def body_text(payload: dict) -> str:
+    """A message's plain text (from its HTML if it has no text part)."""
+    plain, rich = _bodies(payload)
     if plain:
         return plain[0]
     if rich:
@@ -209,6 +220,38 @@ def parse_message(raw: dict, *, me: str, handles: set[str]) -> Incoming | None:
         author=head.get("from", ""),
         subject=head.get("subject", ""),
         ref=head.get("message-id", ""),
+    )
+
+
+@dataclass(frozen=True)
+class MailItem:
+    """One message from ``Gmail.search``: its plain text and, as sent, its
+    HTML (job alert parsers need the links in it)."""
+
+    id: str
+    thread_id: str
+    sender: str  # the From header, e.g. "LinkedIn <jobalerts-noreply@linkedin.com>"
+    subject: str
+    at: datetime
+    text: str
+    html: str
+
+
+def mail_item(raw: dict) -> MailItem:
+    """A Gmail API message (``format=full``) as a ``MailItem``."""
+    payload = raw.get("payload") or {}
+    head = _headers(payload)
+    plain, rich = _bodies(payload)
+    return MailItem(
+        id=raw["id"],
+        thread_id=raw.get("threadId", ""),
+        sender=head.get("from", ""),
+        subject=head.get("subject", ""),
+        at=datetime.fromtimestamp(
+            int(raw.get("internalDate", "0")) / 1000, timezone.utc
+        ),
+        text=body_text(payload) or html.unescape(raw.get("snippet", "")),
+        html=rich[0] if rich else "",
     )
 
 
@@ -310,6 +353,37 @@ class Gmail:
                 item = parse_message(raw, me=me, handles=wanted)
                 if item is not None:
                     found.append(item)
+        return found
+
+    async def search(
+        self, query: str, *, since: datetime | None = None, limit: int = 50
+    ) -> list[MailItem]:
+        """Messages matching a Gmail search (``query`` as typed in Gmail, e.g.
+        ``from:jobalerts-noreply@linkedin.com``), newest first: at most
+        ``limit``, and with ``since`` only those received after it. For the
+        job-alert and status-update readers (#192); read-only."""
+        if limit <= 0:
+            return []
+        q = query.strip()
+        if since is not None:
+            q = f"{q} after:{int(since.timestamp())}".strip()
+        ids: list[str] = []
+        page = ""
+        while len(ids) < limit:
+            params = {"q": q, "maxResults": min(limit - len(ids), 100)}
+            if page:
+                params["pageToken"] = page
+            listing = await self._call("GET", "/messages", params=params)
+            ids += [ref["id"] for ref in listing.get("messages") or []]
+            page = listing.get("nextPageToken") or ""
+            if not page:
+                break
+        found = []
+        for message_id in ids[:limit]:
+            raw = await self._call(
+                "GET", f"/messages/{message_id}", params={"format": "full"}
+            )
+            found.append(mail_item(raw))
         return found
 
     async def send(

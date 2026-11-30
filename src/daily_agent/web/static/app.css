@@ -1935,3 +1935,47 @@ html.reading .ai-fab { display: none; }
 .brief-text { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .brief-sources { margin: 10px 0 4px; font-size: 0.85rem; color: var(--muted); }
 .brief-sources a { color: var(--new); text-decoration: none; }
+
+/* Jobs inbox (#192) */
+/* Six bottom tabs still fit a 360px phone. */
+.bn { min-width: 0; }
+@media (max-width: 400px) { .bn { font-size: 0.66rem; letter-spacing: -0.01em; } }
+.job-tabs { margin: 4px 0 6px; border-bottom: 1px solid var(--line); }
+.job-tabs .count { color: var(--muted); font-weight: 600; }
+.job-nudge { display: flex; align-items: flex-start; gap: 12px; background: color-mix(in srgb, var(--claude) 10%, var(--surface)); border-color: color-mix(in srgb, var(--claude) 30%, var(--card-line)); text-decoration: none; }
+.job-nudge .spark { font-size: 1.3rem; }
+.job-list { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+@media (min-width: 1100px) { .job-list { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; } }
+.job-card { padding: 14px; border: 1px solid var(--card-line); border-radius: 16px; background: var(--card); scroll-margin-top: 12px; }
+.job-card:target { outline: 2px solid var(--new); outline-offset: 2px; }
+.job-top { display: flex; align-items: flex-start; gap: 12px; }
+.job-score { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--chip); color: var(--muted); font-size: 1.05rem; font-weight: 700; }
+.job-score.is-high { background: color-mix(in srgb, var(--right) 18%, var(--surface)); color: var(--right); }
+.job-score.is-mid { background: color-mix(in srgb, var(--new) 15%, var(--surface)); color: var(--new); }
+.job-score.is-low { background: color-mix(in srgb, var(--love) 12%, var(--surface)); color: var(--love); }
+.job-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.job-title:hover { text-decoration: underline; }
+.job-company { font-size: 0.92rem; overflow-wrap: anywhere; }
+.job-meta { color: var(--muted); font-size: 0.8rem; }
+.job-verdict { margin: 10px 0 4px; font-weight: 600; }
+.job-points { margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.9rem; }
+.job-points li { display: flex; gap: 8px; padding: 2px 0; }
+.job-points li > span { flex: none; width: 1em; font-weight: 700; text-align: center; }
+.job-points .is-for > span { color: var(--right); }
+.job-points .is-against > span { color: var(--shaky); }
+.job-card .ai-head, .job-why, .job-tracked { margin: 10px 0 0; }
+.job-tracked { font-size: 0.9rem; color: var(--muted); }
+.job-tracked a { color: var(--new); text-decoration: none; font-weight: 600; }
+.job-post { margin-top: 8px; }
+.job-post .brief-text { max-height: 320px; overflow: auto; font-size: 0.9rem; }
+.job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+.job-actions .act { min-height: 34px; text-decoration: none; }
+.act-go { background: var(--new); color: var(--surface); font-weight: 600; }
+.job-saved { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--right) 14%, var(--surface)); color: var(--right); font-weight: 600; }
+.job-profile .panel { background: var(--card); }
+.check { display: flex; align-items: center; gap: 8px; min-height: 42px; font-size: 0.95rem; }
+.check input { width: 18px; height: 18px; }
+.answer-bank { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.answer-bank li { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.job-profile-bar { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); padding: 10px 0; background: color-mix(in srgb, var(--bg) 94%, transparent); }
+@media (min-width: 900px) { .job-profile-bar { bottom: 0; } }

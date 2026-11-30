@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import val %}
+{% set section = "jobs" %}
+{% block title %}Job profile{% endblock %}
+{% block content %}
+<main class="jobs">
+<p class="crumb"><a href="/jobs">← Jobs</a></p>
+<div class="jobs-head">
+  <h1>Job profile</h1>
+  <p class="jobs-sub">What you're looking for. Claude scores every job against this and <a href="/resume">your resume</a>; the screening answers fill application forms later.</p>
+</div>
+{% if saved %}<p class="job-saved" role="status">Saved. New jobs are scored against it from now on.</p>{% endif %}
+<form method="post" action="/jobs/profile" class="job-profile">
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  <section class="panel">
+    <h2>The job</h2>
+    <div class="fields">
+      <label class="field field-wide"><span>Roles you want (comma-separated)</span><input name="roles" value="{{ val(f, 'roles') }}" maxlength="2000" placeholder="Backend engineer, SDE-2, Platform engineer"></label>
+      <label class="field"><span>Years of experience</span><input name="years" value="{{ val(f, 'years') }}" inputmode="decimal" maxlength="5" placeholder="3.5"></label>
+      <label class="field"><span>Level</span><input name="level" value="{{ val(f, 'level') }}" maxlength="200" placeholder="Mid-level (SDE-2)"></label>
+      <label class="field field-wide"><span>Cities (comma-separated)</span><input name="locations" value="{{ val(f, 'locations') }}" maxlength="2000" placeholder="Bengaluru, Gurugram"></label>
+      <label class="check"><input type="checkbox" name="remote_ok" value="1"{% if val(f, 'remote_ok') %} checked{% endif %}> Remote is fine</label>
+      <label class="check"><input type="checkbox" name="hybrid_ok" value="1"{% if val(f, 'hybrid_ok') %} checked{% endif %}> Hybrid is fine</label>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Pay and availability</h2>
+    <div class="fields">
+      <label class="field"><span>Expected CTC</span><input name="expected_ctc" value="{{ val(f, 'expected_ctc') }}" maxlength="200" placeholder="30 LPA fixed"></label>
+      <label class="field"><span>Current CTC</span><input name="current_ctc" value="{{ val(f, 'current_ctc') }}" maxlength="200" placeholder="22 LPA"></label>
+      <label class="field"><span>Notice period</span><input name="notice_period" value="{{ val(f, 'notice_period') }}" maxlength="200" placeholder="30 days"></label>
+      <label class="field"><span>Work authorization</span><input name="work_authorization" value="{{ val(f, 'work_authorization') }}" maxlength="200" placeholder="Indian citizen"></label>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Filters</h2>
+    <div class="fields">
+      <label class="field field-wide"><span>Must-have keywords</span><input name="must_have" value="{{ val(f, 'must_have') }}" maxlength="2000" placeholder="Node.js, Postgres, backend"></label>
+      <label class="field field-wide"><span>Avoid keywords</span><input name="avoid" value="{{ val(f, 'avoid') }}" maxlength="2000" placeholder="frontend, PHP, night shift"></label>
+      <label class="field field-wide"><span>Companies to skip (never scored)</span><input name="skip_companies" value="{{ val(f, 'skip_companies') }}" maxlength="2000" placeholder="Current employer, …"></label>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Screening answers</h2>
+    <p class="empty-note">Your standard answers to the questions application forms ask ("Why are you looking for a change?", "Are you willing to relocate?"). Clear both boxes to remove one.</p>
+    <ol class="answer-bank">
+      {% for q, a in answers %}
+      <li class="fields">
+        <label class="field field-wide"><span>Question</span><input name="answer_q_{{ loop.index0 }}" value="{{ q }}" maxlength="400"></label>
+        <label class="field field-wide"><span>Your answer</span><textarea name="answer_a_{{ loop.index0 }}" rows="2" maxlength="2000">{{ a }}</textarea></label>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="dim small">Need more rows? Save, and two empty ones come back.</p>
+  </section>
+  <div class="form-bar job-profile-bar"><button type="submit" class="btn-primary">Save profile</button></div>
+</form>
+</main>
+{% endblock %}
