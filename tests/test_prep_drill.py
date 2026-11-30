@@ -460,3 +460,74 @@ def test_only_a_machine_with_telegram_runs_the_drill(web_kwargs, monkeypatch):
 
     monkeypatch.setenv("DAILY_AGENT_PREP_DRILL_TELEGRAM", "false")
     assert web_kwargs()["drill"] is None
+
+
+# --- the job search in the morning message (#169) -------------------------- #
+
+
+def _jobs(db):
+    from daily_agent.feed.job_search import INTERVIEWING, JobSearch
+
+    jobs = JobSearch(db)
+    blinkit = jobs.save_company({"name": "Blinkit", "stage": INTERVIEWING})
+    jobs.save_round(blinkit.id, {"kind": "design", "at": "2026-11-25T16:00"})
+    jobs.save_round(blinkit.id, {"kind": "hiring-manager", "at": "2026-11-26"})
+    jobs.save_round(blinkit.id, {"kind": "lld", "at": "2026-11-28T10:00"})  # later
+    jobs.save_company(
+        {"name": "Zepto", "next_step": "Ping the recruiter", "next_on": "2026-11-24"}
+    )
+    jobs.save_person(
+        {
+            "name": "Ankit",
+            "company_id": blinkit.id,
+            "follow_up_on": "2026-11-23",
+            "follow_up_note": "Thank him",
+        }
+    )
+    jobs.save_person({"name": "Riya", "follow_up_on": "2026-11-25"})
+    jobs.save_person({"name": "Later", "follow_up_on": "2026-11-30"})
+    return jobs
+
+
+def test_the_morning_lists_the_days_job_search(tmp_path):
+    from daily_agent.feed.prep_drill import agenda_text
+
+    db = tmp_path / "drill.db"
+    _seed(db)
+    jobs = _jobs(db)
+    assert agenda_text(jobs, DAY, feed_url=FEED) == "\n".join(
+        [
+            "Job search today",
+            "• Blinkit: System design today at 16:00",
+            "• Blinkit: Hiring manager tomorrow",
+            "• Follow up with Ankit (Blinkit): Thank him (overdue)",
+            "• Follow up with Riya",
+            "• Zepto: Ping the recruiter (overdue)",
+            FEED + "/",
+        ]
+    )
+    clock, sent = Clock(at(9)), []
+    assert run(_drill(db, clock, sent)) == MORNING
+    (morning,) = sent
+    head, agenda = morning.split("\n\n")[:2]
+    assert head == "Morning drill · Wed 25 Nov"
+    assert agenda.startswith("Job search today\n• Blinkit: System design today")
+    assert "Two cards to answer in your head" in morning
+
+
+def test_with_no_cards_the_agenda_still_goes_out(tmp_path):
+    db = tmp_path / "drill.db"
+    _jobs(db)
+    clock, sent = Clock(at(9)), []
+    drill = _drill(db, clock, sent)
+    assert run(drill) == MORNING
+    (morning,) = sent
+    assert morning.startswith("Morning · Wed 25 Nov\n\nJob search today\n")
+    clock.now = at(20)
+    assert run(drill) is None and len(sent) == 1  # no answers without cards
+
+
+def test_nothing_to_say_sends_nothing(tmp_path):
+    db = tmp_path / "drill.db"
+    clock, sent = Clock(at(9)), []
+    assert run(_drill(db, clock, sent)) is None and sent == []
