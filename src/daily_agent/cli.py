@@ -1586,11 +1586,12 @@ def _job_sync(settings, model: str):
     from .agents.job_matcher import match_job
     from .feed.job_sync import JobSync
     from .feed.prep_progress import local_zone
+    from .sources.ats_boards import board_sources
 
     zone = local_zone(settings.timezone)
     return JobSync(
         settings.db,
-        sources=[],
+        sources=[*board_sources(settings.db, hours=settings.job_board_hours)],
         score=lambda request: match_job(model, request),
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
@@ -1940,6 +1941,74 @@ def jobs_list(
             console.print(f"       {p.verdict}", markup=False)
         if p.skip_reason:
             console.print(f"       skipped: {p.skip_reason}", markup=False)
+
+
+@jobs_app.command("watch")
+def jobs_watch(
+    url: str = typer.Argument(
+        ..., help="The company's Greenhouse, Lever or Ashby link."
+    ),
+    company: str = typer.Option(
+        "", help="The company's name (default: from the link)."
+    ),
+) -> None:
+    """Watch a company's careers board for new jobs (#194)."""
+    from .feed.job_boards import BoardError, JobBoards
+
+    try:
+        board = JobBoards(get_settings().db).add(url, company)
+    except BoardError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(2)
+    console.print(
+        f"Watching {board.company}'s {board.ats_label} board ({board.careers_url}). "
+        "It's read on the Mac's next jobs pass (or now: daily-agent jobs run).",
+        markup=False,
+    )
+
+
+@jobs_app.command("unwatch")
+def jobs_unwatch(
+    board: str = typer.Argument(..., help="The board's link or id (see jobs boards)."),
+) -> None:
+    """Stop watching a careers board (the jobs it found stay)."""
+    from .feed.job_boards import BoardError, JobBoards, parse_board_link
+
+    boards = JobBoards(get_settings().db)
+    found = boards.get(board)
+    if found is None:
+        try:
+            found = boards.find(parse_board_link(board))
+        except BoardError:
+            found = None
+    if found is None:
+        console.print(f"Not watching {board}.", markup=False)
+        raise typer.Exit(1)
+    boards.remove(found.id)
+    console.print(f"Stopped watching {found.company}'s {found.ats_label} board.")
+
+
+@jobs_app.command("boards")
+def jobs_boards() -> None:
+    """The careers boards being watched, and how each one's last check went."""
+    from .feed.job_boards import JobBoards
+
+    boards = JobBoards(get_settings().db).boards()
+    if not boards:
+        console.print("No boards watched yet: daily-agent jobs watch <link>.")
+    for b in boards:
+        if b.last_checked_at is None:
+            state = "not checked yet"
+        else:
+            state = f"checked {b.last_checked_at:%Y-%m-%d %H:%M} UTC: " + (
+                f"error: {b.last_error}"
+                if b.last_error
+                else f"{b.open_count} open, {b.match_count} fit, {b.last_new} new"
+            )
+        console.print(
+            f"{b.id}  {b.company} [{b.ats_label}]  {b.careers_url}\n       {state}",
+            markup=False,
+        )
 
 
 @app.command(name="telegram-check")

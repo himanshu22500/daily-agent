@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     # Jobs inbox (#192): jobs Claude scores below this (0-100) are skipped;
     # they stay visible under Skipped.
     job_min_score: int = 60
+    # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
+    # often, on the Mac. A newly added board is read on the next pass.
+    job_board_hours: float = 4.0
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

@@ -25,8 +25,10 @@ States::
      │               │                    │
      └───────────────┴──skip / low score──┴──▶ skipped ──unskip──▶ scored/new
 
-``failed`` (an application attempt failed) and ``expired`` (the post is gone)
-are for the apply and source issues.
+``failed`` (an application attempt failed) is for the apply issues.
+``expired`` (the post is gone) is set by ``expire``, for sources that list
+every open job (a company's job board, #194), on jobs still new, scored or
+approved; one listed again comes back.
 
 Every method takes and returns plain values (``NewPosting`` in, ``Posting``
 out); an unknown id raises ``KeyError``, a move the state doesn't allow or a
@@ -40,6 +42,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -74,6 +77,7 @@ _VERBS = {
 # Which states each move may start from.
 _APPROVE_FROM = (NEW, SCORED, SKIPPED, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, FAILED)
+_EXPIRE_FROM = (NEW, SCORED, APPROVED)
 
 # --- how a job is applied to ------------------------------------------------------ #
 ATS, EASY_APPLY, EXTERNAL, UNKNOWN = "ats", "easy_apply", "external", "unknown"
@@ -869,3 +873,74 @@ class JobPostings:
                 .values(name=name, **{"last_error": "", **values})
                 .on_conflict_do_update(index_elements=["name"], set_=values)
             )
+
+    def expire(
+        self,
+        source: str,
+        still_open: Iterable[str],
+        *,
+        prefix: str = "",
+        reason: str = "",
+        now: datetime | None = None,
+    ) -> int:
+        """For a source that lists *every* open job (a company's job board):
+        which of its jobs are still listed. ``source``'s postings whose
+        ``external_id`` starts with ``prefix`` (one board's: ``"<token>:"``)
+        and isn't in ``still_open`` become ``expired``, with ``reason`` shown
+        as the why; only those still new, scored or approved (applied, skipped
+        and failed jobs keep their state). An expired one that's listed again
+        comes back: scored if it has a score, else new. Returns how many
+        expired."""
+        listed = set(still_open)
+        why = " ".join(str(reason or "").split())[:MAX_SHORT] or "No longer listed"
+        stamp = _iso(_now(now))
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(
+                    PostingRow.id,
+                    PostingRow.external_id,
+                    PostingRow.state,
+                    PostingRow.score,
+                )
+                .where(PostingRow.source == source)
+                .where(PostingRow.state.in_((*_EXPIRE_FROM, EXPIRED)))
+                .where(PostingRow.external_id.startswith(prefix, autoescape=True))
+            ).all()
+            # LIKE ignores case on SQLite: the prefix is checked again here.
+            ours = [row for row in rows if row[1].startswith(prefix)]
+            gone = [
+                pid
+                for pid, eid, state, _ in ours
+                if eid not in listed and state != EXPIRED
+            ]
+            back = {
+                pid: SCORED if score is not None else NEW
+                for pid, eid, state, score in ours
+                if eid in listed and state == EXPIRED
+            }
+            expired = 0
+            if gone:
+                expired = len(
+                    session.execute(
+                        update(PostingRow)
+                        .where(PostingRow.id.in_(gone))
+                        .where(PostingRow.state.in_(_EXPIRE_FROM))
+                        .values(
+                            state=EXPIRED,
+                            skip_reason=why,
+                            claimed_at=None,
+                            updated_at=stamp,
+                        )
+                        .returning(PostingRow.id)
+                    ).all()
+                )
+            for state in (SCORED, NEW):
+                ids = [pid for pid, to in back.items() if to == state]
+                if ids:
+                    session.execute(
+                        update(PostingRow)
+                        .where(PostingRow.id.in_(ids))
+                        .where(PostingRow.state == EXPIRED)
+                        .values(state=state, skip_reason="", updated_at=stamp)
+                    )
+        return expired

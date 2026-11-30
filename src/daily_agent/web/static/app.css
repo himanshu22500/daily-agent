@@ -1970,6 +1970,9 @@ html.reading .ai-fab { display: none; }
 .job-post .brief-text { max-height: 320px; overflow: auto; font-size: 0.9rem; }
 .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
 .job-actions .act { min-height: 34px; text-decoration: none; }
+.board-list { display: grid; margin: 0 0 12px; padding: 0; list-style: none; }
+.board-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.board-row .form-error { margin: 2px 0 0; }
 .act-go { background: var(--new); color: var(--surface); font-weight: 600; }
 .job-saved { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--right) 14%, var(--surface)); color: var(--right); font-weight: 600; }
 .job-profile .panel { background: var(--card); }

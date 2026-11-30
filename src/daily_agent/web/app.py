@@ -63,6 +63,7 @@ from ..feed.job_search import (
     JobSearch,
 )
 from ..feed.instagram_posts import InstagramStore, InstagramSync, shortcode_of
+from ..feed.job_boards import BoardError, JobBoards
 from ..feed.job_postings import (
     APPLIED as JOB_APPLIED,
     APPROVED as JOB_APPROVED,
@@ -312,6 +313,7 @@ def create_app(
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
+    job_boards = JobBoards(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -1161,7 +1163,15 @@ def create_app(
         return text
 
     # --- jobs inbox (#192) ----------------------------------------------- #
-    def _jobs_inbox(request, *, error="", form=None, status=200):
+    def _jobs_inbox(
+        request,
+        *,
+        error="",
+        form=None,
+        status=200,
+        board_error="",
+        board_form=None,
+    ):
         tab = request.query_params.get("tab", "")
         tab = tab if tab in _JOB_TABS else "matches"
         counts = postings.counts()
@@ -1180,6 +1190,12 @@ def create_app(
                 "profile": job_profile.get(),
                 "error": error,
                 "form": form or {},
+                # Watched careers boards (#194).
+                "boards": job_boards.boards(),
+                "board_error": board_error,
+                "board_form": board_form or {},
+                "boards_open": bool(board_error)
+                or request.query_params.get("boards") == "1",
             },
             status,
         )
@@ -1238,6 +1254,35 @@ def create_app(
         if back == "/":
             back = f"/jobs?tab={_job_tab(done.state)}#job-{done.id}"
         return RedirectResponse(back, status_code=303)
+
+    async def jobs_boards(request: Request) -> Response:
+        """Watch a careers board: a pasted link and an optional company."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request)
+        try:
+            board = await run_in_threadpool(
+                job_boards.add, form.get("url", ""), form.get("company", "")
+            )
+        except BoardError as exc:
+            return _jobs_inbox(
+                request, board_error=str(exc), board_form=form, status=400
+            )
+        ask_wake.set()  # the Mac reads the new board on its next pass
+        return RedirectResponse(f"/jobs?boards=1#board-{board.id}", status_code=303)
+
+    async def jobs_board(request: Request) -> Response:
+        """A watched board's ``do=remove``."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request)
+        if form.get("do") != "remove":
+            return PlainTextResponse("Unknown action.", status_code=400)
+        try:
+            await run_in_threadpool(job_boards.remove, request.path_params["id"])
+        except KeyError:
+            return PlainTextResponse("No such board.", status_code=404)
+        return RedirectResponse("/jobs?boards=1#boards", status_code=303)
 
     def _profile_page(request, f: dict, *, error="", status=200):
         return _jobs_page(
@@ -1806,6 +1851,8 @@ def create_app(
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/jobs", jobs_inbox, methods=["GET", "POST"]),
             Route("/jobs/profile", job_profile_page, methods=["GET", "POST"]),
+            Route("/jobs/boards", jobs_boards, methods=["POST"]),
+            Route("/jobs/boards/{id}", jobs_board, methods=["POST"]),
             Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
