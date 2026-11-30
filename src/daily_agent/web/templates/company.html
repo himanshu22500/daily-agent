@@ -107,6 +107,26 @@
   </section>
 </div>
 
+<section class="panel" id="timeline">
+  <h2>Timeline</h2>
+  {% if events %}
+  <ol class="timeline">
+    {% for e in events %}
+    <li class="tl-item tl-{{ e.kind }}{% if e.undone %} is-undone{% endif %}">
+      <span class="tl-mark stage-{{ e.to_stage or 'none' }}" aria-hidden="true"><span class="stage-dot"></span></span>
+      <span class="tl-body">
+        <span class="tl-what">{{ e.label }}</span>
+        {% if e.detail and e.kind in ("created", "stage") %}<span class="tl-detail">{{ e.detail }}</span>{% endif %}
+        <span class="tl-meta">{{ e.by_label }} · <time datetime="{{ e.at }}" title="{{ e.moment|longdate }}">{{ e.moment|ago_long }}</time>{% if e.ref_href %} · <a href="{{ e.ref_href }}" target="_blank" rel="noopener noreferrer">Source ↗</a>{% endif %}{% if e.undone %} · undone{% endif %}</span>
+      </span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty-note">Nothing logged yet. Stage moves show up here from now on.</p>
+  {% endif %}
+</section>
+
 <section class="panel">
   <h2>Details</h2>
   {% if c.notes %}<div class="co-notes">{{ c.notes }}</div>{% endif %}

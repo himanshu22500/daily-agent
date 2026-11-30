@@ -8,7 +8,8 @@ job search and the recent conversation (``agents/assistant_agent.py``),
 applies the actions Claude returns through ``JobSearch``, and stores the reply
 with the changes that actually happened. Each change keeps a snapshot of the
 record from before it, so **Undo** puts it back (a created record is
-removed, a deleted one comes back, with a company's rounds).
+removed, a deleted one comes back, with a company's rounds and log). Its
+stage moves are logged as the assistant's (``job_events``, #193).
 
 Labels for the changes are written here, from what changed, not by Claude.
 """
@@ -31,6 +32,7 @@ from .messages import CHANNELS, DRAFT, MessageError, MessageStore
 from .company_research import ResearchStore
 from .resume import Resumes
 from .job_search import (
+    ASSISTANT,
     OUTCOMES,
     ROUND_KINDS,
     STAGES,
@@ -294,7 +296,7 @@ class Applier:
         jobs = self.jobs
         kind = a.op.split("_", 1)[1] if "_" in a.op else ""
         if a.op == "add_company":
-            company = jobs.save_company(_pick(a.fields, COMPANY_FIELDS))
+            company = jobs.save_company(_pick(a.fields, COMPANY_FIELDS), by=ASSISTANT)
             self.created[index] = company.id
             self.changes.append(
                 Change(
@@ -309,7 +311,7 @@ class Applier:
                 raise KeyError(a.target_id)
             snap = jobs.snapshot("company", before.id)
             merged = {**asdict(before), **_pick(a.fields, COMPANY_FIELDS)}
-            after = jobs.save_company(merged, before.id)
+            after = jobs.save_company(merged, before.id, by=ASSISTANT)
             words = _changed(asdict(before), asdict(after), COMPANY_FIELDS)
             if words:
                 self.changes.append(
@@ -505,7 +507,11 @@ def job_state(
     return {
         "companies": [
             {
-                **{k: v for k, v in asdict(c).items() if v and k != "updated_at"},
+                **{
+                    k: v
+                    for k, v in asdict(c).items()
+                    if v and k not in ("updated_at", "created_at")
+                },
                 "rounds": [
                     {k: v for k, v in asdict(r).items() if v and k != "company_id"}
                     for r in jobs.rounds(c.id)

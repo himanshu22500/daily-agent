@@ -13,6 +13,17 @@
   <span><strong>Set up your job profile</strong><br><span class="dim small">The roles, level, cities and pay you want. Claude scores every job against it and your resume{% if not current_resume() %} (upload it under My resume){% endif %}.</span></span>
 </a>
 {% endif %}
+{% if linkedin_hint == "alerts" %}
+<div class="panel job-nudge linkedin-hint">
+  <span class="spark" aria-hidden="true">✦</span>
+  <span><strong>Turn on LinkedIn job alerts</strong> (Jobs → search your role and city → Set alert → Email, Daily){% if profile.roles %} for {{ profile.roles|join(", ") }}{% if profile.locations %} in {{ profile.locations|join(", ") }}{% endif %}{% endif %}.<br><span class="dim small">Your Mac reads those emails through Gmail and adds the jobs here. Your LinkedIn account is never used.</span></span>
+</div>
+{% elif linkedin_hint == "connect" %}
+<div class="panel job-nudge linkedin-hint">
+  <span class="spark" aria-hidden="true">✦</span>
+  <span><strong>Find LinkedIn jobs from your email</strong><br><span class="dim small">Connect Gmail first: on the Mac, run <code>daily-agent messages connect gmail</code>. Then turn on LinkedIn job alerts (emailed daily) and the jobs show up here.</span></span>
+</div>
+{% endif %}
 <nav class="tabs job-tabs" aria-label="Jobs">
   {% for name, (label, n) in tabs.items() %}
   <a class="tab{% if name == tab %} on{% endif %}" href="/jobs?tab={{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="count">{{ n }}</span>{% endif %}</a>

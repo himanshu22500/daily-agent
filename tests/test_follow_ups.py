@@ -156,3 +156,23 @@ def test_waiting_shows_in_telegram_and_today(setup):
     page = TestClient(create_app(db, local_tz="Asia/Kolkata")).get("/").text
     assert "Waiting on a reply" in page and "Draft a nudge" in page
     assert "Draft a short, friendly follow-up to Priya on WhatsApp" in page
+
+
+def test_a_silence_older_than_a_month_isnt_waiting(setup):
+    _, jobs, mail = setup
+    _person(jobs, mail, edited=at(1))
+    mail.add(
+        [
+            Incoming(
+                WHATSAPP,
+                "919876543210",
+                "old",
+                "919876543210",
+                OUT,
+                "hi",
+                at(1) - timedelta(days=300),
+            )
+        ],
+        now=NOON,
+    )
+    assert waiting_on_reply(jobs, mail, zone=IST, today=TODAY) == []

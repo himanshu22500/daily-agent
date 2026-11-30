@@ -12,6 +12,13 @@ people to follow up with (#167).
   are, at which company, how to reach them, notes, and a follow-up date with
   what to follow up about. Marking a follow-up done records the contact and
   clears the date; snoozing moves it.
+- **Events** (``job_events``, #193): each application's activity log: added,
+  moved from one stage to another, a note, ...: when, who did it (you, the
+  assistant, Gmail or something automatic) and an optional link to what
+  caused it (an email). ``save_company`` and ``set_stage`` write them. It
+  feeds the board's "last activity", silent applications and the funnel
+  (``job_board.py``). An undone move stays in the log, marked undone, so a
+  later automatic pass can see it was taken back.
 
 Times are the reader's local wall clock, as typed in the form: a round's
 ``at`` is ``YYYY-MM-DDTHH:MM`` (or just a date) and a follow-up is a date.
@@ -80,6 +87,17 @@ OUTCOMES: dict[str, str] = {
 
 MAX_SHORT, MAX_NOTES = 200, 10_000
 
+# The activity log (#193): what happened, and who did it.
+CREATED, STAGE, ROUND, NOTE = "created", "stage", "round", "note"
+YOU, ASSISTANT, GMAIL, AUTO = "you", "assistant", "gmail", "auto"
+ACTORS: dict[str, str] = {
+    YOU: "You",
+    ASSISTANT: "Assistant",
+    GMAIL: "From Gmail",
+    AUTO: "Automatic",
+}
+MAX_DETAIL, MAX_REF = 500, 2000
+
 
 class JobError(ValueError):
     """A form that can't be saved as sent."""
@@ -132,6 +150,21 @@ class PersonRow(SQLModel, table=True):
     updated_at: str
 
 
+class EventRow(SQLModel, table=True):
+    __tablename__ = "job_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    company_id: str = Field(index=True)
+    kind: str  # created | stage | round | note | ...
+    from_stage: str = ""
+    to_stage: str = ""  # a new company's first stage, or where it moved
+    detail: str = ""
+    at: str  # UTC ISO, like created_at
+    by: str = YOU  # you | assistant | gmail | auto
+    ref: str = ""  # what caused it, e.g. a link to the email (#196)
+    undone_at: str = ""  # set when the change was taken back
+
+
 @dataclass(frozen=True)
 class Company:
     id: str
@@ -146,6 +179,7 @@ class Company:
     next_on: str
     applied_on: str
     updated_at: str
+    created_at: str = ""
 
     @property
     def stage_label(self) -> str:
@@ -154,6 +188,10 @@ class Company:
     @property
     def active(self) -> bool:
         return self.stage in ACTIVE
+
+    @property
+    def updated(self) -> datetime | None:
+        return _aware(self.updated_at) if self.updated_at else None
 
 
 @dataclass(frozen=True)
@@ -206,6 +244,47 @@ class Person:
 
 
 @dataclass(frozen=True)
+class Event:
+    id: int
+    company_id: str
+    kind: str
+    from_stage: str
+    to_stage: str
+    detail: str
+    at: str
+    by: str
+    ref: str
+    undone_at: str
+
+    @property
+    def undone(self) -> bool:
+        return bool(self.undone_at)
+
+    @property
+    def moment(self) -> datetime:
+        return _aware(self.at)
+
+    @property
+    def label(self) -> str:
+        """``Added to Applied``, ``Applied → Screening``, or the note."""
+        to = STAGES.get(self.to_stage, self.to_stage)
+        if self.kind == CREATED:
+            return f"Added to {to}" if to else "Added"
+        if self.kind == STAGE:
+            was = STAGES.get(self.from_stage, self.from_stage)
+            return f"{was} → {to}" if was else f"Moved to {to}"
+        return self.detail or self.kind.capitalize()
+
+    @property
+    def by_label(self) -> str:
+        return ACTORS.get(self.by, self.by)
+
+    @property
+    def ref_href(self) -> str:
+        return self.ref if self.ref.startswith(("http://", "https://")) else ""
+
+
+@dataclass(frozen=True)
 class RoundAhead:
     round: Round
     company: Company
@@ -214,6 +293,11 @@ class RoundAhead:
 def _now_iso(now: datetime | None = None) -> str:
     moment = now or datetime.now(timezone.utc)
     return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _aware(moment: str) -> datetime:
+    when = datetime.fromisoformat(moment)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _new_id() -> str:
@@ -278,7 +362,58 @@ def _company(row: CompanyRow) -> Company:
         row.next_on,
         row.applied_on,
         row.updated_at,
+        row.created_at,
     )
+
+
+def _event(row: EventRow) -> Event:
+    return Event(
+        row.id,
+        row.company_id,
+        row.kind,
+        row.from_stage,
+        row.to_stage,
+        row.detail,
+        row.at,
+        row.by,
+        row.ref,
+        row.undone_at,
+    )
+
+
+def _actor(by: str) -> str:
+    if by not in ACTORS:
+        raise JobError("Unknown actor.")
+    return by
+
+
+def _log(session, company_id: str, kind: str, *, at: str, **values) -> EventRow:
+    """Add one event to the log (in the caller's transaction)."""
+    row = EventRow(
+        company_id=company_id,
+        kind=kind,
+        at=at,
+        **{
+            **values,
+            "detail": " ".join(str(values.get("detail") or "").split())[:MAX_DETAIL],
+            "ref": str(values.get("ref") or "").strip()[:MAX_REF],
+        },
+    )
+    session.add(row)
+    session.flush()  # the id
+    return row
+
+
+def _latest_move(session, company_id: str) -> EventRow | None:
+    """The company's latest stage move that still stands."""
+    return session.exec(
+        select(EventRow)
+        .where(EventRow.company_id == company_id)
+        .where(EventRow.kind == STAGE)
+        .where(EventRow.undone_at == "")
+        .order_by(EventRow.at.desc(), EventRow.id.desc())
+        .limit(1)
+    ).first()
 
 
 def _round(row: RoundRow) -> Round:
@@ -311,7 +446,7 @@ class JobSearch:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = str(db_path)
         self._engine = make_engine(str(db_path))
-        create_tables(self._engine, CompanyRow, RoundRow, PersonRow)
+        create_tables(self._engine, CompanyRow, RoundRow, PersonRow, EventRow)
 
     # --- companies ----------------------------------------------------------- #
     def companies(self) -> list[Company]:
@@ -327,12 +462,19 @@ class JobSearch:
         return _company(row) if row else None
 
     def save_company(
-        self, form: dict, company_id: str = "", *, now: datetime | None = None
+        self,
+        form: dict,
+        company_id: str = "",
+        *,
+        by: str = YOU,
+        now: datetime | None = None,
     ) -> Company:
-        """Create a company (no ``company_id``) or update one from a form."""
+        """Create a company (no ``company_id``) or update one from a form.
+        Adding it, or a change of stage, goes in its log as done ``by``."""
         stage = form.get("stage") or APPLIED
         if stage not in STAGES:
             raise JobError("Unknown stage.")
+        _actor(by)
         link = _short(form.get("link"), "The link")
         if link and not link.startswith(("http://", "https://")):
             link = "https://" + link
@@ -353,37 +495,162 @@ class JobSearch:
             row = session.get(CompanyRow, company_id) if company_id else None
             if company_id and row is None:
                 raise KeyError(company_id)
+            at = values["updated_at"]
             if row is None:
-                row = CompanyRow(
-                    id=_new_id(), created_at=values["updated_at"], **values
-                )
+                row = CompanyRow(id=_new_id(), created_at=at, **values)
+                session.add(row)
+                _log(session, row.id, CREATED, to_stage=stage, by=by, at=at)
             else:
+                was = row.stage
                 for name, value in values.items():
                     setattr(row, name, value)
-            session.add(row)
+                session.add(row)
+                if was != stage:
+                    _log(
+                        session,
+                        row.id,
+                        STAGE,
+                        from_stage=was,
+                        to_stage=stage,
+                        by=by,
+                        at=at,
+                    )
             session.flush()
             return _company(row)
 
-    def set_stage(self, company_id: str, stage: str, *, now=None) -> None:
+    def set_stage(
+        self,
+        company_id: str,
+        stage: str,
+        *,
+        by: str = YOU,
+        detail: str = "",
+        ref: str = "",
+        now: datetime | None = None,
+    ) -> Event | None:
+        """Move a company to ``stage`` and log the move (who, why, and a link
+        to what caused it); returns the event, or None if it was already
+        there."""
         if stage not in STAGES:
             raise JobError("Unknown stage.")
+        _actor(by)
         with session_scope(self._engine) as session:
             row = session.get(CompanyRow, company_id)
             if row is None:
                 raise KeyError(company_id)
+            was = row.stage
             row.stage, row.updated_at = stage, _now_iso(now)
             session.add(row)
+            if was == stage:
+                return None
+            return _event(
+                _log(
+                    session,
+                    company_id,
+                    STAGE,
+                    from_stage=was,
+                    to_stage=stage,
+                    detail=detail,
+                    ref=ref,
+                    by=by,
+                    at=row.updated_at,
+                )
+            )
 
     def delete_company(self, company_id: str) -> None:
-        """Remove a company and its rounds; its people stay, unlinked."""
+        """Remove a company, its rounds and its log; its people stay,
+        unlinked."""
         with session_scope(self._engine) as session:
             session.execute(delete(RoundRow).where(RoundRow.company_id == company_id))
+            session.execute(delete(EventRow).where(EventRow.company_id == company_id))
             for person in session.exec(
                 select(PersonRow).where(PersonRow.company_id == company_id)
             ).all():
                 person.company_id = ""
                 session.add(person)
             session.execute(delete(CompanyRow).where(CompanyRow.id == company_id))
+
+    # --- the activity log (#193) ----------------------------------------------- #
+    def add_event(
+        self,
+        company_id: str,
+        kind: str,
+        *,
+        detail: str = "",
+        by: str = YOU,
+        ref: str = "",
+        now: datetime | None = None,
+    ) -> Event:
+        """Log something that happened to an application (a note, a round,
+        ...). Stage moves go through ``set_stage``."""
+        if kind in (CREATED, STAGE) or not kind.isidentifier():
+            raise JobError("Unknown kind of event.")
+        _actor(by)
+        with session_scope(self._engine) as session:
+            if session.get(CompanyRow, company_id) is None:
+                raise KeyError(company_id)
+            return _event(
+                _log(
+                    session,
+                    company_id,
+                    kind,
+                    detail=detail,
+                    ref=ref,
+                    by=by,
+                    at=_now_iso(now),
+                )
+            )
+
+    def events(self, company_id: str) -> list[Event]:
+        """A company's log, newest first (undone moves included)."""
+        return self.history([company_id]).get(company_id, [])
+
+    def history(self, company_ids: list[str] | None = None) -> dict[str, list[Event]]:
+        """Each company's log, newest first: these companies, or all."""
+        with session_scope(self._engine) as session:
+            query = select(EventRow)
+            if company_ids is not None:
+                query = query.where(EventRow.company_id.in_(list(company_ids)))
+            rows = session.exec(
+                query.order_by(EventRow.at.desc(), EventRow.id.desc())
+            ).all()
+        found: dict[str, list[Event]] = {}
+        for row in rows:
+            found.setdefault(row.company_id, []).append(_event(row))
+        return found
+
+    def last_activity(self, company_ids: list[str]) -> dict[str, Event]:
+        """The latest event that still stands, per company (a company with
+        nothing logged is left out)."""
+        return {
+            company_id: latest
+            for company_id, events in self.history(company_ids).items()
+            if (latest := next((e for e in events if not e.undone), None))
+        }
+
+    def undo_event(self, event_id: int, *, now: datetime | None = None) -> Event:
+        """Take back a stage move (the Undo for automatic moves, #196): the
+        company goes back where it was and the move stays in the log, marked
+        undone. Only the latest move, and only while the company is still
+        where it put it."""
+        at = _now_iso(now)
+        with session_scope(self._engine) as session:
+            row = session.get(EventRow, event_id)
+            if row is None:
+                raise KeyError(event_id)
+            if row.undone_at:
+                return _event(row)
+            company = session.get(CompanyRow, row.company_id)
+            if row.kind != STAGE or company is None:
+                raise JobError("Only a stage move can be undone.")
+            latest = _latest_move(session, row.company_id)
+            if latest is None or latest.id != row.id or company.stage != row.to_stage:
+                raise JobError("It has moved since; set the stage instead.")
+            company.stage, company.updated_at = row.from_stage, at
+            row.undone_at = at
+            session.add(company)
+            session.add(row)
+            return _event(row)
 
     # --- rounds ---------------------------------------------------------------- #
     def rounds(self, company_id: str) -> list[Round]:
@@ -579,8 +846,8 @@ class JobSearch:
         return _round(row) if row else None
 
     def snapshot(self, kind: str, record_id: str) -> dict | None:
-        """A record as stored (for Undo); a company brings its rounds and the
-        ids of its people along."""
+        """A record as stored (for Undo); a company brings its rounds, its
+        log and the ids of its people along."""
         model = self._KINDS[kind]
         with session_scope(self._engine) as session:
             row = session.get(model, record_id)
@@ -599,20 +866,56 @@ class JobSearch:
                         select(PersonRow.id).where(PersonRow.company_id == record_id)
                     ).all()
                 )
+                snap["events"] = [
+                    e.model_dump()
+                    for e in session.exec(
+                        select(EventRow).where(EventRow.company_id == record_id)
+                    ).all()
+                ]
             return snap
 
-    def restore(self, kind: str, snap: dict) -> None:
-        """Put a snapshot back as it was (re-creating it if it was deleted)."""
+    def restore(
+        self, kind: str, snap: dict, *, by: str = YOU, now: datetime | None = None
+    ) -> None:
+        """Put a snapshot back as it was (re-creating it if it was deleted).
+        A company put back to an earlier stage gets the move that took it
+        away marked undone in its log (or, if it has moved on since, a move
+        back logged ``by``)."""
         model = self._KINDS[kind]
+        company_id = snap["row"]["id"]
         with session_scope(self._engine) as session:
+            current = session.get(CompanyRow, company_id) if kind == "company" else None
+            was = current.stage if current is not None else None
             session.merge(model(**snap["row"]))
             for round_row in snap.get("rounds", []):
                 session.merge(RoundRow(**round_row))
             for person_id in snap.get("people", []):
                 person = session.get(PersonRow, person_id)
                 if person is not None and not person.company_id:
-                    person.company_id = snap["row"]["id"]
+                    person.company_id = company_id
                     session.add(person)
+            for event_row in snap.get("events", []):
+                session.merge(EventRow(**event_row))
+            back_to = snap["row"].get("stage")
+            if was is None or was == back_to:
+                return
+            at = _now_iso(now)
+            session.flush()
+            latest = _latest_move(session, company_id)
+            if latest and (latest.from_stage, latest.to_stage) == (back_to, was):
+                latest.undone_at = at
+                session.add(latest)
+            else:
+                _log(
+                    session,
+                    company_id,
+                    STAGE,
+                    from_stage=was,
+                    to_stage=back_to,
+                    detail="Undo",
+                    by=_actor(by),
+                    at=at,
+                )
 
     def remove(self, kind: str, record_id: str) -> None:
         if kind == "company":

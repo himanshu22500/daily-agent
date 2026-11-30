@@ -22,6 +22,7 @@ from daily_agent.feed.insights_store import InsightStore
 from daily_agent.feed.preferences import Preferences
 from daily_agent.feed.prep import CARD_TYPE, CONCEPT_TYPE
 from daily_agent.feed.ratings import DOWN, Ratings
+from daily_agent.feed.prep_grades import MISSED, GradeStore
 from daily_agent.feed.web_feed import (
     _NOT_PREP,
     PREP_TYPES,
@@ -278,7 +279,10 @@ def test_a_type_chip_and_the_interview_tab_ignore_prep_mode(db):
 
 def test_next_revisit_includes_prep_only_in_prep_mode(db):
     feed = _seed(db, work=1, prep=1)
+    # A practice card comes back when its grade says, not after a view.
     feed.record_views(["prep:t1-q1"], session_id="x", now=T0)
+    assert feed.next_revisit_at(prep=True, now=T0) is None
+    GradeStore(db).grade("prep:t1-q1", MISSED, now=T0)
     assert feed.next_revisit_at(now=T0) is None
     assert feed.next_revisit_at(prep=True, now=T0) == T0 + timedelta(days=1)
 
@@ -361,8 +365,10 @@ def test_the_end_of_the_mix_names_the_next_revisit(client, db):
     page = client.get("/?view=for-you").text
     keys, _ = _whole(client, page)
     client.post("/seen", json={"session": "s", "keys": keys[:-1]}, headers=FETCH)
-    last = client.get("/?view=for-you").text
-    assert _keys(last) == keys[-1:]
+    shown, last = _whole(client, client.get("/?view=for-you").text)
+    # Stories seen are scheduled away; practice cards stay until graded.
+    assert keys[-1] in shown
+    assert all(k == keys[-1] or k.startswith("prep:") for k in shown)
     assert "That's the end of this mix." in last
     assert "The next card comes back in" in last
 

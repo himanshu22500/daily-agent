@@ -4,10 +4,15 @@
 <a class="more" href="{{ more_url }}" data-more>Load more</a>
 {% elif filters.view == "interview" and (entries or not first_page or next_revisit) %}
 <div class="end">
+  {% if filters.all %}
+  <p><strong>That's every {{ deck_names[filters.track or ""] }}{{ deck_tag }}.</strong></p>
+  <p><a href="{{ feed_url(view='interview', track=filters.track, tag=filters.tag, point=filters.point) }}">Back to what's due →</a></p>
+  {% else %}
   <p><strong>You've been through every {{ deck_names[filters.track or ""] }}{{ deck_tag }} that's due.</strong></p>
-  <p>A graded card comes back when its grade says: Missed tomorrow, Shaky in 3 days, Got it in a week or more. Others come back after 1 day, then 3 days, a week, 3 weeks and 2 months (sooner if saved).
-    {% if next_revisit %}The next one is due {{ next_revisit|until }}.{% endif %}</p>
-  {% if entries or not first_page %}<p><a href="{{ feed_url(view='interview', track=filters.track, tag=filters.tag, point=filters.point) }}">Shuffle a new deck →</a></p>{% endif %}
+  <p>A card stays in your deck until you grade it: Missed brings it back tomorrow, Shaky in 3 days, Got it in a week or more.
+    {% if next_revisit %}The next graded one is due {{ next_revisit|until }}.{% endif %}</p>
+  <p><a href="{{ feed_url(view='interview', track=filters.track, tag=filters.tag, point=filters.point, all='1') }}">Browse every card, due or not →</a>{% if entries or not first_page %} · <a href="{{ feed_url(view='interview', track=filters.track, tag=filters.tag, point=filters.point) }}">Shuffle a new deck</a>{% endif %}</p>
+  {% endif %}
 </div>
 {% elif filters.view == "for-you" and prep_mixed and (entries or not first_page) %}
 <div class="end">

@@ -38,6 +38,77 @@ hours, with no login and no account risk.
   jobs watch <link> [--company NAME]`, `jobs unwatch`, `jobs boards`.
   Removing a board keeps the jobs it found.
 
+## 2026-11-30 — LinkedIn jobs: alert emails + logged-out guest pages, from the Mac only (#195)
+
+LinkedIn jobs come into the jobs inbox without touching the LinkedIn account:
+it is never signed in to, driven, or scraped while logged in.
+
+- **The emails.** LinkedIn already emails the jobs it recommends. The
+  `linkedin` source (`sources/linkedin_alerts.py`) searches the connected
+  Gmail every 30 minutes for mail from `jobalerts-noreply@`,
+  `jobs-listings@` and `jobs-noreply@linkedin.com` (application updates left
+  out by subject), from the last good check (the first check looks back 7
+  days). Each email's HTML is parsed with the standard library's
+  `html.parser`: job ids from the `/jobs/view/<id>` links, the title from the
+  link text, the company and location from the next lines of the card; the
+  plain-text part fills gaps. The same job id across emails is one posting.
+- **The full post, logged out, from the home IP only.** For new jobs, the Mac
+  reads LinkedIn's guest page (`/jobs-guest/jobs/api/jobPosting/<id>`): no
+  cookies, one request every 2-3 s, at most 25 a run. A 429 or 999, or the
+  sign-in wall, stops it for the run; those jobs keep the email's info and
+  are scored on it. Jobs already stored are never fetched again. The page's
+  `apply-link-onsite` means Easy Apply, `apply-link-offsite` the company's
+  site (its link, unwrapped from LinkedIn's redirect, is kept as the apply
+  link). `/jobs/view/<id>` isn't used (it answers with a JavaScript
+  challenge).
+- **Never on the server.** The source is wired only where Gmail is connected
+  (the Mac), and it runs in the Ask loop, which runs only where `claude` is;
+  cloud IPs get 999s anyway.
+- **Checking it.** `daily-agent jobs alerts --dry-run` prints what the emails
+  would add, without storing anything; `daily-agent jobs sources` shows each
+  source's last check. `/jobs` shows a setup hint (connect Gmail, then turn
+  on daily LinkedIn job alerts) until the first LinkedIn job arrives.
+
+## 2026-11-30 — Applications board: an activity log per application (#193)
+
+Part of the job-hunt autopilot: every application in one place, with its
+stage and next step.
+
+- **`job_events` is the log.** One row per thing that happened to an
+  application: `kind` (`created`, `stage`, `note`, `round`, …), `from_stage`
+  → `to_stage`, `detail`, `at` (UTC), `by` (`you`, `assistant`, `gmail`,
+  `auto`), an optional `ref` (the email behind it), and `undone_at`.
+  `save_company` and `set_stage` write it and take `by=` (default `you`);
+  the assistant's changes are logged as its own. Companies stored before the
+  log have no events, so the board falls back to `updated_at` and
+  `created_at` for them.
+- **Undo marks, it doesn't delete.** An undone move stays in the log with
+  `undone_at` set, struck through on the timeline, and is ignored by "last
+  activity", the silent rule and the funnel. #196 needs this: an email whose
+  move was undone must not be re-applied on the next scan, and its `ref`
+  stays visible. `undo_event` takes back a logged move (only the latest one,
+  while the company is still where it put it). The assistant's Undo still
+  restores its snapshot (which now carries the company's log); if the move
+  it reverses is the latest, that move is marked undone, else a move back is
+  logged.
+- **Silent applications:** still in Applied, and nothing logged for
+  `DAILY_AGENT_STALE_APPLICATION_DAYS` (14; 0 = off) since applying. The
+  clock starts on the applied date (else the day it moved into Applied,
+  else the day it was added). Adding a company or moving it into Applied
+  doesn't restart it; any other event does. Days count in the reader's time
+  zone. "Draft a follow-up" (on Today) asks the assistant through the same
+  path as "Draft a nudge" (#179) and logs a note, so the application comes
+  back only after another stretch of silence.
+- **Funnel per source:** "Referral (Ankit)" counts as Referral, and a blank
+  source is Other. Each application counts at the furthest stage its log
+  shows. A reply means it moved past Applied, so a rejection straight from
+  Applied isn't one.
+- **Board, not drag-and-drop.** `/companies` opens on the board: a column
+  per live stage, with Rejected and Withdrawn folded below. Each card has a
+  stage select that posts `do=stage` and returns to the board. Phones show
+  one stage at a time, picked from tabs (`?stage=`). The old list is
+  `?view=list`.
+
 ## 2026-11-30 — The job-hunt autopilot: find → match → approve → apply → track (#192)
 
 The maintainer wants the app to find jobs, judge them, and apply for them,
