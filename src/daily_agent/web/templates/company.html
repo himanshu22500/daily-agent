@@ -117,7 +117,7 @@
       <span class="tl-body">
         <span class="tl-what">{{ e.label }}</span>
         {% if e.detail and e.kind in ("created", "stage") %}<span class="tl-detail">{{ e.detail }}</span>{% endif %}
-        <span class="tl-meta">{{ e.by_label }} · <time datetime="{{ e.at }}" title="{{ e.moment|longdate }}">{{ e.moment|ago_long }}</time>{% if e.ref_href %} · <a href="{{ e.ref_href }}" target="_blank" rel="noopener noreferrer">Source ↗</a>{% endif %}{% if e.undone %} · undone{% endif %}</span>
+        <span class="tl-meta">{% if e.by == "gmail" and e.ref_href %}<a href="{{ e.ref_href }}" target="_blank" rel="noopener noreferrer">From email ↗</a>{% else %}{{ e.by_label }}{% endif %} · <time datetime="{{ e.at }}" title="{{ e.moment|longdate }}">{{ e.moment|ago_long }}</time>{% if e.ref_href and e.by != "gmail" %} · <a href="{{ e.ref_href }}" target="_blank" rel="noopener noreferrer">Source ↗</a>{% endif %}{% if e.undone %} · undone{% endif %}</span>
       </span>
     </li>
     {% endfor %}

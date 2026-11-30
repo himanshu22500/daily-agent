@@ -1,5 +1,57 @@
 # Decisions
 
+## 2026-11-30 — Applications update themselves from email (#196)
+
+Part of the job-hunt autopilot: confirmations, rejections, tests, interview
+invites, recruiters' replies and offers in Gmail move the applications board
+on their own, with Undo.
+
+- **What's read.** On the Mac only (where Gmail is connected), in the Ask
+  loop: every 10 minutes, mail since the last scan (the first looks back 30
+  days) from hiring systems (Greenhouse, Lever, Ashby, Workday,
+  SmartRecruiters, Workable, Naukri, Instahyre, Wellfound, HackerRank,
+  HackerEarth, CodeSignal, Calendly), LinkedIn's "your application" mail,
+  and mail whose sender or subject names a live pipeline company *and* talks
+  about hiring (so a company's order receipts stay out). The reader's own
+  mail, Promotions and LinkedIn's job alerts (#195) are left out; bulk mail
+  (job recommendations, newsletters, receipts) is skipped by subject without
+  asking Claude. This widens what the Gmail connector reads (#174, #192) to
+  these senders and the pipeline's companies.
+- **`job_mail`** keeps every such email by Gmail id: what Claude made of it,
+  what it changed (in words), the `job_events` it logged and what Undo
+  needs. An email is handled once; its text is kept only until it's read.
+  Emails are read oldest first, so a rejection lands after its confirmation.
+- **Claude reads, the app decides.** `agents/application_mail.py` (Ask model,
+  no tools, a JSON schema; the email is data, not instructions) says the
+  kind, the pipeline company (or a new one with its role), an interview's
+  time and round kind, a test's deadline and link, a one-line summary and
+  high/low confidence. The app checks the reply (a company id must be in the
+  pipeline, dates must parse) and plans the changes itself.
+- **Acting.** Only high confidence acts; `other` and low confidence are only
+  recorded. Changes are logged `by="gmail"` with `ref` = the email in Gmail.
+  A confirmation adds a company not in the pipeline at Applied (source: the
+  hiring system, or the matching jobs-inbox posting, which is marked
+  applied) and moves Wishlist to Applied; an interview invite or a test for
+  an unknown company adds it too. Rejection → Rejected; offer → Offer;
+  interview invite → Screening (recruiter screen) or Interviewing, with the
+  round and the next step; a test → an `online` round and "Finish the
+  <platform> test" by its deadline; a recruiter's reply → a note and "Reply
+  to <name>". A company never moves backwards or out of Rejected /
+  Withdrawn. Old mail (the first month) updates the pipeline but sets no
+  next step that's already past, and isn't pinged.
+- **Undo.** Today lists the last 48 hours' changes ("N applications updated
+  from email"), each with Undo: the stage move is taken back with
+  `undo_event`, the round deleted, the next step put back, notes marked
+  undone, and a company the email added removed (only while nothing else
+  happened to it). An undone email, and any later email in its
+  conversation, is never acted on again.
+- **Telegram** pings only for interview invites and offers, with a link to
+  the company.
+- **Checking it.** `daily-agent jobs mail --dry-run [--days 30] [--limit
+  20]` prints what each email would change, planning each against the
+  pipeline the earlier ones would leave, and changes nothing;
+  `daily-agent jobs mail` runs one pass now.
+
 ## 2026-11-30 — Find jobs on companies' own careers boards (#194)
 
 The first job source for the #192 inbox: the reader pastes a company's

@@ -1560,6 +1560,31 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         messages=_message_sync(settings),
         research=_research_sync(settings, chosen),
         jobs=_job_sync(settings, chosen),
+        job_mail=_job_mail_sync(settings, chosen),
+    )
+
+
+def _job_mail_sync(settings, model: str):
+    """Applications updated from email (#196): only where Gmail is connected
+    (the Mac); None elsewhere."""
+    if not settings.gmail_refresh_token:
+        return None
+    from .agents.application_mail import classify_mail
+    from .feed.job_mail import JobMailSync
+    from .feed.prep_progress import local_zone
+    from .sources.gmail import Gmail
+
+    return JobMailSync(
+        settings.db,
+        Gmail(
+            settings.gmail_client_id,
+            settings.gmail_client_secret,
+            settings.gmail_refresh_token,
+        ),
+        lambda request: classify_mail(model, request),
+        zone=local_zone(settings.timezone),
+        notify=_telegram_notifier(settings),
+        feed_url=settings.feed_url,
     )
 
 
@@ -2146,6 +2171,91 @@ def jobs_alerts(
         console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
     console.print(f"{run.summary()}.", markup=False, soft_wrap=True)
     console.print("Dry run: nothing was stored.")
+
+
+@jobs_app.command("mail")
+def jobs_mail(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what each email would change; change nothing."
+    ),
+    days: int = typer.Option(30, help="With --dry-run: look back N days."),
+    limit: int = typer.Option(
+        20, help="Read at most N emails with Claude (each one is a call)."
+    ),
+    model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
+) -> None:
+    """Applications updated from email (#196): scan Gmail and act now, or
+    preview it on the real inbox with --dry-run."""
+    settings = get_settings()
+    sync = _job_mail_sync(settings, model or settings.ask_model)
+    if sync is None:
+        console.print(
+            "Gmail isn't connected here: run `daily-agent messages connect gmail` "
+            "first.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    if dry_run:
+        try:
+            found = asyncio.run(sync.preview(days=days, limit=max(0, limit)))
+        except Exception as exc:  # noqa: BLE001 - shown, nothing stored
+            console.print(f"Couldn't read the mail: {exc}", style="red", markup=False)
+            raise typer.Exit(1)
+        _print_mail_preview(found, sync, days)
+        return
+    report = asyncio.run(sync.run_once(limit=max(1, limit), force=True))
+    console.print(
+        f"Found {report.queued} new application email(s); {report.written} changed "
+        "your applications"
+        + (f", {report.failed} couldn't be read" if report.failed else "")
+        + (f", {report.remaining} still waiting" if report.remaining else "")
+        + (f"; cost ${SPEND.cost_usd:.2f}" if SPEND.calls else "")
+        + ".",
+        markup=False,
+    )
+    counts = sync.store.counts()
+    if counts:
+        console.print(
+            "So far: " + ", ".join(f"{n} {what}" for what, n in sorted(counts.items())),
+            markup=False,
+        )
+    for error in report.errors:
+        console.print(f"  [dim]{error}[/dim]", markup=False)
+
+
+def _print_mail_preview(found, sync, days: int) -> None:
+    def line(text: str, indent: int = 0) -> None:
+        console.print(" " * indent + text, markup=False, soft_wrap=True)
+
+    line(f"{len(found)} application email(s) in the last {days} day(s), oldest first:")
+    for p in found:
+        mail = p.mail
+        when = mail.at.astimezone(sync.zone).strftime("%Y-%m-%d %H:%M")
+        line(f"{when}  {mail.sender}  “{mail.subject}”")
+        if p.handled is not None:
+            h = p.handled
+            what = h.result or h.state
+            done = "; ".join(h.actions) or h.error
+            line(f"already handled: {what}" + (f" ({done})" if done else ""), 6)
+        elif p.skipped:
+            line(f"skipped: {p.skipped}", 6)
+        elif p.later:
+            line("not read: past --limit", 6)
+        elif p.error:
+            line(f"couldn't read it: {p.error}", 6)
+        else:
+            v, plan = p.verdict, p.plan
+            line(f"→ {v.kind_label} ({v.confidence}): {v.summary}", 6)
+            if plan.acts:
+                line(f"would update {plan.name}: " + "; ".join(plan.describe()), 6)
+            else:
+                about = f" ({plan.name})" if plan.name else ""
+                line(f"would only note it{about}: {plan.reason}", 6)
+    line(
+        "Dry run: nothing was changed"
+        + (f"; cost ${SPEND.cost_usd:.2f}" if SPEND.calls else "")
+        + "."
+    )
 
 
 @app.command(name="telegram-check")

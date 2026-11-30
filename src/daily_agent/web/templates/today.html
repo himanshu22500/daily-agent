@@ -55,6 +55,19 @@
       {% endfor %}
     </section>
 
+    {% if t.from_email %}
+    <section class="panel" id="from-email">
+      <h2>Updated from email</h2>
+      <p class="dim small">{{ t.email_applications }} application{{ "s" if t.email_applications != 1 }} updated from email in the last two days.</p>
+      {% for u in t.from_email %}
+      <div class="person-row waiting-row">
+        <a href="/companies/{{ u.company.id }}#timeline" class="person-name">{{ u.company.name }}</a>
+        <span class="dim">· {{ u.mail.actions|join("; ") }} · <a href="{{ u.mail.link }}" target="_blank" rel="noopener noreferrer">from email ↗</a></span>
+        <form method="post" action="/job-mail/{{ u.mail.id|urlencode }}/undo" class="nudge-form"><input type="hidden" name="next" value="/"><button type="submit" class="act">Undo</button></form>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
     {% set replies = unread_threads() %}
     {% if replies %}
     <section class="panel">
