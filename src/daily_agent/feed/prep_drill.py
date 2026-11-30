@@ -47,7 +47,9 @@ from sqlmodel import Field, SQLModel, select
 from ..db import conflict_insert, create_tables, make_engine, session_scope
 from ..sources.practice_pack import MUST_DO
 from .headlines import fallback_headline, plain
+from .follow_ups import waiting_on_reply
 from .job_search import JobSearch
+from .messages import MessageStore
 from .insights_store import InsightRow
 from .pacer import Pacer
 from .prep_grades import GradeStore
@@ -244,7 +246,7 @@ def hour_label(hour: int) -> str:
     return f"{hour % 12 or 12} {'am' if hour % 24 < 12 else 'pm'}"
 
 
-def agenda_text(jobs: JobSearch, day: date, *, feed_url: str = "") -> str:
+def agenda_text(jobs: JobSearch, day: date, *, feed_url: str = "", waiting=()) -> str:
     """The day's job search for the morning message ("" if nothing's due)."""
     today, lines = day.isoformat(), []
     for ahead in jobs.rounds_ahead(day, days=1):
@@ -261,6 +263,10 @@ def agenda_text(jobs: JobSearch, day: date, *, feed_url: str = "") -> str:
         if person.follow_up_on < today:
             line += " (overdue)"
         lines.append(line)
+    for w in waiting:
+        lines.append(
+            f"• No reply from {w.person.name} in {w.days} days ({w.channel_label})"
+        )
     for company in jobs.companies_due(day):
         line = f"• {company.name}: {company.next_step or 'next step due'}"
         lines.append(line + (" (overdue)" if company.next_on < today else ""))
@@ -330,12 +336,15 @@ class PrepDrill:
         quiet_start: int = 22,
         quiet_end: int = 8,
         clock: Callable[[], datetime] = now_utc,
+        wait_days: int = 4,
     ) -> None:
         self._engine = make_engine(str(db_path))
         self.items = PrepItems(db_path)
         self.grades = GradeStore(db_path)
         self.log = DrillLog(db_path)
         self.jobs = JobSearch(db_path)
+        self.mail = MessageStore(db_path)
+        self.wait_days = wait_days
         self.notify = notify
         self.zone = zone
         self.feed_url = feed_url
@@ -400,7 +409,18 @@ class PrepDrill:
                 day=day,
                 feed_url=self.feed_url,
                 answer_hour=self.answer_hour,
-                agenda=agenda_text(self.jobs, day, feed_url=self.feed_url),
+                agenda=agenda_text(
+                    self.jobs,
+                    day,
+                    feed_url=self.feed_url,
+                    waiting=waiting_on_reply(
+                        self.jobs,
+                        self.mail,
+                        zone=self.zone,
+                        today=day,
+                        after_days=self.wait_days,
+                    ),
+                ),
             )
         if not cards:
             return ""

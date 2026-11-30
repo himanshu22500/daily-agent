@@ -20,6 +20,8 @@ from datetime import date
 from .code_practice import Attempt, CodePractice
 from .design_daily import SOURCE_ID as DESIGN_SOURCE
 from .dsa_daily import DAILY_SOURCE as DSA_SOURCE
+from .follow_ups import Waiting, waiting_on_reply
+from .messages import MessageStore
 from .job_search import ACTIVE, STAGES, Company, JobSearch, Person, RoundAhead
 from .web_feed import WebFeed
 
@@ -45,6 +47,7 @@ class TodaySummary:
     due: dict[str, int] = field(default_factory=dict)  # track -> cards waiting
     pipeline: list[tuple[str, str, int]] = field(default_factory=list)
     days_left: int | None = None  # to the interview date
+    waiting: list[Waiting] = field(default_factory=list)  # no reply yet (#179)
 
     @property
     def to_do(self) -> int:
@@ -67,6 +70,9 @@ def build_today(
     feed: WebFeed,
     practice: CodePractice,
     interview_on: date | None = None,
+    mail: MessageStore | None = None,
+    zone=None,
+    wait_days: int = 4,
 ) -> TodaySummary:
     companies = jobs.companies()
     summary = TodaySummary(
@@ -88,6 +94,10 @@ def build_today(
         if interview_on and interview_on >= today
         else None,
     )
+    if mail is not None and zone is not None:
+        summary.waiting = waiting_on_reply(
+            jobs, mail, zone=zone, today=today, after_days=wait_days
+        )
     latest = feed.latest_prep(DSA_SOURCE)
     if latest:
         summary.dsa = PracticeCard(*latest, attempt=practice.attempt(latest[0]))

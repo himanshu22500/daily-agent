@@ -47,6 +47,17 @@
     {% endfor %}
   </section>
   {% endif %}
+  {% if t.waiting %}
+  <section class="rail-box">
+    <h3>Waiting on a reply</h3>
+    {% for w in t.waiting[:5] %}
+    <div class="rail-item rail-wait">
+      <a class="ri-main" href="/people/{{ w.person.id }}#messages-end"><strong>{{ w.person.name }}</strong> · {{ w.days }} days</a>
+      <form method="post" action="/assistant" class="nudge-form"><input type="hidden" name="text" value="{{ nudge_text(w) }}"><button type="submit" class="act act-quiet">Nudge</button></form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
   <section class="rail-box">
     <h3>Practice</h3>
     {% if t.dsa %}

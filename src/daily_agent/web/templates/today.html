@@ -88,6 +88,18 @@
       <a class="act add-link" href="/people#add">+ Add a person</a>
     </section>
 
+    {% if t.waiting %}
+    <section class="panel">
+      <h2>Waiting on a reply</h2>
+      {% for w in t.waiting %}
+      <div class="person-row waiting-row">
+        <a href="/people/{{ w.person.id }}#messages-end" class="person-name">{{ w.person.name }}</a>
+        <span class="dim">· no reply in {{ w.days }} days · {{ w.channel_label }}</span>
+        <form method="post" action="/assistant" class="nudge-form"><input type="hidden" name="text" value="{{ nudge_text(w) }}"><button type="submit" class="act">Draft a nudge</button></form>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
     <section class="panel">
       <h2>Pipeline</h2>
       {% if t.pipeline %}

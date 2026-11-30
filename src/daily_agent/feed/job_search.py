@@ -529,6 +529,23 @@ class JobSearch:
             row.updated_at = _now_iso(now)
             session.add(row)
 
+    def mark_contacted(self, person_id: str, day: date) -> None:
+        """Record the last contact day without counting it as an edit."""
+        with session_scope(self._engine) as session:
+            row = session.get(PersonRow, person_id)
+            if row is not None and day.isoformat() > (row.last_contacted_on or ""):
+                row.last_contacted_on = day.isoformat()
+                session.add(row)
+
+    def updated_at(self, person_id: str) -> datetime | None:
+        """When the person was last edited (a follow-up set or changed)."""
+        with session_scope(self._engine) as session:
+            row = session.get(PersonRow, person_id)
+        if row is None or not row.updated_at:
+            return None
+        moment = datetime.fromisoformat(row.updated_at)
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
     def delete_person(self, person_id: str) -> None:
         with session_scope(self._engine) as session:
             session.execute(delete(PersonRow).where(PersonRow.id == person_id))
