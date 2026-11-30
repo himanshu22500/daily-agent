@@ -265,7 +265,8 @@ class CodePractice:
         self, *, limit: int | None = None, retry_failed: bool = False
     ) -> list[tuple[str, str, str]]:
         """``(key, title, text)`` of DSA problem cards with no test set,
-        oldest first; with ``retry_failed`` also the ones that failed."""
+        newest first (the daily problems the reader is on); with
+        ``retry_failed`` also the ones that failed."""
         with session_scope(self._engine) as session:
             done = select(CodeTestRow.key)
             if retry_failed:
@@ -274,7 +275,7 @@ class CodePractice:
                 select(InsightRow.key, InsightRow.title, InsightRow.text)
                 .where(InsightRow.type == PROBLEM_TYPE)
                 .where(InsightRow.key.not_in(done))
-                .order_by(InsightRow.captured_at, InsightRow.key)
+                .order_by(InsightRow.captured_at.desc(), InsightRow.key)
             )
             if limit is not None:
                 query = query.limit(limit)

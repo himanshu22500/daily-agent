@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import pytest
@@ -302,7 +302,9 @@ def test_a_card_with_tests_has_an_editor_with_its_starter_code(client):
     box = re.search(r"<textarea[^>]*data-code-box>(.*?)</textarea>", page, re.S)
     assert html.unescape(box.group(1)) == TESTS.starter
     # A card without tests (or a drill) has none.
-    assert "code-pad" not in client.get(f"/i/{quote(OTHER, safe='')}").text
+    # A problem whose tests aren't written yet says so; a drill has no panel.
+    pending = client.get(f"/i/{quote(OTHER, safe='')}").text
+    assert "code-pending" in pending and "data-code-box" not in pending
     assert "code-pad" not in client.get(f"/i/{quote(DRILL, safe='')}").text
 
 
@@ -345,3 +347,15 @@ def test_bad_runs_are_refused(client):
         headers={"Origin": "https://evil.example"},
     )
     assert cross.status_code == 403
+
+
+def test_the_newest_cards_get_tests_first(db):
+    newer = item_key("dsa-daily", "fresh")
+    PrepItems(db).put(
+        "dsa-daily",
+        "Daily DSA",
+        [PrepItem(newer, PROBLEM_TYPE, "Fresh", "Today's.\n\n### Pattern\nHeap", [])],
+        track=DSA,
+        now=NOW + timedelta(days=1),
+    )
+    assert [k for k, _, _ in CodePractice(db).missing()] == [newer, KEY, OTHER]
