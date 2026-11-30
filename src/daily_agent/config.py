@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     # An application still in Applied with nothing logged for this many days
     # is "silent": marked on the board and listed on Today (#193). 0 = off.
     stale_application_days: int = 14
+    # Jobs inbox (#192): jobs Claude scores below this (0-100) are skipped;
+    # they stay visible under Skipped.
+    job_min_score: int = 60
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

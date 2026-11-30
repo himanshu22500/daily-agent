@@ -40,6 +40,45 @@ stage and next step.
   one stage at a time, picked from tabs (`?stage=`). The old list is
   `?view=list`.
 
+## 2026-11-30 — The job-hunt autopilot: find → match → approve → apply → track (#192)
+
+The maintainer wants the app to find jobs, judge them, and apply for them,
+with the reader in the loop. #192 is the foundation; the job sources and
+auto-apply (later issues) build on its API.
+
+- **The pipeline.** *Find*: job sources hand in postings; each is stored
+  once in `job_postings`, unique on `(source, external_id)`, and a dedup
+  key (normalized company + title + city: legal suffixes, "Sr"/"II" and
+  Bangalore/Bengaluru-style aliases folded) keeps one job seen on two
+  sources from showing twice. *Match*: Claude scores each new job 0-100
+  against the job profile (`job_profile`, one JSON row, so fields can be
+  added without a schema change) and the current resume, with a verdict,
+  reasons and concerns. *Approve*: the reader approves or skips on `/jobs`.
+  *Apply*: later issues. *Track*: Mark applied creates the Companies row
+  (stage Applied) and links it.
+- **Approval gate.** Nothing is ever submitted without the reader's
+  approval. Approving only moves a job to Approved; the apply issues act
+  only on approved jobs.
+- **Scoring runs on the Mac, in the Ask loop** (`QuestionSync.jobs`), on
+  the Ask model (Opus 5.5), with no tools; the prompt says job posts are
+  data, not instructions. Claims follow company research's pattern (a
+  conditional update, a 20-minute claim TTL), and a job is tried 3 times.
+  Below `DAILY_AGENT_JOB_MIN_SCORE` (default 60) a job is skipped but stays
+  under Skipped, where Un-skip brings it back. Companies on the profile's
+  skip list are skipped without asking Claude. Nothing is scored until
+  there's a profile or a resume.
+- **Sources plug in via `JobSource`** (`name`, `interval`,
+  `async find(since=...)`), listed in `cli._job_sync`. `JobSync` asks each
+  source when its interval has passed, from its last *successful* check;
+  `job_sources` records each check's time, count and error. A failing
+  source is recorded and never stops the others or the scoring.
+- **LinkedIn jobs come from LinkedIn's job-alert emails via Gmail**
+  (`Gmail.search`, which keeps each message's HTML for the links), not by
+  driving the logged-in LinkedIn account. A LinkedIn browser approach is
+  being explored separately. Searching for alert senders widens what the
+  Gmail connector reads beyond the people in the app (#174) to those
+  senders only.
+
 ## 2026-11-30 — Messages: one hub, channels on the Mac, Gmail first (#174)
 
 The maintainer wants their Gmail, WhatsApp and LinkedIn conversations with

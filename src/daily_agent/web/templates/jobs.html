@@ -1,0 +1,101 @@
+{% extends "layout.html" %}
+{% set section = "jobs" %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+<main class="jobs">
+<div class="jobs-head">
+  <h1>Jobs</h1>
+  <p class="jobs-sub">{% if not profile.is_empty %}Scored for {{ (profile.roles|join(", ")) or profile.level or "you" }} · {% endif %}<a href="/jobs/profile">Your job profile</a></p>
+</div>
+{% if profile.is_empty %}
+<a class="panel job-nudge" href="/jobs/profile">
+  <span class="spark" aria-hidden="true">✦</span>
+  <span><strong>Set up your job profile</strong><br><span class="dim small">The roles, level, cities and pay you want. Claude scores every job against it and your resume{% if not current_resume() %} (upload it under My resume){% endif %}.</span></span>
+</a>
+{% endif %}
+<nav class="tabs job-tabs" aria-label="Jobs">
+  {% for name, (label, n) in tabs.items() %}
+  <a class="tab{% if name == tab %} on{% endif %}" href="/jobs?tab={{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="count">{{ n }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if tab == "matches" %}
+<details class="add-box"{% if form %} open{% endif %}>
+  <summary><span class="add-plus" aria-hidden="true">+</span> Add a job</summary>
+  <form method="post" action="/jobs" class="job-form">
+    <div class="fields">
+      <label class="field field-wide"><span>Link</span><input name="url" value="{{ form.get('url', '') }}" required maxlength="2000" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://…"></label>
+      <label class="field"><span>Job title</span><input name="title" value="{{ form.get('title', '') }}" required maxlength="200" placeholder="SDE-2, Backend"></label>
+      <label class="field"><span>Company</span><input name="company" value="{{ form.get('company', '') }}" required maxlength="200" autocomplete="off"></label>
+      <label class="field"><span>Location (optional)</span><input name="location" value="{{ form.get('location', '') }}" maxlength="200" placeholder="Bengaluru (Hybrid)"></label>
+      <label class="field field-wide"><span>Description (optional; Claude scores better with it)</span><textarea name="description" rows="5" maxlength="50000" placeholder="Paste the job post">{{ form.get('description', '') }}</textarea></label>
+    </div>
+    <div class="form-bar"><button type="submit" class="btn-primary">Add job</button></div>
+  </form>
+</details>
+{% endif %}
+{% if postings %}
+<ul class="job-list">
+  {% for p in postings %}
+  {% set after = loop.nextitem or loop.previtem %}
+  {% set back = "/jobs?tab=" ~ tab ~ ("#job-" ~ after.id if after else "") %}
+  <li class="job-card state-{{ p.state }}" id="job-{{ p.id }}">
+    <div class="job-top">
+      {% if p.score is not none %}
+      <span class="job-score {{ 'is-high' if p.score >= 80 else ('is-mid' if p.score >= 60 else 'is-low') }}" title="Fit score: {{ p.score }} of 100">{{ p.score }}</span>
+      {% else %}
+      <span class="job-score is-none" title="Not scored yet">–</span>
+      {% endif %}
+      <div class="co-main">
+        <a class="job-title" href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a>
+        <span class="job-company">{{ p.company }}{% if p.location %} <span class="dim">· {{ p.location }}</span>{% endif %}</span>
+        <span class="job-meta">{{ p.source_label }} · found {{ p.found_at|ago_long }}{% if p.posted_at %} · posted {{ p.posted_at|ago_long }}{% endif %}</span>
+      </div>
+    </div>
+    {% if p.verdict %}<p class="job-verdict"><span class="spark" aria-hidden="true">✦</span> {{ p.verdict }}</p>{% endif %}
+    {% if p.reasons or p.concerns %}
+    <ul class="job-points">
+      {% for r in p.reasons %}<li class="is-for"><span aria-hidden="true">✓</span> {{ r }}</li>{% endfor %}
+      {% for c in p.concerns %}<li class="is-against"><span aria-hidden="true">!</span> {{ c }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if p.state == "new" %}
+    {% if p.unscorable %}<p class="form-error small">Couldn't score it: {{ p.score_error }}</p>
+    {% elif p.score_error %}<p class="dim small">Scoring failed ({{ p.score_error }}); it'll be tried again.</p>
+    {% else %}<p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude scores it on your Mac.</p>{% endif %}
+    {% endif %}
+    {% if p.state in ("skipped", "expired") and p.skip_reason %}<p class="dim small job-why">{{ p.skip_reason }}</p>{% endif %}
+    {% if p.state == "applied" %}
+    <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
+    {% endif %}
+    {% if p.description %}
+    <details class="brief job-post"><summary>The job post</summary><div class="brief-text">{{ p.description|truncate(6000) }}</div></details>
+    {% endif %}
+    <form method="post" action="/jobs/{{ p.id }}" class="job-actions">
+      <input type="hidden" name="next" value="{{ back }}">
+      <a class="act" href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">Open ↗</a>
+      {% if p.state in ("new", "scored") %}
+      <button type="submit" name="do" value="approve" class="act act-go">Approve</button>
+      <button type="submit" name="do" value="skip" class="act">Skip</button>
+      <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
+      {% elif p.state in ("approved", "failed") %}
+      <button type="submit" name="do" value="applied" class="act act-go">Mark applied</button>
+      <button type="submit" name="do" value="skip" class="act">Skip</button>
+      {% elif p.state in ("skipped", "expired") %}
+      <button type="submit" name="do" value="unskip" class="act">Un-skip</button>
+      {% endif %}
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% elif tab == "matches" %}
+<p class="empty-note">No matches yet. Jobs you add here, and later from LinkedIn alerts and company job boards, are scored by Claude on your Mac and listed best first.</p>
+{% elif tab == "approved" %}
+<p class="empty-note">Nothing approved. Approve a match to keep it here until you've applied.</p>
+{% elif tab == "applied" %}
+<p class="empty-note">No applications yet. "Mark applied" adds the company to Companies, at Applied.</p>
+{% else %}
+<p class="empty-note">Nothing skipped. Jobs Claude scores low are skipped automatically and listed here.</p>
+{% endif %}
+</main>
+{% endblock %}
