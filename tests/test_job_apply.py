@@ -588,10 +588,11 @@ def test_dry_run_fills_but_never_submits(db):
     run(sync)
     run(sync)
     driver = drivers[-1]
-    assert driver.submitted == 0 and driver.filled and driver.attached
+    # A dry run sends nothing to the company: no resume upload either.
+    assert driver.submitted == 0 and driver.filled and not driver.attached
     app = sync.applications.latest(posting.id)
     assert app.state == DRY_RUN and app.mode == DRY and app.has_screenshot
-    assert "not submitted" in app.result
+    assert "not submitted" in app.result and "resume not attached" in app.result
     assert sync.postings.get(posting.id).state == APPROVED
     assert not pings
     # It isn't tried again by itself; "Prepare again" queues a new attempt
@@ -754,7 +755,7 @@ def test_the_cli_dry_run_never_submits_or_moves_the_job(db):
     app = asyncio.run(sync.dry_run(posting.id))
     assert app.state == DRY_RUN and app.mode == DRY
     assert "1 required still empty" in app.result
-    assert all(d.submitted == 0 for d in drivers) and drivers[-1].attached
+    assert all(d.submitted == 0 for d in drivers) and not drivers[-1].attached
     assert sync.postings.get(posting.id).state == APPROVED and not pings
     with pytest.raises(KeyError):
         asyncio.run(sync.dry_run("nope"))

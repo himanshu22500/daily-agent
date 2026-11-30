@@ -23,8 +23,9 @@ reader didn't approve.
   off it's sent straight after preparing, unless something needs the
   reader.
 - **Modes** (`DAILY_AGENT_AUTO_APPLY`): `off` (or `false`) does nothing;
-  `dry_run` (the default) fills the form, attaches the resume and takes a
-  screenshot, but never clicks submit; `submit` submits, and a confirmation
+  `dry_run` (the default) fills the form and takes a screenshot, but never
+  clicks submit and never attaches the resume (Lever and Ashby read a resume
+  the moment it is attached), so nothing reaches the company; `submit` submits, and a confirmation
   page or text marks the job applied (which creates its Companies row). A
   packet prepared as a dry run stays one even if the mode is changed before
   it's sent, so Send always does what the page said. The maintainer does the

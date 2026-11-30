@@ -16,9 +16,10 @@ one pass, run in the Ask loop (``QuestionSync.apply``) where ``claude`` is:
    default), or goes straight to sending with review off, unless something
    needs the reader.
 3. **Send** (one per pass, before preparing). The form is opened again and
-   filled from the packet, with the current resume attached. In ``dry_run``
-   mode (the default) it stops there, with a screenshot. In ``submit`` mode
-   it's submitted, and a confirmation page or text marks the job applied
+   filled from the packet. In ``dry_run`` mode (the default) it stops there,
+   with a screenshot, and nothing reaches the company: the resume is only
+   attached in ``submit`` mode (Lever and Ashby read it as soon as it is).
+   In ``submit`` mode it's submitted, and a confirmation page or text marks the job applied
    (which creates its Companies row). At most ``per_day`` are submitted per
    local day, ``gap`` apart.
 
@@ -486,7 +487,10 @@ class ApplySync:
                 ),
                 None,
             )
-            if resume is not None:
+            # A dry run sends nothing to the company: Lever and Ashby read a
+            # resume as soon as it's attached, so it's only attached for real.
+            attach = resume is not None and mode == SUBMIT
+            if attach:
                 await self._attach(driver, resume.key)
             failed = [
                 packet[k].label for k in unfilled if k in packet and packet[k].required
@@ -499,7 +503,9 @@ class ApplySync:
             shot = await driver.screenshot()
             sent = summary(f for f in app.fields if f.key in on_form)
             if mode != SUBMIT:
-                notes = [f"filled {len(values) + (resume is not None)} field(s)"]
+                notes = [f"filled {len(values)} field(s)"]
+                if resume is not None:
+                    notes.append("resume not attached (a dry run sends nothing)")
                 if unfilled:
                     notes.append(f"couldn't fill {len(unfilled)}")
                 if empty:
