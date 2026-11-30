@@ -18,6 +18,19 @@
     {% endfor %}
   </section>
   {% endif %}
+  {% if t.from_email %}
+  <section class="rail-box" id="from-email">
+    <h3>Updated from email</h3>
+    <p class="dim small">{{ t.email_applications }} application{{ "s" if t.email_applications != 1 }} updated from email</p>
+    {% for u in t.from_email[:5] %}
+    <div class="rail-item rail-silent">
+      <a class="ri-main" href="/companies/{{ u.company.id }}#timeline"><strong>{{ u.company.name }}</strong> · {{ u.mail.actions|join("; ") }}</a>
+      <a class="ri-people" href="{{ u.mail.link }}" target="_blank" rel="noopener noreferrer">From email ↗</a>
+      <form method="post" action="/job-mail/{{ u.mail.id|urlencode }}/undo" class="nudge-form"><input type="hidden" name="next" value="{{ request.url.path }}"><button type="submit" class="act act-quiet">Undo</button></form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% set replies = unread_threads() %}
   {% if replies %}
   <section class="rail-box">

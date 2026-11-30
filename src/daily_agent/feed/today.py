@@ -11,19 +11,21 @@ every page on a wide screen:
 - practice: today's DSA problem (and whether its code passes), today's system
   design card, and how many cards per track are waiting;
 - the pipeline at a glance (companies per live stage) and the days left to
-  the interview date, when one is set.
+  the interview date, when one is set;
+- what email changed in the last 48 hours (#196), each with an Undo.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timezone
+from datetime import date, datetime, timezone
 
 from .code_practice import Attempt, CodePractice
 from .design_daily import SOURCE_ID as DESIGN_SOURCE
 from .dsa_daily import DAILY_SOURCE as DSA_SOURCE
 from .follow_ups import Waiting, waiting_on_reply
 from .job_board import STALE_DAYS, Card, silent_applications
+from .job_mail import JobMailStore, MailUpdate, recent_updates
 from .messages import MessageStore
 from .job_search import ACTIVE, STAGES, Company, JobSearch, Person, RoundAhead
 from .web_feed import WebFeed
@@ -52,6 +54,7 @@ class TodaySummary:
     days_left: int | None = None  # to the interview date
     waiting: list[Waiting] = field(default_factory=list)  # no reply yet (#179)
     silent: list[Card] = field(default_factory=list)  # applications (#193)
+    from_email: list[MailUpdate] = field(default_factory=list)  # (#196)
 
     @property
     def to_do(self) -> int:
@@ -66,6 +69,11 @@ class TodaySummary:
     def cards_due(self) -> int:
         return sum(self.due.values())
 
+    @property
+    def email_applications(self) -> int:
+        """How many applications email changed (``from_email``)."""
+        return len({u.company.id for u in self.from_email})
+
 
 def build_today(
     today: date,
@@ -78,6 +86,8 @@ def build_today(
     zone=None,
     wait_days: int = 4,
     stale_days: int = STALE_DAYS,
+    job_mail: JobMailStore | None = None,
+    now: datetime | None = None,
 ) -> TodaySummary:
     companies = jobs.companies()
     summary = TodaySummary(
@@ -102,6 +112,10 @@ def build_today(
             jobs, today, zone=zone or timezone.utc, stale_days=stale_days
         ),
     )
+    if job_mail is not None:
+        summary.from_email = recent_updates(
+            job_mail, jobs, now=now or datetime.now(timezone.utc)
+        )
     if mail is not None and zone is not None:
         summary.waiting = waiting_on_reply(
             jobs, mail, zone=zone, today=today, after_days=wait_days

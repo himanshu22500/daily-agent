@@ -34,6 +34,7 @@ STORE_MODULES = (
     "insights_store",
     "job_applications",
     "job_boards",
+    "job_mail",
     "job_postings",
     "job_profile",
     "job_search",

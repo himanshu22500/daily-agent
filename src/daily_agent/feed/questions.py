@@ -354,6 +354,7 @@ class QuestionSync:
         research=None,
         jobs=None,
         apply=None,
+        job_mail=None,
     ) -> None:
         self.store = QuestionStore(db_path)
         self.feed = WebFeed(db_path)
@@ -370,6 +371,7 @@ class QuestionSync:
         self.research = research  # company research from the web (#187)
         self.jobs = jobs  # find jobs and score them (#192)
         self.apply = apply  # apply for approved ATS jobs (#197)
+        self.job_mail = job_mail  # applications updated from email (#196)
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -409,6 +411,12 @@ class QuestionSync:
             report.written += applied.written
             report.failed += applied.failed
             report.errors.extend(applied.errors)
+        if self.job_mail is not None:
+            mailed = await self.job_mail.run_once()
+            report.written += mailed.written
+            report.failed += mailed.failed
+            report.remaining += mailed.remaining
+            report.errors.extend(mailed.errors)
         if self.messages is not None:
             moved = await self.messages.run_once()
             report.written += moved.written
