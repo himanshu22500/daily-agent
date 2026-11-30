@@ -22,7 +22,8 @@ Gmail is connected:
    - confirmation: a company not in the pipeline is added at Applied (with
      the hiring system as its source, or the matching job from the jobs
      inbox, which is then marked applied); Wishlist moves to Applied.
-   - rejection → Rejected; offer → Offer.
+   - rejection → Rejected (only once applied: on the Wishlist it is noted,
+     since the company is one the reader means to go after); offer → Offer.
    - interview_invite → Screening (a recruiter screen) or Interviewing,
      the round with its time, and the next step.
    - assessment: an ``online`` round and the next step "Finish the
@@ -847,8 +848,17 @@ def plan_for(
             fields["applied_on"] = day.isoformat()
         if not closed:
             plan.posting = match_posting(company.name, company.role, postings)
-    elif kind == REJECTION:
-        if company is not None and forward(company.stage, REJECTED):
+    elif kind == REJECTION and company is not None:
+        if company.stage == WISHLIST:
+            # A Wishlist company is one the reader means to go after; a
+            # rejection there is from an earlier attempt, so note it, don't
+            # close the company.
+            plan.note = (
+                f"Earlier rejection ({day:%d %b %Y}): {verdict.summary}"
+                if verdict.summary
+                else f"Earlier rejection ({day:%d %b %Y})"
+            )
+        elif forward(company.stage, REJECTED):
             plan.stage = REJECTED
     elif kind == OFFER:
         if company is not None and forward(company.stage, OFFER_STAGE):

@@ -467,6 +467,27 @@ def test_a_rejection_closes_the_application(db):
     assert sync.store.get("m1").actions == ("Screening → Rejected",)
 
 
+def test_a_rejection_only_notes_a_wishlist_company(db):
+    # On the wishlist, the reader means to go after the company; a rejection
+    # is from an earlier attempt, so it's noted, not closing it.
+    jobs = JobSearch(db)
+    zomato = add(jobs, {"name": "Zomato", "stage": WISHLIST})
+    sync = make_sync(
+        db,
+        [mail("m1", "Application for Software Engineer Role")],
+        {
+            "Application for Software Engineer Role": verdict(
+                REJECTION, zomato.id, summary="Zomato won't move forward."
+            )
+        },
+    )
+    run(sync)
+    assert jobs.company(zomato.id).stage == WISHLIST
+    (noted,) = [e for e in jobs.events(zomato.id) if e.by == GMAIL]
+    assert noted.kind != STAGE and "Earlier rejection" in noted.detail
+    assert "Zomato won't move forward." in noted.detail
+
+
 def test_an_interview_invite_moves_it_on_adds_the_round_and_the_next_step(db):
     jobs = JobSearch(db)
     razorpay = add(jobs, {"name": "Razorpay", "next_step": "Wait"})
