@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import person_fields, follow_up %}
+{% set section = "people" %}
+{% block title %}{{ p.name }}{% endblock %}
+{% block main %}
+{% set co = company_of(p.company_id) if p.company_id else none %}
+<p class="crumb"><a href="/people">← People</a></p>
+<div class="jobs-head">
+  <h1>{{ p.name }}</h1>
+  <p class="jobs-sub">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</p>
+</div>
+{% if p.contact %}<p class="co-facts">{% if p.contact_href %}<a href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">{{ p.contact }}</a>{% else %}{{ p.contact }}{% endif %}</p>{% endif %}
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{{ follow_up(p, today, "/people/" ~ p.id) }}
+{% if p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
+{% if p.notes %}<section class="panel"><h2>Notes</h2><div class="co-notes">{{ p.notes }}</div></section>{% endif %}
+<section class="panel">
+  <details class="add-box"{% if error %} open{% endif %}>
+    <summary>Edit</summary>
+    <form method="post" action="/people/{{ p.id }}" class="job-form">
+      <input type="hidden" name="do" value="save">
+      {{ person_fields(form or p, companies) }}
+      <div class="form-bar"><button type="submit" class="btn-primary">Save</button></div>
+    </form>
+    <form method="post" action="/people/{{ p.id }}" class="danger-zone" onsubmit="return confirm('Delete {{ p.name|e }}?')">
+      <input type="hidden" name="do" value="delete">
+      <button type="submit" class="act act-danger">Delete</button>
+    </form>
+  </details>
+</section>
+{% endblock %}

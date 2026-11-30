@@ -1,0 +1,102 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import company_fields, round_fields, follow_up %}
+{% set section = "companies" %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="/companies">← Companies</a></p>
+<div class="jobs-head">
+  <h1>{{ c.name }}{% if c.role %} <span class="co-role">· {{ c.role }}</span>{% endif %}</h1>
+  <form method="post" action="/companies/{{ c.id }}" class="stage-pick">
+    <input type="hidden" name="do" value="stage">
+    <label><span class="visually-hidden">Stage</span>
+      <select name="stage" class="stage-select stage-{{ c.stage }}" onchange="this.form.requestSubmit()">
+        {% for code, name in stage_names.items() %}<option value="{{ code }}"{% if code == c.stage %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <noscript><button type="submit" class="act">Set</button></noscript>
+  </form>
+</div>
+<p class="co-facts">
+  {% if c.applied_on %}<span>Applied {{ c.applied_on|day }}</span>{% endif %}
+  {% if c.source %}<span>{{ c.source }}</span>{% endif %}
+  {% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">Job post ↗</a>{% endif %}
+</p>
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if c.next_step or c.next_on %}
+<p class="next-step{% if c.next_on and c.next_on <= today and c.active %} is-due{% endif %}"><strong>Next:</strong> {{ c.next_step or "—" }}{% if c.next_on %} · {{ "today" if c.next_on == today else c.next_on|day }}{% endif %}</p>
+{% endif %}
+{% if c.prep_tag %}
+<a class="prep-link" href="{{ feed_url(view='interview', tag=c.prep_tag) }}">Practise for {{ c.name }} →</a>
+{% endif %}
+
+<div class="jobs-cols">
+  <section class="panel" id="rounds">
+    <h2>Rounds</h2>
+    {% if rounds %}
+    <ol class="rounds">
+      {% for r in rounds %}
+      <li class="round out-{{ r.outcome }}" id="round-{{ r.id }}">
+        <details>
+          <summary>
+            <span class="round-mark" aria-hidden="true">{{ {"passed": "✓", "failed": "✕", "cancelled": "–", "waiting": "…"}.get(r.outcome, "○") }}</span>
+            <span class="round-name">{{ r.label }}</span>
+            <span class="round-out">{{ outcome_names[r.outcome] }}</span>
+            <span class="round-when">{% if r.at %}{{ r.day|day }}{% if r.time %} · {{ r.time }}{% endif %}{% else %}No date yet{% endif %}</span>
+          </summary>
+          {% if r.notes %}<div class="round-notes">{{ r.notes }}</div>{% endif %}
+          <form method="post" action="/companies/{{ c.id }}" class="job-form">
+            <input type="hidden" name="round" value="{{ r.id }}">
+            {{ round_fields(r) }}
+            <div class="form-bar">
+              <button type="submit" name="do" value="round-save" class="btn-primary">Save round</button>
+              <button type="submit" name="do" value="round-delete" class="act act-danger" formnovalidate>Delete</button>
+            </div>
+          </form>
+        </details>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty-note">No rounds yet.</p>
+    {% endif %}
+    <details class="add-box"{% if not rounds %} open{% endif %}>
+      <summary><span class="add-plus" aria-hidden="true">+</span> Add a round</summary>
+      <form method="post" action="/companies/{{ c.id }}" class="job-form">
+        <input type="hidden" name="do" value="round-add">
+        {{ round_fields(form if form and form.get('do') == 'round-add' else none) }}
+        <div class="form-bar"><button type="submit" class="btn-primary">Add round</button></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="panel">
+    <h2>People</h2>
+    {% for p in people %}
+    <div class="person-row">
+      <a href="/people/{{ p.id }}" class="person-name">{{ p.name }}</a>{% if p.title %} <span class="dim">· {{ p.title }}</span>{% endif %}
+      {{ follow_up(p, today, "/companies/" ~ c.id) }}
+    </div>
+    {% else %}
+    <p class="empty-note">Nobody linked yet.</p>
+    {% endfor %}
+    <a class="act add-link" href="/people?company={{ c.id }}#add">+ Add a person here</a>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Details</h2>
+  {% if c.notes %}<div class="co-notes">{{ c.notes }}</div>{% endif %}
+  <details class="add-box">
+    <summary>Edit details</summary>
+    <form method="post" action="/companies/{{ c.id }}" class="job-form">
+      <input type="hidden" name="do" value="save">
+      {{ company_fields(form if form and form.get('do') == 'save' else c) }}
+      <div class="form-bar"><button type="submit" class="btn-primary">Save</button></div>
+    </form>
+    <form method="post" action="/companies/{{ c.id }}" class="danger-zone" onsubmit="return confirm('Delete {{ c.name|e }} and its rounds?')">
+      <input type="hidden" name="do" value="delete">
+      <button type="submit" class="act act-danger">Delete company</button>
+    </form>
+  </details>
+</section>
+{% endblock %}

@@ -30,6 +30,7 @@ STORE_MODULES = (
     "design_daily",
     "dsa_daily",
     "insights_store",
+    "job_search",
     "instagram_posts",
     "mock_interviews",
     "outbox",

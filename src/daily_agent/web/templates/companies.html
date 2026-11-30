@@ -1,0 +1,39 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import company_fields %}
+{% set section = "companies" %}
+{% block title %}Companies{% endblock %}
+{% block main %}
+<div class="jobs-head">
+  <h1>Companies</h1>
+  <p class="jobs-sub">{{ companies|selectattr("active")|list|length }} in the pipeline{% set closed = companies|rejectattr("active")|list|length %}{% if closed %} · {{ closed }} closed{% endif %}</p>
+</div>
+<details class="add-box"{% if error or not companies %} open{% endif %}>
+  <summary><span class="add-plus" aria-hidden="true">+</span> Add a company</summary>
+  <form method="post" action="/companies" class="job-form">
+    {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    {{ company_fields(form) }}
+    <div class="form-bar"><button type="submit" class="btn-primary">Add company</button></div>
+  </form>
+</details>
+<div class="pipeline">
+  {% for stage, name, items in groups if items %}
+  <section class="stage stage-{{ stage }}">
+    <h2><span class="stage-dot" aria-hidden="true"></span>{{ name }} <span class="count">{{ items|length }}</span></h2>
+    <ul class="company-list">
+      {% for c in items %}
+      <li>
+        <a class="company-row" href="/companies/{{ c.id }}">
+          <span class="co-icon" style="--sh:{{ source_hue(c.name) }}" aria-hidden="true">{{ source_initial(c.name) }}</span>
+          <span class="co-main">
+            <span class="co-name">{{ c.name }}{% if c.role %} <span class="co-role">· {{ c.role }}</span>{% endif %}</span>
+            {% if c.next_step or c.next_on %}<span class="co-next{% if c.next_on and c.next_on <= today and c.active %} is-due{% endif %}">{{ c.next_step or "Next step" }}{% if c.next_on %} · {{ c.next_on|day }}{% endif %}</span>
+            {% elif c.source %}<span class="co-next">{{ c.source }}</span>{% endif %}
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}
