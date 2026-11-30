@@ -229,6 +229,7 @@
     const reader = overlay.querySelector("[data-reader]");
     markSeen(reader && reader.dataset.key, { now: true });
     askReady();
+    codeReady();
   }
 
   function hideReader() {
@@ -250,7 +251,10 @@
     else hideReader();
   });
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && overlay && !overlay.hidden) closeReader();
+    if (event.key === "Escape" && overlay && !overlay.hidden) {
+      if (event.target.matches && event.target.matches("[data-code-box]")) return; // keep the code
+      closeReader();
+    }
   });
 
   // A standalone /i/<key> page: opening it is a view. Not when a grade's form
@@ -348,6 +352,156 @@
       form.submit(); // the plain post grades it and comes back to the reader
     }
   });
+
+  // --- Code it (#164): a small Python editor on DSA problem cards --------------------
+  // A textarea that indents like an editor (Tab, Shift+Tab, Enter keeps the
+  // indent and adds one after ":", Backspace removes a whole indent), runs
+  // with Cmd/Ctrl+Enter, and keeps an unsent draft on this device until a run
+  // saves it on the server.
+  const INDENT = "    ";
+  const draftKey = (pad) => "code:" + pad.dataset.key;
+
+  function insert(box, text) {
+    box.focus();
+    // execCommand keeps the browser's undo history; setRangeText is the fallback.
+    if (!document.execCommand || !document.execCommand("insertText", false, text)) {
+      box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+    }
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function lineStart(value, at) {
+    return value.lastIndexOf("\n", at - 1) + 1;
+  }
+
+  function shiftLines(box, dedent) {
+    const { value, selectionStart: from, selectionEnd: to } = box;
+    const start = lineStart(value, from);
+    const end = to > from && value[to - 1] === "\n" ? to - 1 : to;
+    const lines = value.slice(start, end).split("\n");
+    const changed = lines.map((line) =>
+      dedent ? line.replace(/^ {1,4}/, "") : line.length ? INDENT + line : line,
+    );
+    box.setSelectionRange(start, end);
+    insert(box, changed.join("\n"));
+    box.setSelectionRange(start, start + changed.join("\n").length);
+  }
+
+  function saveDraft(box) {
+    const pad = box.closest("[data-code]");
+    try {
+      localStorage.setItem(draftKey(pad), JSON.stringify({ code: box.value, at: new Date().toISOString() }));
+    } catch {}
+  }
+
+  function codeReady() {
+    document.querySelectorAll("[data-code]").forEach((pad) => {
+      const box = pad.querySelector("[data-code-box]");
+      if (!box || pad.dataset.ready) return;
+      pad.dataset.ready = "1";
+      let draft = null;
+      try {
+        draft = JSON.parse(localStorage.getItem(draftKey(pad)) || "null");
+      } catch {}
+      // A draft typed here after the last run (on any device) wins.
+      if (draft && draft.code !== box.value && (!pad.dataset.ranAt || draft.at > pad.dataset.ranAt)) {
+        box.value = draft.code;
+        pad.open = true;
+      }
+    });
+  }
+
+  document.addEventListener("input", (event) => {
+    if (event.target.matches("[data-code-box]")) saveDraft(event.target);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const box = event.target;
+    if (!box.matches || !box.matches("[data-code-box]") || event.isComposing) return;
+    const { value, selectionStart: from, selectionEnd: to } = box;
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      box.form.requestSubmit(box.form.querySelector(".run-btn"));
+    } else if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      if (event.shiftKey || value.slice(from, to).includes("\n")) shiftLines(box, event.shiftKey);
+      else insert(box, INDENT.slice((from - lineStart(value, from)) % 4));
+    } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      const line = value.slice(lineStart(value, from), from);
+      let indent = line.match(/^ */)[0];
+      if (/:\s*(#.*)?$/.test(line)) indent += INDENT;
+      else if (/^\s*(return|pass|break|continue|raise)\b/.test(line)) indent = indent.slice(4);
+      insert(box, "\n" + indent);
+    } else if (event.key === "Backspace" && from === to && from > 0) {
+      const before = value.slice(lineStart(value, from), from);
+      if (before.length && /^ +$/.test(before)) {
+        event.preventDefault();
+        const drop = before.length % 4 || 4;
+        box.setSelectionRange(from - drop, from);
+        insert(box, "");
+      }
+    }
+  });
+
+  document.addEventListener("click", (event) => {
+    const reset = event.target.closest("[data-code-reset]");
+    if (!reset) return;
+    const pad = reset.closest("[data-code]");
+    const box = pad.querySelector("[data-code-box]");
+    const starter = pad.querySelector("template[data-starter]").content.textContent;
+    if (box.value !== starter && !confirm("Replace your code with the starter code?")) return;
+    box.select();
+    insert(box, starter);
+    box.setSelectionRange(0, 0);
+  });
+
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    if (!form.matches("form[data-code-form]")) return;
+    event.preventDefault();
+    if (form.dataset.busy) return;
+    form.dataset.busy = "1";
+    const pad = form.closest("[data-code]");
+    const box = form.querySelector("[data-code-box]");
+    const button = form.querySelector(".run-btn");
+    const out = pad.querySelector("[data-run-out]");
+    button.disabled = true;
+    button.textContent = "Running…";
+    try {
+      const res = await fetch(form.action, {
+        method: "POST",
+        body: new URLSearchParams({ code: box.value }),
+        headers: { "X-Requested-With": "fetch" },
+      });
+      if (![200, 400].includes(res.status)) throw new Error(String(res.status));
+      const tpl = document.createElement("template");
+      tpl.innerHTML = await res.text();
+      const fresh = tpl.content.querySelector("[data-code]");
+      const caret = [box.selectionStart, box.selectionEnd, box.scrollTop];
+      pad.replaceWith(fresh);
+      const next = fresh.querySelector("[data-code-box]");
+      next.setSelectionRange(caret[0], caret[1]);
+      next.scrollTop = caret[2];
+      if (res.ok) {
+        try {
+          localStorage.removeItem(draftKey(fresh));
+        } catch {}
+      }
+      codeReady();
+      fresh.querySelector("[data-run-out]").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    } catch {
+      delete form.dataset.busy;
+      button.disabled = false;
+      button.textContent = "Run tests";
+      out.innerHTML = "";
+      const note = document.createElement("p");
+      note.className = "run-summary is-fail";
+      note.textContent = "Couldn't run it. Check the connection and try again.";
+      out.append(note);
+    }
+  });
+  codeReady(); // a standalone reader page
 
   // --- Clicks: menus, share, copy, text size, open/close reader ---------------------
   function closeMenus(except) {

@@ -1384,7 +1384,7 @@ prep_app.add_typer(prep_dsa_app, name="dsa")
 
 
 def _dsa_sync(settings, model: str | None = None):
-    from .agents.dsa_writer import write_drills, write_problem
+    from .agents.dsa_writer import write_drills, write_problem, write_test_set
     from .feed.dsa_daily import DsaSync
 
     chosen = model or settings.prep_model
@@ -1394,6 +1394,8 @@ def _dsa_sync(settings, model: str | None = None):
         lambda request: write_drills(chosen, request),
         per_day=settings.prep_dsa_per_day,
         drills_per_day=settings.prep_drills_per_day,
+        write_test_set=lambda request: write_test_set(chosen, request),
+        test_sets_per_run=settings.prep_code_tests_per_run,
     )
 
 
@@ -1428,6 +1430,37 @@ def prep_dsa_status() -> None:
         )
     for job in status.failed:
         console.print(f"  failed: {job.id}: {job.error}", markup=False)
+    sync = _dsa_sync(get_settings())
+    ready, problems = sync.practice.counts()
+    console.print(
+        f"Code it: {ready} of {problems} DSA problem(s) have tests to run.",
+        markup=False,
+    )
+    for key, error in sync.practice.failed():
+        console.print(f"  no tests: {key}: {error}", markup=False)
+
+
+@prep_dsa_app.command("tests")
+def prep_dsa_tests(
+    limit: int = typer.Option(
+        None, help="Write at most N test sets (default: every card without one)."
+    ),
+    retry: bool = typer.Option(False, help="Also retry cards that failed before."),
+    model: str = typer.Option(None, help="Claude Code model (default: prep_model)."),
+) -> None:
+    """Write test sets for DSA cards that have none (the Blinkit pack, older
+    daily problems), so they can be coded in the card's editor (#164)."""
+    sync = _dsa_sync(get_settings(), model)
+    report = asyncio.run(sync.backfill(limit=limit, retry_failed=retry))
+    console.print(
+        f"Wrote {report.test_sets} test set(s)"
+        + (f", {report.failed} failed" if report.failed else "")
+        + (f"; cost ${SPEND.cost_usd:.2f}" if SPEND.calls else "")
+        + ".",
+        markup=False,
+    )
+    for error in report.errors:
+        console.print(f"  {error}", markup=False)
 
 
 @prep_dsa_app.command("write")

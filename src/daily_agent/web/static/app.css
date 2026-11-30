@@ -706,6 +706,109 @@ details.step[open] > summary .if-open { display: inline; }
 .step-count { color: var(--muted); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
 details.step[open] > summary .step-count { margin-left: auto; }
 
+/* Code it (#164): write a solution and run it against the card's tests. */
+.code-pad {
+  margin: 14px 0 10px;
+  border: 1px solid var(--card-line);
+  border-radius: 18px;
+  background: var(--card);
+  scroll-margin-top: 72px;
+}
+.code-pad > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 16px;
+  list-style: none;
+  cursor: pointer;
+}
+.code-pad > summary::-webkit-details-marker { display: none; }
+.code-pad > summary::before { content: "</>"; color: var(--track-dsa); font: 700 0.85rem var(--mono); }
+.code-title { font-weight: 600; }
+.code-meta { color: var(--muted); font-size: 0.85rem; }
+.code-chip {
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.code-chip.is-pass { background: color-mix(in srgb, var(--right) 16%, transparent); color: var(--right); }
+.code-chip.is-fail { background: color-mix(in srgb, var(--love) 14%, transparent); color: var(--love); }
+.code-pad form { margin: 0; padding: 0 12px; }
+.code-box {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 260px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: 14px/1.55 var(--mono);
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+}
+.code-box:focus { outline: 2px solid var(--track-dsa); outline-offset: -1px; }
+.code-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 12px; }
+.run-btn {
+  min-height: 42px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--track-dsa);
+  color: var(--surface);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.run-btn:disabled { opacity: 0.6; cursor: default; }
+.code-hint { color: var(--muted); font-size: 0.78rem; }
+.code-reset {
+  margin-left: auto;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+@media (hover: none) { .code-hint { display: none; } }
+.run-out { padding: 0 12px; }
+.run-out:empty { display: none; }
+.run-out > :last-child { margin-bottom: 14px; }
+.run-summary { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.run-summary.is-pass { background: color-mix(in srgb, var(--right) 12%, var(--surface)); color: var(--right); }
+.run-summary.is-fail { background: color-mix(in srgb, var(--love) 10%, var(--surface)); color: var(--love); }
+.run-last { margin: 0 0 12px; color: var(--muted); font-size: 0.88rem; }
+.run-cases { margin: 0; padding: 0; list-style: none; }
+.run-case { border-top: 1px solid var(--line); }
+.run-case > summary { padding: 8px 2px; font-size: 0.92rem; font-weight: 600; cursor: pointer; list-style: none; }
+.run-case > summary::-webkit-details-marker { display: none; }
+.run-case.is-pass .run-mark { color: var(--right); }
+.run-case.is-fail .run-mark { color: var(--love); }
+.run-case .dim { color: var(--muted); font-weight: 500; }
+.run-case dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 0.86rem; }
+.run-case dt { color: var(--muted); }
+.run-case dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.run-case code { white-space: pre-wrap; }
+.run-err { color: var(--love); }
+.run-stdout {
+  max-height: 180px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--code);
+  font: 0.82rem/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
 /* Drill options: tap one to answer. */
 .options { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 16px; }
 .option {
