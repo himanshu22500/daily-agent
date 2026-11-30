@@ -37,6 +37,11 @@
     {% else %}
     <p class="run-summary is-fail" role="status">{{ ran.passed }} of {{ ran.total }} tests passed</p>
     {% endif %}
+    {# The card stays in the deck until it's graded: grade right here. #}
+    <form class="run-grade" method="post" action="/items/{{ quote(entry.key) }}/grade?as=grade&amp;from={{ quote(close_url or '/') }}">
+      <span class="dim small">Grade it:</span>
+      {% for code, name in grade_names.items() %}<button type="submit" name="grade" value="{{ code }}" class="grade-btn g-{{ code }}{% if (code == 'got' and ran.ok) or (code == 'missed' and not ran.ok and not ran.passed) %} is-suggested{% endif %}">{{ name }}</button>{% endfor %}
+    </form>
     {% if ran.cases %}
     <ol class="run-cases">
       {% for case in ran.cases %}

@@ -51,8 +51,9 @@
     <div class="chips">
       <a class="chip{% if not filters.track %} on{% endif %}" href="{{ feed_url(view='interview') }}">All</a>
       {% for id, name, count in tracks %}
-      <a class="chip chip-track{% if filters.track == id %} on{% endif %}" href="{{ feed_url(view='interview', track=id) }}" title="{{ name }} ({{ count }})">{{ name }}</a>
+      <a class="chip chip-track{% if filters.track == id %} on{% endif %}" href="{{ feed_url(view='interview', track=id, all=filters.all) }}" title="{{ name }} ({{ count }})">{{ name }}</a>
       {% endfor %}
+      <a class="chip chip-browse{% if filters.all %} on{% endif %}" href="{{ feed_url(view='interview', track=filters.track, all='' if filters.all else '1') }}" title="Every card, due or not">{{ "Due ✕" if filters.all else "Browse all" }}</a>
     </div>
     {% endif %}
     {% if filters.tag or points %}
