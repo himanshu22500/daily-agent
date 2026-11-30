@@ -1,0 +1,76 @@
+{# Forms for the job search (#167). `f` is what was typed (after an error)
+   or the saved record; every field is optional except the name. #}
+{% macro val(f, name) %}{{ (f[name] if f is mapping else f|attr(name)) if f else "" }}{% endmacro %}
+
+{% macro company_fields(f) %}
+<div class="fields">
+  <label class="field"><span>Company</span><input name="name" value="{{ val(f, 'name') }}" required maxlength="200" autocomplete="off"></label>
+  <label class="field"><span>Role</span><input name="role" value="{{ val(f, 'role') }}" maxlength="200" placeholder="SDE-2, Backend"></label>
+  <label class="field"><span>Stage</span>
+    <select name="stage">
+      {% set current = val(f, 'stage') or 'applied' %}
+      {% for code, name in stage_names.items() %}<option value="{{ code }}"{% if code == current %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field"><span>Applied on</span><input type="date" name="applied_on" value="{{ val(f, 'applied_on') }}"></label>
+  <label class="field"><span>Source</span><input name="source" value="{{ val(f, 'source') }}" maxlength="200" placeholder="Referral (Ankit), LinkedIn…"></label>
+  <label class="field"><span>Job link</span><input name="link" value="{{ val(f, 'link') }}" maxlength="200" inputmode="url" autocapitalize="off" spellcheck="false"></label>
+  <label class="field"><span>Next step</span><input name="next_step" value="{{ val(f, 'next_step') }}" maxlength="200" placeholder="Follow up with the recruiter"></label>
+  <label class="field"><span>By</span><input type="date" name="next_on" value="{{ val(f, 'next_on') }}"></label>
+  <label class="field"><span>Prep tag</span><input name="prep_tag" value="{{ val(f, 'prep_tag') }}" maxlength="40" placeholder="blinkit" autocapitalize="off" spellcheck="false"></label>
+  <label class="field field-wide"><span>Notes</span><textarea name="notes" rows="5" maxlength="10000">{{ val(f, 'notes') }}</textarea></label>
+</div>
+{% endmacro %}
+
+{% macro round_fields(f) %}
+<div class="fields">
+  <label class="field"><span>Round</span>
+    <select name="kind">
+      {% set current = val(f, 'kind') or 'dsa' %}
+      {% for code, name in round_kinds.items() %}<option value="{{ code }}"{% if code == current %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field"><span>Name (optional)</span><input name="title" value="{{ val(f, 'title') }}" maxlength="200" placeholder="DSA round 2"></label>
+  <label class="field"><span>When</span><input type="datetime-local" name="at" value="{{ val(f, 'at') }}"></label>
+  <label class="field"><span>Outcome</span>
+    <select name="outcome">
+      {% set current = val(f, 'outcome') or 'upcoming' %}
+      {% for code, name in outcome_names.items() %}<option value="{{ code }}"{% if code == current %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field field-wide"><span>Notes</span><textarea name="notes" rows="3" maxlength="10000" placeholder="What they asked, how it went">{{ val(f, 'notes') }}</textarea></label>
+</div>
+{% endmacro %}
+
+{% macro person_fields(f, companies, company_id="") %}
+<div class="fields">
+  <label class="field"><span>Name</span><input name="name" value="{{ val(f, 'name') }}" required maxlength="200" autocomplete="off"></label>
+  <label class="field"><span>Who they are</span><input name="title" value="{{ val(f, 'title') }}" maxlength="200" placeholder="Recruiter, referred me…"></label>
+  <label class="field"><span>Company</span>
+    <select name="company_id">
+      {% set current = val(f, 'company_id') or company_id %}
+      <option value="">—</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == current %} selected{% endif %}>{{ c.name }}{% if c.role %} · {{ c.role }}{% endif %}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field"><span>Contact</span><input name="contact" value="{{ val(f, 'contact') }}" maxlength="200" placeholder="Email, phone or LinkedIn" autocapitalize="off" spellcheck="false"></label>
+  <label class="field"><span>Follow up on</span><input type="date" name="follow_up_on" value="{{ val(f, 'follow_up_on') }}"></label>
+  <label class="field"><span>About</span><input name="follow_up_note" value="{{ val(f, 'follow_up_note') }}" maxlength="200" placeholder="Thank-you note after the round"></label>
+  <label class="field field-wide"><span>Notes</span><textarea name="notes" rows="4" maxlength="10000">{{ val(f, 'notes') }}</textarea></label>
+</div>
+{% endmacro %}
+
+{% macro follow_up(p, today, next="") %}
+{% if p.follow_up_on %}
+<div class="follow-up{% if p.follow_up_on < today %} is-overdue{% elif p.follow_up_on == today %} is-due{% endif %}">
+  <span class="fu-when">{{ "Overdue · " if p.follow_up_on < today }}{{ "Today" if p.follow_up_on == today else p.follow_up_on|day }}</span>
+  {% if p.follow_up_note %}<span class="fu-note">{{ p.follow_up_note }}</span>{% endif %}
+  <form method="post" action="/people/{{ p.id }}" class="fu-actions">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit" name="do" value="done" class="act">Done</button>
+    <input type="hidden" name="days" value="3">
+    <button type="submit" name="do" value="snooze" class="act act-quiet">+3 days</button>
+  </form>
+</div>
+{% endif %}
+{% endmacro %}

@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import person_fields, follow_up %}
+{% set section = "people" %}
+{% block title %}People{% endblock %}
+{% block main %}
+{% set due = people|selectattr("follow_up_on")|selectattr("follow_up_on", "le", today)|list %}
+<div class="jobs-head">
+  <h1>People</h1>
+  <p class="jobs-sub">{{ people|length }} {{ "person" if people|length == 1 else "people" }}{% if due %} · <strong class="due-count">{{ due|length }} to follow up</strong>{% endif %}</p>
+</div>
+<details class="add-box" id="add"{% if error or not people or request.query_params.get('company') %} open{% endif %}>
+  <summary><span class="add-plus" aria-hidden="true">+</span> Add a person</summary>
+  <form method="post" action="/people" class="job-form">
+    {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    {{ person_fields(form, companies, request.query_params.get('company') or "") }}
+    {% if request.query_params.get('company') %}<input type="hidden" name="next" value="/companies/{{ request.query_params.get('company') }}">{% endif %}
+    <div class="form-bar"><button type="submit" class="btn-primary">Add person</button></div>
+  </form>
+</details>
+<ul class="people-list">
+  {% for p in people %}
+  {% set co = company_of(p.company_id) if p.company_id else none %}
+  <li class="person-card">
+    <div class="person-head">
+      <span class="co-icon" style="--sh:{{ source_hue(p.name) }}" aria-hidden="true">{{ source_initial(p.name) }}</span>
+      <div class="co-main">
+        <a class="co-name" href="/people/{{ p.id }}">{{ p.name }}</a>
+        <span class="co-next">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</span>
+      </div>
+      {% if p.contact_href %}<a class="act" href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">Contact</a>{% endif %}
+    </div>
+    {{ follow_up(p, today, "/people") }}
+    {% if not p.follow_up_on and p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

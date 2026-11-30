@@ -16,7 +16,7 @@ import json
 import secrets
 import subprocess
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import parse_qs, quote, urlencode
@@ -39,6 +39,13 @@ from starlette.templating import Jinja2Templates
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
 from ..feed.covers import CoverStore, cover_slug
+from ..feed.job_search import (
+    OUTCOMES,
+    ROUND_KINDS,
+    STAGES,
+    JobError,
+    JobSearch,
+)
 from ..feed.instagram_posts import InstagramStore, InstagramSync, shortcode_of
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
@@ -90,6 +97,7 @@ MAX_FORM_BODY = 8 * 1024
 # Code sent to "Run tests" (#164), urlencoded (up to 3 bytes become 9).
 MAX_CODE_BODY = MAX_CODE_CHARS * 9 + 1024
 MAX_PARALLEL_RUNS = 2
+MAX_JOB_FORM = 64 * 1024  # notes can be long
 
 
 def _feed_url(
@@ -131,6 +139,16 @@ def _py(value: object, limit: int = 600) -> str:
     """A test's value as Python writes it (``None``, ``True``, ``'a'``)."""
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _day(value: str) -> str:
+    """``2026-12-03`` -> ``Thu, 3 Dec`` (a year only when it isn't this one)."""
+    try:
+        day = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return str(value)
+    label = f"{day:%a}, {day.day} {day:%b}"
+    return label if day.year == date.today().year else f"{label} {day.year}"
 
 
 def _same_origin(request: Request) -> bool:
@@ -241,6 +259,7 @@ def create_app(
     grades = GradeStore(db_path)
     practice = CodePractice(db_path)
     runs = asyncio.Semaphore(MAX_PARALLEL_RUNS)
+    jobs = JobSearch(db_path)
     prefs = Preferences(db_path)
     prep_progress = PrepProgress(db_path)
     zone = local_zone(local_tz)
@@ -294,6 +313,7 @@ def create_app(
         tag_label=tag_label,
         reveal=reveal_label,
         py=lambda value: _py(value),
+        day=lambda value: _day(value),
     )
 
     def last_grade(key: str):
@@ -786,6 +806,190 @@ def create_app(
             status_code=status,
         )
 
+    # --- job search: companies and people (#167) ------------------------- #
+    def today():
+        return datetime.now(zone).date()
+
+    templates.env.globals.update(
+        stage_names=STAGES,
+        round_kinds=ROUND_KINDS,
+        outcome_names=OUTCOMES,
+        company_of=jobs.company,
+    )
+
+    def _jobs_page(request, name: str, context: dict, status: int = 200):
+        return templates.TemplateResponse(
+            request,
+            name,
+            {"today": today().isoformat(), **context},
+            status_code=status,
+        )
+
+    def _companies_page(request, *, error="", form=None, status=200):
+        companies = jobs.companies()
+        return _jobs_page(
+            request,
+            "companies.html",
+            {
+                "companies": companies,
+                "groups": [
+                    (stage, name, [c for c in companies if c.stage == stage])
+                    for stage, name in STAGES.items()
+                ],
+                "error": error,
+                "form": form or {},
+            },
+            status,
+        )
+
+    def _company_page(request, company, *, error="", form=None, status=200):
+        return _jobs_page(
+            request,
+            "company.html",
+            {
+                "c": company,
+                "rounds": jobs.rounds(company.id),
+                "people": jobs.people(company.id),
+                "error": error,
+                "form": form,
+            },
+            status,
+        )
+
+    async def companies(request: Request) -> Response:
+        """The pipeline (GET) or a new company (POST)."""
+        if request.method == "GET":
+            return _companies_page(request)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_JOB_FORM)
+        try:
+            company = await run_in_threadpool(jobs.save_company, form)
+        except JobError as exc:
+            return _companies_page(request, error=str(exc), form=form, status=400)
+        return RedirectResponse(f"/companies/{company.id}", status_code=303)
+
+    async def company(request: Request) -> Response:
+        """One company: GET shows it; POST ``do=save|stage|delete``, or a
+        round's ``do=round-add|round-save|round-delete``."""
+        company_id = request.path_params["id"]
+        found = jobs.company(company_id)
+        if found is None:
+            return PlainTextResponse("No such company.", status_code=404)
+        if request.method == "GET":
+            return _company_page(request, found)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_JOB_FORM)
+        do = form.get("do", "save")
+        anchor = ""
+        try:
+            if do == "save":
+                await run_in_threadpool(jobs.save_company, form, company_id)
+            elif do == "stage":
+                await run_in_threadpool(jobs.set_stage, company_id, form.get("stage"))
+            elif do == "delete":
+                await run_in_threadpool(jobs.delete_company, company_id)
+                return RedirectResponse("/companies", status_code=303)
+            elif do in ("round-add", "round-save"):
+                saved = await run_in_threadpool(
+                    jobs.save_round,
+                    company_id,
+                    form,
+                    form.get("round", "") if do == "round-save" else "",
+                )
+                anchor = f"#round-{saved.id}"
+            elif do == "round-delete":
+                await run_in_threadpool(
+                    jobs.delete_round, company_id, form.get("round", "")
+                )
+                anchor = "#rounds"
+            else:
+                return PlainTextResponse("Unknown action.", status_code=400)
+        except JobError as exc:
+            return _company_page(request, found, error=str(exc), form=form, status=400)
+        except KeyError:
+            return PlainTextResponse("Not found.", status_code=404)
+        return RedirectResponse(f"/companies/{company_id}{anchor}", status_code=303)
+
+    def _people_page(request, *, error="", form=None, status=200):
+        return _jobs_page(
+            request,
+            "people.html",
+            {
+                "people": jobs.people(),
+                "companies": jobs.companies(),
+                "error": error,
+                "form": form or {},
+            },
+            status,
+        )
+
+    async def people(request: Request) -> Response:
+        """Everyone to keep in touch with (GET), or a new person (POST)."""
+        if request.method == "GET":
+            return _people_page(request)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_JOB_FORM)
+        try:
+            person = await run_in_threadpool(jobs.save_person, form)
+        except JobError as exc:
+            return _people_page(request, error=str(exc), form=form, status=400)
+        back = _safe_next(form.get("next"))
+        return RedirectResponse(
+            back if back != "/" else f"/people/{person.id}", status_code=303
+        )
+
+    async def person(request: Request) -> Response:
+        """One person: GET shows them; POST ``do=save|done|snooze|delete``."""
+        person_id = request.path_params["id"]
+        found = jobs.person(person_id)
+        if found is None:
+            return PlainTextResponse("No such person.", status_code=404)
+        if request.method == "GET":
+            return _jobs_page(
+                request,
+                "person.html",
+                {"p": found, "companies": jobs.companies(), "error": "", "form": None},
+            )
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_JOB_FORM)
+        do = form.get("do", "save")
+        back = _safe_next(form.get("next"))
+        try:
+            if do == "save":
+                await run_in_threadpool(jobs.save_person, form, person_id)
+            elif do == "done":
+                await run_in_threadpool(jobs.follow_up_done, person_id, today())
+            elif do == "snooze":
+                try:
+                    days = int(form.get("days") or 0)
+                except ValueError:
+                    days = 0
+                await run_in_threadpool(jobs.snooze, person_id, today(), days)
+            elif do == "delete":
+                await run_in_threadpool(jobs.delete_person, person_id)
+                return RedirectResponse("/people", status_code=303)
+            else:
+                return PlainTextResponse("Unknown action.", status_code=400)
+        except JobError as exc:
+            return _jobs_page(
+                request,
+                "person.html",
+                {
+                    "p": found,
+                    "companies": jobs.companies(),
+                    "error": str(exc),
+                    "form": form,
+                },
+                400,
+            )
+        return RedirectResponse(
+            back if back != "/" else f"/people/{person_id}", status_code=303
+        )
+
     def card(request: Request) -> Response:
         """One feed card, to refresh it after acting on it in the reader."""
         entry = feed.entry(request.path_params["key"])
@@ -1115,6 +1319,10 @@ def create_app(
             Route("/sources", sources, methods=["GET", "POST"]),
             Route("/sources/unfollow", unfollow, methods=["POST"]),
             Route("/progress", progress),
+            Route("/companies", companies, methods=["GET", "POST"]),
+            Route("/companies/{id}", company, methods=["GET", "POST"]),
+            Route("/people", people, methods=["GET", "POST"]),
+            Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/new-count", new_count),
             Route("/version", version),
             Route("/sw.js", service_worker),

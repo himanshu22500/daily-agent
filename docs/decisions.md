@@ -1,5 +1,25 @@
 # Decisions
 
+## 2026-11-30 — The product is interview prep and the job search (#167, #168, #169)
+
+TranZact is in the past; the app becomes an interview-prep and job-search
+workspace. The maintainer picked, from proposed options:
+
+- **Companies** track the pipeline (Wishlist → Applied → Screening →
+  Interviewing → Offer, or Rejected / Withdrawn) with every interview round
+  (kind, date and time, outcome, notes), the source or referral, the next step
+  with its date, and a prep tag that links the company to its Interview cards.
+  Tables `job_companies`, `job_rounds`, `job_people` (#167).
+- **People** (recruiters, referrers, interviewers) link to a company and carry
+  a follow-up date and note; Done records the contact, +3 days snoozes.
+  Due follow-ups show in a Today panel and in the 9am Telegram ping (#169).
+- **Desktop layout:** a sidebar of sections, a wide main column and a Today
+  panel; bottom tabs on the phone (#168).
+- **The old feed** (For you, Latest, YouTube and Instagram stories) stays as
+  a secondary Reading section; work insights stay hidden, not deleted.
+- Times are the reader's local wall clock as typed (`YYYY-MM-DD[THH:MM]`),
+  compared as strings against today in `DAILY_AGENT_TIMEZONE`.
+
 ## 2026-11-30 — Code it: DSA problem cards run your own solution (#164)
 
 DSA problem cards get a "Code it" editor: write Python, run it against the
