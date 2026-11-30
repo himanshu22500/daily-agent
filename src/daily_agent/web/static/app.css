@@ -1904,3 +1904,12 @@ html.reading .ai-fab { display: none; }
 .nudge-form { margin: 0 0 0 auto; }
 .rail-wait { align-items: center; }
 .rail-wait .ri-main { color: var(--text); text-decoration: none; }
+
+/* Import from a chat (#180) */
+.import-bar { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.import-search { flex: 1; margin: 0; }
+.import-search input { box-sizing: border-box; width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip); color: var(--text); font: inherit; }
+.chat-pick { margin: 0; }
+.chat-row { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; text-align: left; cursor: pointer; }
+.review-row { margin: 0 0 12px; border: 1px solid var(--card-line); }
+.review-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }

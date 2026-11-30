@@ -36,7 +36,15 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from ..feed.messages import CHANNELS, MessageError, MessageStore
+from ..feed.contact_import import add_people
+from ..feed.messages import (
+    CHANNELS,
+    IMPORT_CHAT,
+    LIST_CHATS,
+    JobQueue,
+    MessageError,
+    MessageStore,
+)
 from ..feed.assistant import AssistantError, AssistantStore, undo
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
@@ -267,6 +275,7 @@ def create_app(
     runs = asyncio.Semaphore(MAX_PARALLEL_RUNS)
     jobs = JobSearch(db_path)
     mail = MessageStore(db_path)
+    chat_jobs = JobQueue(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -1079,6 +1088,88 @@ def create_app(
             },
         )
 
+    # --- import people from a chat (#180) ------------------------------- #
+    CHAT_LIST_FRESH = 15 * 60
+
+    async def import_page(request: Request) -> Response:
+        """GET: recent chats (asked of the Mac); POST ``do=list`` to load
+        them again, or a chat to read for people."""
+        if request.method == "POST":
+            if not _same_origin(request):
+                return PlainTextResponse("Cross-site request refused.", status_code=403)
+            form = await _form(request)
+            now = datetime.now(timezone.utc)
+            if form.get("do") == "list":
+                chat_jobs.ask(LIST_CHATS, {"days": 60}, now=now)
+                ask_wake.set()
+                return RedirectResponse("/messages/import", status_code=303)
+            if form.get("channel") not in CHANNELS or not form.get("chat_id"):
+                return PlainTextResponse("Pick a chat.", status_code=400)
+            job = chat_jobs.ask(
+                IMPORT_CHAT,
+                {
+                    "channel": form["channel"],
+                    "chat_id": form["chat_id"][:200],
+                    "name": form.get("name", "")[:200],
+                },
+                now=now,
+            )
+            ask_wake.set()
+            return RedirectResponse(f"/messages/import/{job.id}", status_code=303)
+        latest = chat_jobs.latest(LIST_CHATS)
+        fresh = latest is not None and (
+            latest.waiting
+            or (datetime.now(timezone.utc) - latest.created_at).total_seconds()
+            < CHAT_LIST_FRESH
+        )
+        q = (request.query_params.get("q") or "").strip().lower()
+        chats = []
+        if latest is not None and latest.state == "done":
+            chats = [
+                c
+                for c in latest.result.get("chats", [])
+                if not q or q in (c["name"] + " " + c["handle"]).lower()
+            ]
+        return _jobs_page(
+            request,
+            "import.html",
+            {"job": latest, "fresh": fresh, "chats": chats[:150], "q": q},
+        )
+
+    async def import_review(request: Request) -> Response:
+        """The people Claude found in a chat: review, edit, add (POST)."""
+        job = chat_jobs.get(request.path_params["job"])
+        if job is None or job.kind not in (IMPORT_CHAT, "outreach"):
+            return PlainTextResponse("No such import.", status_code=404)
+        if request.method == "GET":
+            return _jobs_page(
+                request, "import_review.html", {"job": job, "added": [], "problems": []}
+            )
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_JOB_FORM)
+        fields = (
+            "name",
+            "phone",
+            "email",
+            "linkedin",
+            "company",
+            "role",
+            "note",
+            "follow_up_on",
+        )
+        rows = []
+        for i in range(60):
+            if form.get(f"keep_{i}") != "1":
+                continue
+            rows.append({f: form.get(f"{f}_{i}", "") for f in fields})
+        added, problems = await run_in_threadpool(add_people, jobs, mail, rows)
+        return _jobs_page(
+            request,
+            "import_review.html",
+            {"job": job, "added": added, "problems": problems},
+        )
+
     # --- the assistant (#173) ------------------------------------------- #
     def _assistant_page(request, *, error="", text="", status=200):
         partial = request.headers.get("x-requested-with") == "fetch" or (
@@ -1468,6 +1559,8 @@ def create_app(
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/messages", messages_page),
+            Route("/messages/import", import_page, methods=["GET", "POST"]),
+            Route("/messages/import/{job}", import_review, methods=["GET", "POST"]),
             Route("/new-count", new_count),
             Route("/version", version),
             Route("/sw.js", service_worker),

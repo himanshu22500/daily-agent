@@ -7,6 +7,8 @@
 //   GET  /status                      -> { ready, me }
 //   POST /fetch { numbers, since, limit } -> { messages: [...] }
 //   POST /send  { to, text }          -> { id, chat, timestamp }
+//   POST /chats { since, limit }      -> { chats: [...] }   (#180, #181)
+//   POST /chat  { chat, limit }       -> { name, messages: [...] }
 //
 // Every request needs `Authorization: Bearer <DAILY_AGENT_WHATSAPP_TOKEN>`,
 // so another program on the Mac can't send as you. Only chats with the
@@ -111,6 +113,47 @@ async function fetchMessages({ numbers = [], since = 0, limit = 50 }) {
   return { messages: out };
 }
 
+// Recent chats (#180, #181): who, when, and a short preview, so the reader
+// can pick one to import people from, or let Claude find job-search ones.
+async function listChats({ since = 0, limit = 200 }) {
+  const chats = await client.getChats();
+  const out = [];
+  for (const chat of chats) {
+    const ts = (chat.timestamp || 0) * 1000;
+    if (since && ts < since) continue;
+    const last = chat.lastMessage;
+    out.push({
+      id: chat.id._serialized,
+      number: chat.id.server === 'c.us' ? chat.id.user : '',
+      name: chat.name || '',
+      isGroup: !!chat.isGroup,
+      timestamp: chat.timestamp || 0,
+      lastFromMe: !!(last && last.fromMe),
+      preview: last && last.body ? String(last.body).slice(0, 120) : '',
+    });
+    if (out.length >= Math.min(Number(limit) || 200, 500)) break;
+  }
+  return { chats: out };
+}
+
+// One chat's recent messages, with any shared contact cards (vCards).
+async function readChat({ chat, limit = 100 }) {
+  const c = await client.getChatById(String(chat));
+  const messages = await c.fetchMessages({ limit: Math.min(Number(limit) || 100, 300) });
+  return {
+    name: c.name || '',
+    isGroup: !!c.isGroup,
+    messages: messages.map((m) => ({
+      id: m.id._serialized,
+      fromMe: m.fromMe,
+      author: m.author || m.from || '',
+      body: m.type === 'vcard' || m.type === 'multi_vcard' ? '' : m.body || '',
+      vcards: m.type === 'vcard' ? [m.body] : m.type === 'multi_vcard' ? m.vCards || [] : [],
+      timestamp: m.timestamp,
+    })),
+  };
+}
+
 // sendMessage resolves once the message is queued locally; wait until
 // WhatsApp's servers have it (ack >= 1) so a reply is never lost.
 function waitForAck(msg) {
@@ -174,6 +217,8 @@ if (!LOGIN) {
         if (!ready) return reply(res, 503, { error: 'WhatsApp is still starting or logged out' });
         if (req.method === 'POST' && req.url === '/fetch') return reply(res, 200, await fetchMessages(await readJson(req)));
         if (req.method === 'POST' && req.url === '/send') return reply(res, 200, await send(await readJson(req)));
+        if (req.method === 'POST' && req.url === '/chats') return reply(res, 200, await listChats(await readJson(req)));
+        if (req.method === 'POST' && req.url === '/chat') return reply(res, 200, await readChat(await readJson(req)));
         return reply(res, 404, { error: 'not found' });
       } catch (e) {
         console.error(stamp(), req.url, e && e.message);

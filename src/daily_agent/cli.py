@@ -1583,7 +1583,16 @@ def _message_sync(settings):
     from .feed.prep_progress import local_zone
 
     zone = local_zone(settings.timezone)
+    from .agents.contact_extractor import extract_contacts
+    from .feed.contact_import import ChatRequests
+
     sync = MessageSync(settings.db, connectors)
+    sync.requests = ChatRequests(
+        settings.db,
+        extract=lambda request: extract_contacts(settings.ask_model, request),
+        today=lambda: _dt.now(zone).date(),
+        clock=lambda: _dt.now(zone),
+    )
     jobs = JobSearch(settings.db)
     # What was sent and received updates contacts and follow-ups (#179).
     sync.after = lambda: reconcile(

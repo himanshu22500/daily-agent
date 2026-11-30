@@ -9,6 +9,7 @@
       {% for channel, name in channel_names.items() %}{% set st = states[channel] %}<span class="chan{% if st and not st.error %} is-on{% elif st %} is-error{% endif %}">{{ name }}: {% if st and st.error %}{{ st.error }}{% elif st %}{{ st.account }}{% else %}not connected{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
     </p>
   </div>
+  <p class="today-links"><a href="/messages/import">Import people from a chat →</a></p>
   {% if not threads %}
   <p class="empty-note">Conversations with the people in your job search show up here. Add someone's email, WhatsApp or LinkedIn on their page; a channel is connected once on the Mac (<code>daily-agent messages connect gmail</code>).</p>
   {% endif %}
