@@ -1,12 +1,19 @@
 {% extends "layout.html" %}
 {% from "_job_forms.html" import company_fields %}
+{% from "_board.html" import board_card, funnel_table %}
 {% set section = "companies" %}
 {% block title %}Companies{% endblock %}
 {% block content %}
-<main class="jobs">
+<main class="jobs{% if view == 'board' %} is-board{% endif %}">
 <div class="jobs-head">
   <h1>Companies</h1>
-  <p class="jobs-sub">{{ companies|selectattr("active")|list|length }} in the pipeline{% set closed = companies|rejectattr("active")|list|length %}{% if closed %} · {{ closed }} closed{% endif %}</p>
+  <p class="jobs-sub">{{ companies|selectattr("active")|list|length }} in the pipeline{% set closed = companies|rejectattr("active")|list|length %}{% if closed %} · {{ closed }} closed{% endif %}{% set silent_n = board.silent|length %}{% if silent_n %} · <span class="due-count">{{ silent_n }} silent</span>{% endif %}</p>
+  {% if companies %}
+  <nav class="view-toggle" aria-label="View">
+    <a href="/companies"{% if view == 'board' %} class="on" aria-current="page"{% endif %}>Board</a>
+    <a href="/companies?view=list"{% if view == 'list' %} class="on" aria-current="page"{% endif %}>List</a>
+  </nav>
+  {% endif %}
 </div>
 <details class="add-box"{% if error or not companies %} open{% endif %}>
   <summary><span class="add-plus" aria-hidden="true">+</span> Add a company</summary>
@@ -16,6 +23,42 @@
     <div class="form-bar"><button type="submit" class="btn-primary">Add company</button></div>
   </form>
 </details>
+{% if view == "board" %}
+{% if companies %}
+{#- Phones: one stage at a time, picked from these tabs. Wide screens: every column. -#}
+<nav class="board-tabs" aria-label="Stages">
+  {% for stage, name, cards in board.columns %}<a class="pipe-chip stage-{{ stage }}{% if stage == tab %} on{% endif %}" href="/companies?stage={{ stage }}"{% if stage == tab %} aria-current="true"{% endif %}><span class="stage-dot" aria-hidden="true"></span>{{ name }} <span class="count">{{ cards|length }}</span></a>{% endfor %}
+</nav>
+<div class="board">
+  {% for stage, name, cards in board.columns %}
+  <section class="board-col stage-{{ stage }}{% if stage == tab %} is-current{% endif %}" id="col-{{ stage }}">
+    <h2><span class="stage-dot" aria-hidden="true"></span>{{ name }} <span class="count">{{ cards|length }}</span></h2>
+    {% if cards %}
+    <ul class="app-list">
+      {% for card in cards %}{{ board_card(card, today, here) }}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-note small">Nothing here.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% set closed_n = board.closed_count %}
+{% if closed_n %}
+<details class="board-closed">
+  <summary>Closed <span class="count">{{ closed_n }}</span></summary>
+  {% for stage, name, cards in board.closed if cards %}
+  <section class="stage-{{ stage }}">
+    <h2><span class="stage-dot" aria-hidden="true"></span>{{ name }} <span class="count">{{ cards|length }}</span></h2>
+    <ul class="app-list app-grid">
+      {% for card in cards %}{{ board_card(card, today, here) }}{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</details>
+{% endif %}
+{% endif %}
+{% else %}
 <div class="pipeline">
   {% for stage, name, items in groups if items %}
   <section class="stage stage-{{ stage }}">
@@ -37,5 +80,7 @@
   </section>
   {% endfor %}
 </div>
+{% endif %}
+{% if companies %}{{ funnel_table(board) }}{% endif %}
 </main>
 {% endblock %}

@@ -1,5 +1,45 @@
 # Decisions
 
+## 2026-11-30 — Applications board: an activity log per application (#193)
+
+Part of the job-hunt autopilot: every application in one place, with its
+stage and next step.
+
+- **`job_events` is the log.** One row per thing that happened to an
+  application: `kind` (`created`, `stage`, `note`, `round`, …), `from_stage`
+  → `to_stage`, `detail`, `at` (UTC), `by` (`you`, `assistant`, `gmail`,
+  `auto`), an optional `ref` (the email behind it), and `undone_at`.
+  `save_company` and `set_stage` write it and take `by=` (default `you`);
+  the assistant's changes are logged as its own. Companies stored before the
+  log have no events, so the board falls back to `updated_at` and
+  `created_at` for them.
+- **Undo marks, it doesn't delete.** An undone move stays in the log with
+  `undone_at` set, struck through on the timeline, and is ignored by "last
+  activity", the silent rule and the funnel. #196 needs this: an email whose
+  move was undone must not be re-applied on the next scan, and its `ref`
+  stays visible. `undo_event` takes back a logged move (only the latest one,
+  while the company is still where it put it). The assistant's Undo still
+  restores its snapshot (which now carries the company's log); if the move
+  it reverses is the latest, that move is marked undone, else a move back is
+  logged.
+- **Silent applications:** still in Applied, and nothing logged for
+  `DAILY_AGENT_STALE_APPLICATION_DAYS` (14; 0 = off) since applying. The
+  clock starts on the applied date (else the day it moved into Applied,
+  else the day it was added). Adding a company or moving it into Applied
+  doesn't restart it; any other event does. Days count in the reader's time
+  zone. "Draft a follow-up" (on Today) asks the assistant through the same
+  path as "Draft a nudge" (#179) and logs a note, so the application comes
+  back only after another stretch of silence.
+- **Funnel per source:** "Referral (Ankit)" counts as Referral, and a blank
+  source is Other. Each application counts at the furthest stage its log
+  shows. A reply means it moved past Applied, so a rejection straight from
+  Applied isn't one.
+- **Board, not drag-and-drop.** `/companies` opens on the board: a column
+  per live stage, with Rejected and Withdrawn folded below. Each card has a
+  stage select that posts `do=stage` and returns to the board. Phones show
+  one stage at a time, picked from tabs (`?stage=`). The old list is
+  `?view=list`.
+
 ## 2026-11-30 — The job-hunt autopilot: find → match → approve → apply → track (#192)
 
 The maintainer wants the app to find jobs, judge them, and apply for them,

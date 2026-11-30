@@ -55,7 +55,12 @@ from ..feed.slides import SlideStore
 from ..feed.follow_ups import nudge_request
 from ..feed.today import build_today
 from ..feed.covers import CoverStore, cover_slug
+from ..feed.job_board import STALE_DAYS, build_board, follow_up_request
+from ..feed.job_board import card as application_card
 from ..feed.job_search import (
+    ACTIVE,
+    APPLIED,
+    NOTE,
     OUTCOMES,
     ROUND_KINDS,
     STAGES,
@@ -259,6 +264,7 @@ def create_app(
     work_insights: bool = True,
     home: str = FOR_YOU,
     follow_up_after_days: int = 4,
+    stale_application_days: int = STALE_DAYS,
 ) -> Starlette:
     """Build the feed app.
 
@@ -284,6 +290,10 @@ def create_app(
 
     Interview-prep focus (issue #162): with ``work_insights`` off the feed
     hides work insights everywhere, and ``home`` is the tab ``/`` opens.
+
+    An application in Applied with nothing logged for
+    ``stale_application_days`` is silent (#193): marked on the board and
+    listed on Today.
     """
     home = _VIEW_ALIASES.get(home, home)
     if home not in VIEWS:
@@ -568,6 +578,7 @@ def create_app(
             mail=mail,
             zone=zone,
             wait_days=follow_up_after_days,
+            stale_days=stale_application_days,
         )
 
     templates.env.globals.update(today_summary=today_summary, nudge_text=nudge_request)
@@ -916,7 +927,19 @@ def create_app(
         )
 
     def _companies_page(request, *, error="", form=None, status=200):
+        """The pipeline as a board (one column per stage; a phone shows one
+        stage at a time, picked with ``stage``), or as the list (#193)."""
         companies = jobs.companies()
+        params = request.query_params
+        view = "list" if params.get("view") == "list" else "board"
+        board = build_board(jobs, today(), zone=zone, stale_days=stale_application_days)
+        counts = {stage: len(cards) for stage, _, cards in board.columns}
+        tab = params.get("stage", "")
+        if tab not in ACTIVE:
+            tab = next((s for s in (APPLIED, *ACTIVE) if counts.get(s)), APPLIED)
+        here = "/companies?" + urlencode(
+            {"view": "list"} if view == "list" else {"stage": tab}
+        )
         return _jobs_page(
             request,
             "companies.html",
@@ -926,6 +949,10 @@ def create_app(
                     (stage, name, [c for c in companies if c.stage == stage])
                     for stage, name in STAGES.items()
                 ],
+                "view": view,
+                "board": board,
+                "tab": tab,
+                "here": here,
                 "error": error,
                 "form": form or {},
             },
@@ -942,11 +969,26 @@ def create_app(
                 "research": research.get(company.id),
                 "research_sections": RESEARCH_SECTIONS,
                 "people": jobs.people(company.id),
+                "events": jobs.events(company.id),
                 "error": error,
                 "form": form,
             },
             status,
         )
+
+    def _follow_up(company) -> None:
+        """Ask the assistant to draft a follow-up on a silent application
+        (the "Draft a nudge" path, #179), and log that you did."""
+        application = application_card(
+            company,
+            jobs.events(company.id),
+            today(),
+            zone=zone,
+            stale_days=stale_application_days,
+            people=tuple(jobs.people(company.id)),
+        )
+        assistant.say(follow_up_request(application), now=datetime.now(timezone.utc))
+        jobs.add_event(company.id, NOTE, detail="Asked the assistant for a follow-up")
 
     async def companies(request: Request) -> Response:
         """The pipeline (GET) or a new company (POST)."""
@@ -962,8 +1004,10 @@ def create_app(
         return RedirectResponse(f"/companies/{company.id}", status_code=303)
 
     async def company(request: Request) -> Response:
-        """One company: GET shows it; POST ``do=save|stage|delete``, or a
-        round's ``do=round-add|round-save|round-delete``."""
+        """One company: GET shows it; POST ``do=save|stage|delete``, a
+        round's ``do=round-add|round-save|round-delete``, or
+        ``do=follow-up`` (a draft from the assistant). A stage move goes
+        back to ``next`` when given (the board)."""
         company_id = request.path_params["id"]
         found = jobs.company(company_id)
         if found is None:
@@ -986,6 +1030,16 @@ def create_app(
                 anchor = "#research"
             elif do == "stage":
                 await run_in_threadpool(jobs.set_stage, company_id, form.get("stage"))
+                if form.get("next"):
+                    back = _safe_next(form.get("next"))
+                    return RedirectResponse(f"{back}#co-{company_id}", status_code=303)
+            elif do == "follow-up":
+                try:
+                    await run_in_threadpool(_follow_up, found)
+                except AssistantError as exc:
+                    return PlainTextResponse(str(exc), status_code=exc.status)
+                ask_wake.set()  # the Mac's own server answers right away
+                return RedirectResponse("/assistant#latest", status_code=303)
             elif do == "delete":
                 await run_in_threadpool(jobs.delete_company, company_id)
                 return RedirectResponse("/companies", status_code=303)
