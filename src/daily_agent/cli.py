@@ -1588,12 +1588,33 @@ def _job_sync(settings, model: str):
     from .feed.prep_progress import local_zone
 
     zone = local_zone(settings.timezone)
+    sources = []
+    # LinkedIn job emails (#195): only where Gmail is connected (the Mac), so
+    # LinkedIn's guest pages are read from the home IP, never the server.
+    if settings.gmail_refresh_token:
+        sources.append(_linkedin_alerts(settings))
     return JobSync(
         settings.db,
-        sources=[],
+        sources=sources,
         score=lambda request: match_job(model, request),
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
+    )
+
+
+def _linkedin_alerts(settings):
+    """LinkedIn's job emails, read through the connected Gmail (#195)."""
+    from .feed.job_postings import JobPostings
+    from .sources.gmail import Gmail
+    from .sources.linkedin_alerts import LinkedInAlerts
+
+    return LinkedInAlerts(
+        Gmail(
+            settings.gmail_client_id,
+            settings.gmail_client_secret,
+            settings.gmail_refresh_token,
+        ),
+        JobPostings(settings.db),
     )
 
 
@@ -1657,7 +1678,9 @@ Connect Gmail (one-time, on this Mac):
    Copy its Client ID and Client secret here.
 
 The app may read and send mail (gmail.readonly + gmail.send). It only reads
-mail with the people you add in the app, and only sends what you send.
+mail with the people you add in the app, and LinkedIn's job alert emails (to
+find jobs for the Jobs page; your LinkedIn account isn't used). It only sends
+what you send.
 """
 
 
@@ -1940,6 +1963,116 @@ def jobs_list(
             console.print(f"       {p.verdict}", markup=False)
         if p.skip_reason:
             console.print(f"       skipped: {p.skip_reason}", markup=False)
+
+
+@jobs_app.command("sources")
+def jobs_sources() -> None:
+    """Each job source: its last check, what it found, and any error."""
+    from .feed.job_postings import JobPostings, source_label
+    from .feed.prep_progress import local_zone
+
+    settings = get_settings()
+    zone = local_zone(settings.timezone)
+    store = JobPostings(settings.db)
+    totals = store.counts_by_source()
+    states = {s.name: s for s in store.source_states()}
+    for name in sorted(set(states) | set(totals)):
+        state = states.get(name)
+        if state is None or state.last_checked_at is None:
+            checked = "never checked"
+        else:
+            checked = (
+                f"last checked {state.last_checked_at.astimezone(zone):%Y-%m-%d %H:%M}"
+                f", found {state.last_found} new"
+            )
+        console.print(
+            f"{source_label(name)}: {checked}; {totals.get(name, 0)} job(s) in all",
+            markup=False,
+            soft_wrap=True,
+        )
+        if state is not None and state.last_error:
+            console.print(f"  error: {state.last_error}", markup=False)
+    if not (states or totals):
+        console.print("No job sources have been checked yet.")
+    if not settings.gmail_refresh_token:
+        console.print(
+            "LinkedIn job alerts: Gmail isn't connected on this machine "
+            "(daily-agent messages connect gmail).",
+            markup=False,
+        )
+
+
+@jobs_app.command("alerts")
+def jobs_alerts(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what would be added; store nothing."
+    ),
+    days: int = typer.Option(7, help="With --dry-run: look back N days."),
+    enrich: int = typer.Option(
+        3, help="With --dry-run: read the LinkedIn job page of up to N jobs (0: none)."
+    ),
+) -> None:
+    """LinkedIn job alerts from Gmail (#195): check them now, or preview what
+    they'd add with --dry-run."""
+    from datetime import timezone as _tz
+
+    from .feed.job_postings import APPLY_KINDS
+
+    settings = get_settings()
+    if not settings.gmail_refresh_token:
+        console.print(
+            "Gmail isn't connected here: run `daily-agent messages connect gmail` "
+            "first.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    if not dry_run:
+        sync = _job_sync(settings, settings.ask_model)
+        sync.sources = [s for s in sync.sources if s.name == "linkedin"]
+        report = asyncio.run(sync.find(force=True))
+        console.print(
+            f"Found {report.queued} new job(s): {sync.sources[0].last_run.summary()}."
+            " Claude scores them on the next pass (or run `daily-agent jobs run`).",
+            markup=False,
+            soft_wrap=True,
+        )
+        for error in report.errors:
+            console.print(f"  [dim]{error}[/dim]", markup=False)
+        return
+    source = _linkedin_alerts(settings)
+    source.enrich_limit = max(0, enrich)
+    since = datetime.now(_tz.utc) - timedelta(days=max(1, days))
+    try:
+        found = asyncio.run(source.find(since=since))
+    except Exception as exc:  # noqa: BLE001 - shown, nothing stored
+        console.print(f"Couldn't read the alerts: {exc}", style="red", markup=False)
+        raise typer.Exit(1)
+    run = source.last_run
+    console.print(
+        f"{len(run.emails)} LinkedIn job email(s) in the last {days} day(s):",
+        markup=False,
+    )
+    for subject in run.emails:
+        console.print(f"  {subject}", markup=False, soft_wrap=True)
+    console.print(f"Would add {len(found)} job(s):", markup=False)
+    for new in found:
+        place = f" · {new.location}" if new.location else ""
+        how = APPLY_KINDS.get(new.apply_kind) or "apply: unknown"
+        console.print(
+            f"  {new.company} — {new.title}{place}  [{how}]",
+            markup=False,
+            soft_wrap=True,
+        )
+        details = [new.url]
+        if new.apply_url:
+            details.append(f"apply at {new.apply_url}")
+        if new.description:
+            details.append(f"{len(new.description):,} characters of description")
+        if new.posted_at:
+            details.append(f"posted {new.posted_at:%Y-%m-%d}")
+        console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
+    console.print(f"{run.summary()}.", markup=False, soft_wrap=True)
+    console.print("Dry run: nothing was stored.")
 
 
 @app.command(name="telegram-check")

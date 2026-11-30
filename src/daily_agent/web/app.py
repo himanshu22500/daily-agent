@@ -1178,11 +1178,21 @@ def create_app(
                     *_JOB_TABS[tab][1], best_first=tab == "matches"
                 ),
                 "profile": job_profile.get(),
+                "linkedin_hint": _linkedin_hint(),
                 "error": error,
                 "form": form or {},
             },
             status,
         )
+
+    def _linkedin_hint() -> str:
+        """The LinkedIn job alerts setup hint (#195): "connect" while Gmail
+        isn't connected, "alerts" until a LinkedIn job email brings a job,
+        then "" (no hint)."""
+        if postings.counts_by_source().get("linkedin"):
+            return ""
+        gmail = mail.sync_state("gmail")
+        return "alerts" if gmail is not None and gmail.account else "connect"
 
     async def jobs_inbox(request: Request) -> Response:
         """The jobs inbox (GET, ``?tab=``), or a job added by hand (POST)."""

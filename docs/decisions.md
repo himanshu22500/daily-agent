@@ -1,5 +1,36 @@
 # Decisions
 
+## 2026-11-30 — LinkedIn jobs: alert emails + logged-out guest pages, from the Mac only (#195)
+
+LinkedIn jobs come into the jobs inbox without touching the LinkedIn account:
+it is never signed in to, driven, or scraped while logged in.
+
+- **The emails.** LinkedIn already emails the jobs it recommends. The
+  `linkedin` source (`sources/linkedin_alerts.py`) searches the connected
+  Gmail every 30 minutes for mail from `jobalerts-noreply@`,
+  `jobs-listings@` and `jobs-noreply@linkedin.com` (application updates left
+  out by subject), from the last good check (the first check looks back 7
+  days). Each email's HTML is parsed with the standard library's
+  `html.parser`: job ids from the `/jobs/view/<id>` links, the title from the
+  link text, the company and location from the next lines of the card; the
+  plain-text part fills gaps. The same job id across emails is one posting.
+- **The full post, logged out, from the home IP only.** For new jobs, the Mac
+  reads LinkedIn's guest page (`/jobs-guest/jobs/api/jobPosting/<id>`): no
+  cookies, one request every 2-3 s, at most 25 a run. A 429 or 999, or the
+  sign-in wall, stops it for the run; those jobs keep the email's info and
+  are scored on it. Jobs already stored are never fetched again. The page's
+  `apply-link-onsite` means Easy Apply, `apply-link-offsite` the company's
+  site (its link, unwrapped from LinkedIn's redirect, is kept as the apply
+  link). `/jobs/view/<id>` isn't used (it answers with a JavaScript
+  challenge).
+- **Never on the server.** The source is wired only where Gmail is connected
+  (the Mac), and it runs in the Ask loop, which runs only where `claude` is;
+  cloud IPs get 999s anyway.
+- **Checking it.** `daily-agent jobs alerts --dry-run` prints what the emails
+  would add, without storing anything; `daily-agent jobs sources` shows each
+  source's last check. `/jobs` shows a setup hint (connect Gmail, then turn
+  on daily LinkedIn job alerts) until the first LinkedIn job arrives.
+
 ## 2026-11-30 — The job-hunt autopilot: find → match → approve → apply → track (#192)
 
 The maintainer wants the app to find jobs, judge them, and apply for them,

@@ -623,6 +623,14 @@ class JobPostings:
             ).all()
         return {state: n for state, n in rows}
 
+    def counts_by_source(self) -> dict[str, int]:
+        """How many postings each source has found, in any state (#195)."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(PostingRow.source, func.count()).group_by(PostingRow.source)
+            ).all()
+        return {source: n for source, n in rows}
+
     # --- scoring (the Mac) ------------------------------------------------------------ #
     def _claimable(self, now: datetime):
         stale = _iso(now - CLAIM_TTL)
