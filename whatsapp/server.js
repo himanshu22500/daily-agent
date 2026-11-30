@@ -88,15 +88,38 @@ client.on('disconnected', (reason) => {
 
 const chatId = (number) => `${String(number).replace(/\D/g, '')}@c.us`;
 
+// A linked device often holds only a chat's last message; WhatsApp Web's "get
+// older messages from your phone" asks the phone for the rest (#200). The
+// phone answers within seconds, and syncHistory says false once a chat's
+// history is all here.
+const HISTORY_WAIT_MS = 12000;
+
+async function askForHistory(chats) {
+  let asked = 0;
+  for (const chat of chats) {
+    try {
+      if (await client.syncHistory(chat.id._serialized)) asked++;
+    } catch (e) {
+      console.error(stamp(), 'history', chat.id._serialized, e && e.message);
+    }
+  }
+  if (asked) await new Promise((r) => setTimeout(r, HISTORY_WAIT_MS));
+}
+
 async function fetchMessages({ numbers = [], since = 0, limit = 50 }) {
   const out = [];
+  const chats = [];
   for (const number of numbers) {
-    let chat;
     try {
-      chat = await client.getChatById(chatId(number));
+      chats.push([number, await client.getChatById(chatId(number))]);
     } catch {
-      continue; // no chat with this number
+      // no chat with this number
     }
+  }
+  // A first fetch (since = 0) wants the whole conversation, not just what
+  // this device happens to have.
+  if (!since) await askForHistory(chats.map(([, chat]) => chat));
+  for (const [number, chat] of chats) {
     const messages = await chat.fetchMessages({ limit: Math.min(Number(limit) || 50, 200) });
     for (const m of messages) {
       if (since && m.timestamp * 1000 < since) continue;
@@ -139,6 +162,7 @@ async function listChats({ since = 0, limit = 200 }) {
 // One chat's recent messages, with any shared contact cards (vCards).
 async function readChat({ chat, limit = 100 }) {
   const c = await client.getChatById(String(chat));
+  await askForHistory([c]);
   const messages = await c.fetchMessages({ limit: Math.min(Number(limit) || 100, 300) });
   return {
     name: c.name || '',
