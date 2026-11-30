@@ -52,6 +52,44 @@ on their own, with Undo.
   pipeline the earlier ones would leave, and changes nothing;
   `daily-agent jobs mail` runs one pass now.
 
+## 2026-11-30 — Find jobs on companies' own careers boards (#194)
+
+The first job source for the #192 inbox: the reader pastes a company's
+Greenhouse, Lever or Ashby jobs link, and new roles there show up within
+hours, with no login and no account risk.
+
+- **Boards** live in `job_boards` (company, ATS, token, page, and how the
+  last check went: open, fit the profile, new to the inbox, or the error).
+  Only the token is kept from a pasted link; the page and API links are
+  rebuilt from it, so a link can't make the Mac fetch an arbitrary URL.
+  Greenhouse and Ashby tokens are kept lower case (both APIs ignore case);
+  Lever's are kept as typed (its API doesn't).
+- **One `JobSource` per ATS** (`greenhouse`, `lever`, `ashby`, also each
+  posting's source), reading each ATS's public JSON API one board at a
+  time, with a timeout and a generic `User-Agent` ("daily-agent job
+  watcher"). They run every `DAILY_AGENT_JOB_BOARD_HOURS` (default 4) in the
+  Ask loop on the Mac; a newly added board makes its ATS due at once. A
+  failing board is recorded on its row and never stops the others; the
+  source fails only when every board did.
+- **A cheap pre-filter before the inbox** (`feed/job_filter.py`), so Claude
+  isn't asked to score hundreds of jobs per company: the title must fit a
+  profile role by loose word matching (levels and bracketed notes left out
+  of the role; developer/engineer, SDE, back-end/backend and plurals
+  folded), the location must name a profile city or be remote while remote
+  is fine, and titles with an avoid word are dropped. A remote job tied to
+  another country ("Remote, USA") doesn't count as remote: the reader is in
+  India, so only remote that names nothing else, India or APAC does. An
+  empty or vague location passes. At most the newest 30 fitting jobs per
+  board are kept per check, so even an empty profile can't flood the inbox.
+- **Expiry.** A board lists every open job, so its jobs no longer listed are
+  marked `expired` (`JobPostings.expire`), but only while new, scored or
+  approved; applied, skipped and failed jobs keep their state. A job listed
+  again comes back (scored if it was scored). Expired jobs show under
+  Skipped with the reason, without Un-skip.
+- Added and removed on `/jobs` (the Watching panel) or with `daily-agent
+  jobs watch <link> [--company NAME]`, `jobs unwatch`, `jobs boards`.
+  Removing a board keeps the jobs it found.
+
 ## 2026-11-30 — LinkedIn jobs: alert emails + logged-out guest pages, from the Mac only (#195)
 
 LinkedIn jobs come into the jobs inbox without touching the LinkedIn account:
