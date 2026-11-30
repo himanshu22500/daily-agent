@@ -204,6 +204,64 @@ def test_a_sync_sends_then_fetches_but_not_too_often(db):
     assert store.sync_state(GMAIL).account == "me@x.com"
 
 
+def test_a_handle_added_later_gets_its_older_messages(db):
+    """#188: a person added after the first sync must not only see messages
+    newer than the channel's last sync."""
+    store = MessageStore(db)
+    store.set_handles("p1", {"gmail": "ankit@x.com"})
+    clock = [NOW]
+    fake = FakeChannel()
+    sync = MessageSync(db, [fake], clock=lambda: clock[0])
+    asyncio.run(sync.run_once())
+    assert fake.fetches == [(["ankit@x.com"], None)]
+
+    # A minute later (inside the 5-minute throttle) a second person is added:
+    # their history is fetched on the very next pass, from the beginning.
+    clock[0] = NOW + timedelta(minutes=1)
+    store.set_handles("p2", {"gmail": "riya@x.com"})
+    asyncio.run(sync.run_once())
+    assert fake.fetches[-1] == (["riya@x.com"], None)
+    assert len(fake.fetches) == 2
+
+    # Only once: afterwards both are fetched together, since the last sync.
+    clock[0] = NOW + timedelta(minutes=6)
+    asyncio.run(sync.run_once())
+    handles, since = fake.fetches[-1]
+    assert (sorted(handles), since) == (["ankit@x.com", "riya@x.com"], NOW)
+    assert len(fake.fetches) == 3
+
+    # Removing a handle and adding it back fetches its history again.
+    store.set_handles("p2", {})
+    store.set_handles("p2", {"gmail": "riya@x.com"})
+    clock[0] = NOW + timedelta(minutes=7)
+    asyncio.run(sync.run_once())
+    assert fake.fetches[-1] == (["riya@x.com"], None)
+
+
+def test_a_failed_first_fetch_is_tried_again(db):
+    store = MessageStore(db)
+    store.set_handles("p1", {"gmail": "ankit@x.com"})
+    fake = FakeChannel()
+    fails = [True]
+    real_fetch = fake.fetch
+
+    async def flaky(handles, *, since):
+        if fails[0]:
+            raise RuntimeError("daemon down")
+        return await real_fetch(handles, since=since)
+
+    fake.fetch = flaky
+    clock = [NOW]
+    sync = MessageSync(db, [fake], clock=lambda: clock[0])
+    report = asyncio.run(sync.run_once())
+    assert report.errors and store.unfetched_handles(GMAIL) == ["ankit@x.com"]
+    fails[0] = False
+    clock[0] = NOW + timedelta(minutes=10)
+    asyncio.run(sync.run_once())
+    assert fake.fetches == [(["ankit@x.com"], None)]
+    assert store.unfetched_handles(GMAIL) == []
+
+
 # --- Gmail --------------------------------------------------------------------- #
 
 

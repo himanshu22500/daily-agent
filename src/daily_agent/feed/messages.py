@@ -119,6 +119,16 @@ class SyncStateRow(SQLModel, table=True):
     error: str = ""
 
 
+class HandleFetchedRow(SQLModel, table=True):
+    """Handles whose history has been fetched once (#188). A handle not here
+    is new: its first fetch reaches back past the channel's last sync."""
+
+    __tablename__ = "msg_handle_fetched"
+
+    id: str = Field(primary_key=True)  # "whatsapp:919876543210"
+    fetched_at: str
+
+
 # --- handles ------------------------------------------------------------------- #
 
 
@@ -289,7 +299,13 @@ class MessageStore:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
         create_tables(
-            self._engine, HandleRow, ThreadRow, MessageRow, OutboxRow, SyncStateRow
+            self._engine,
+            HandleRow,
+            ThreadRow,
+            MessageRow,
+            OutboxRow,
+            SyncStateRow,
+            HandleFetchedRow,
         )
 
     # handles
@@ -341,6 +357,29 @@ class MessageStore:
                 ).all()
             )
 
+    def unfetched_handles(self, channel: str) -> list[str]:
+        """The channel's handles whose history hasn't been fetched yet."""
+        with session_scope(self._engine) as session:
+            done = set(
+                session.exec(
+                    select(HandleFetchedRow.id).where(
+                        HandleFetchedRow.id.startswith(f"{channel}:")
+                    )
+                ).all()
+            )
+        return [
+            h for h in self.channel_handles(channel) if f"{channel}:{h}" not in done
+        ]
+
+    def mark_fetched(
+        self, channel: str, handles: Sequence[str], *, now: datetime
+    ) -> None:
+        with session_scope(self._engine) as session:
+            for handle in handles:
+                key = f"{channel}:{handle}"
+                if session.get(HandleFetchedRow, key) is None:
+                    session.add(HandleFetchedRow(id=key, fetched_at=iso(now)))
+
     def person_for(self, channel: str, handle: str) -> str:
         with session_scope(self._engine) as session:
             row = session.get(HandleRow, f"{channel}:{handle}")
@@ -352,7 +391,8 @@ class MessageStore:
         self._link_threads()
 
     def _link_threads(self) -> None:
-        """Threads whose handle now has a person get that person."""
+        """Threads whose handle now has a person get that person. A removed
+        handle is forgotten as fetched, so adding it back fetches its history."""
         with session_scope(self._engine) as session:
             handles = {
                 f"{h.channel}:{h.handle}": h.person_id
@@ -363,6 +403,9 @@ class MessageStore:
                 if thread.person_id != person:
                     thread.person_id = person
                     session.add(thread)
+            for fetched in session.exec(select(HandleFetchedRow)).all():
+                if fetched.id not in handles:
+                    session.delete(fetched)
 
     # threads and messages
     def add(self, found: Sequence[Incoming], *, now: datetime) -> int:
@@ -758,11 +801,23 @@ class MessageSync:
                     continue
                 self.store.sent(out, done, author=account, now=self.clock())
                 report.written += 1
+            # A handle added since the last pass gets its history now (#188):
+            # with the channel's `since` it would only ever see newer messages.
+            new = self.store.unfetched_handles(channel)
+            if new:
+                try:
+                    found = await connector.fetch(new, since=None)
+                except Exception as exc:  # noqa: BLE001 - tried again next pass
+                    report.errors.append(f"{channel}: {first_line(exc)}")
+                    new = []
+                else:
+                    report.written += self.store.add(found, now=self.clock())
+                    self.store.mark_fetched(channel, new, now=self.clock())
             state = self.store.sync_state(channel)
             last = aware(state.synced_at) if state and state.synced_at else None
             if last is not None and self.clock() - last < self.every:
                 continue
-            handles = self.store.channel_handles(channel)
+            handles = [h for h in self.store.channel_handles(channel) if h not in new]
             try:
                 found = await connector.fetch(handles, since=last) if handles else []
             except Exception as exc:  # noqa: BLE001 - tried again next pass
