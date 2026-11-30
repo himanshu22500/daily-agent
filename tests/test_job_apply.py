@@ -598,7 +598,9 @@ def test_dry_run_fills_but_never_submits(db):
     # that keeps the earlier answers.
     run(sync)
     assert len(sync.applications.history(posting.id)) == 1
-    again = retry(sync.applications, sync.postings, posting.id, now=NOW)
+    later = NOW + timedelta(minutes=5)
+    sync.clock = lambda: later
+    again = retry(sync.applications, sync.postings, posting.id, now=later)
     assert again.state == QUEUED
     run(sync)
     newest = sync.applications.latest(posting.id)
