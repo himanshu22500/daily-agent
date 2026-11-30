@@ -32,7 +32,7 @@ from ..feed.messages import (
 )
 
 DEFAULT_URL = "http://127.0.0.1:8790"
-TIMEOUT = 60.0
+TIMEOUT = 120.0  # a first fetch waits for the phone's history (#200)
 FIRST_LIMIT, LIMIT = 100, 40
 
 
