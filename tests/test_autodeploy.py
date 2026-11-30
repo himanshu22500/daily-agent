@@ -55,6 +55,7 @@ class Machine:
         self.backup_fails = False
         self.checks: dict[str, dict] = {}
         self.calls: list[list[str]] = []
+        self.changed: list[str] = []  # files under whatsapp/ a deploy changes
         self.envs: list[dict] = []
         self.tmp = tmp_path
 
@@ -66,6 +67,8 @@ class Machine:
             out = self.origin if args[2] == "origin/main" else self.head
         elif args[:2] == ["git", "status"]:
             out = self.dirty
+        elif args[:2] == ["git", "diff"]:
+            out = "\n".join(self.changed)
         elif args[:3] == ["git", "remote", "get-url"]:
             out = "git@github.com:me/daily-agent.git"
         elif args[:2] == ["git", "log"]:
@@ -378,3 +381,28 @@ def test_a_green_commit_is_asked_about_once(machine):
     for _ in range(3):
         assert d.once() == "waiting-for-server"
     assert len(asked) == 1
+
+
+def test_the_mac_restarts_the_whatsapp_daemon_when_it_changed(machine, monkeypatch):
+    machine.origin = NEW
+    machine.checks[NEW] = GREEN
+    machine.server_running = NEW
+    d = deployer(machine, role=MAC, uv="/opt/uv")
+    d.launch_agents = machine.tmp
+    assert d.once() == "deployed"
+    assert len(machine.ran("launchctl", "kickstart", "-k")) == 1  # no daemon installed
+    (machine.tmp / "com.daily-agent.whatsapp.plist").write_text("<plist/>")
+    machine.origin, machine.checks[NEWER] = NEWER, GREEN
+    machine.server_running = NEWER
+    machine.changed = ["whatsapp/server.js", "whatsapp/package.json"]
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/npm")
+    assert d.once() == "deployed"
+    assert machine.ran("/usr/bin/npm", "install")
+    kicks = [
+        c[-1].rsplit("/", 1)[-1] for c in machine.ran("launchctl", "kickstart", "-k")
+    ]
+    assert kicks == [
+        "com.daily-agent.web",
+        "com.daily-agent.web",
+        "com.daily-agent.whatsapp",
+    ]
