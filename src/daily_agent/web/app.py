@@ -82,6 +82,13 @@ from ..feed.job_postings import (
     manual_posting,
 )
 from ..feed.job_profile import JobProfile, ProfileError, answer_pairs
+from ..feed.job_applications import (
+    REVIEW as APPLY_REVIEW,
+    ApplicationError,
+    Applications,
+    application_target,
+)
+from ..feed.job_apply import retry as retry_application
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
 from ..feed.prep import PrepStore, PrepSync
@@ -235,6 +242,14 @@ def _running_commit() -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+async def _form_lists(request: Request, limit: int) -> dict[str, list[str]]:
+    """A urlencoded form body with every value per field (multi-selects)."""
+    body = await request.body()
+    if len(body) > limit:
+        return {}
+    return parse_qs(body.decode(errors="replace"), keep_blank_values=True)
+
+
 async def _form(request: Request, limit: int = MAX_FORM_BODY) -> dict[str, str]:
     """A small urlencoded form body (first value per field)."""
     body = await request.body()
@@ -324,6 +339,7 @@ def create_app(
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
     job_boards = JobBoards(db_path)
+    applications = Applications(db_path)  # applications the Mac sends (#197)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -1238,6 +1254,7 @@ def create_app(
         tab = request.query_params.get("tab", "")
         tab = tab if tab in _JOB_TABS else "matches"
         counts = postings.counts()
+        listed = postings.by_state(*_JOB_TABS[tab][1], best_first=tab == "matches")
         return _jobs_page(
             request,
             "jobs.html",
@@ -1247,9 +1264,10 @@ def create_app(
                     name: (label, sum(counts.get(s, 0) for s in states))
                     for name, (label, states) in _JOB_TABS.items()
                 },
-                "postings": postings.by_state(
-                    *_JOB_TABS[tab][1], best_first=tab == "matches"
-                ),
+                "postings": listed,
+                # Applications the Mac prepares and sends (#197).
+                "packets": applications.latest_for(p.id for p in listed),
+                "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
                 "error": error,
@@ -1314,15 +1332,28 @@ def create_app(
                 done = await run_in_threadpool(
                     lambda: postings.mark_applied(posting_id, jobs, today=today())
                 )
+                await run_in_threadpool(
+                    applications.cancel_open, posting_id, "You applied yourself"
+                )
                 return RedirectResponse(
                     f"/jobs?tab=applied#job-{done.id}", status_code=303
                 )
+            elif do == "retry":  # prepare the application again (#197)
+                await run_in_threadpool(
+                    retry_application, applications, postings, posting_id
+                )
+                ask_wake.set()
+                return RedirectResponse(f"/jobs/{posting_id}/apply", status_code=303)
             else:
                 return PlainTextResponse("Unknown action.", status_code=400)
         except KeyError:
             return PlainTextResponse("No such job.", status_code=404)
-        except (PostingError, JobError) as exc:
+        except (PostingError, JobError, ApplicationError) as exc:
             return _jobs_inbox(request, error=str(exc), status=400)
+        if do == "skip":
+            await run_in_threadpool(
+                applications.cancel_open, posting_id, "You skipped the job"
+            )
         back = _safe_next(form.get("next"))
         if back == "/":
             back = f"/jobs?tab={_job_tab(done.state)}#job-{done.id}"
@@ -1356,6 +1387,103 @@ def create_app(
         except KeyError:
             return PlainTextResponse("No such board.", status_code=404)
         return RedirectResponse("/jobs?boards=1#boards", status_code=303)
+
+    # --- applications the Mac prepares and sends (#197) -------------------- #
+    def _apply_page(request, posting, *, error="", typed=None, status=200):
+        attempts = applications.history(posting.id)
+        return _jobs_page(
+            request,
+            "job_apply.html",
+            {
+                "p": posting,
+                "app": attempts[0] if attempts else None,
+                "earlier": attempts[1:6],
+                "target": application_target(posting),
+                "typed": typed or {},
+                "error": error,
+                "saved": request.query_params.get("saved", ""),
+            },
+            status,
+        )
+
+    async def job_apply(request: Request) -> Response:
+        """A job's application packet (GET), or the reader's edits, Send, or
+        Prepare again (POST ``do=save|send|retry``)."""
+        posting = postings.get(request.path_params["id"])
+        if posting is None:
+            return PlainTextResponse("No such job.", status_code=404)
+        if request.method == "GET":
+            return _apply_page(request, posting)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form_lists(request, MAX_POSTING_FORM)
+        do = (form.get("do") or [""])[0]
+        back = f"/jobs/{posting.id}/apply"
+        if do == "retry":
+            try:
+                await run_in_threadpool(
+                    retry_application, applications, postings, posting.id
+                )
+            except ApplicationError as exc:
+                return _apply_page(request, posting, error=str(exc), status=400)
+            ask_wake.set()
+            return RedirectResponse(back, status_code=303)
+        if do not in ("save", "send"):
+            return PlainTextResponse("Unknown action.", status_code=400)
+        app = applications.latest(posting.id)
+        if app is None or app.state != APPLY_REVIEW:
+            return _apply_page(
+                request,
+                posting,
+                error="This application isn't waiting for review any more.",
+                status=409,
+            )
+        values: dict[str, str] = {}
+        bank: set[str] = set()
+        for name, keys in form.items():
+            n = name[1:]
+            if not (name.startswith("k") and n.isdigit()):
+                continue
+            key = keys[0]
+            values[key] = "\n".join(v for v in form.get(f"v{n}", []) if v.strip())
+            if form.get(f"b{n}"):
+                bank.add(key)
+        try:
+            done = await run_in_threadpool(
+                lambda: applications.edit(app.id, values, send=do == "send")
+            )
+        except ApplicationError as exc:
+            return _apply_page(
+                request, posting, error=str(exc), typed=values, status=400
+            )
+        saved = [(f.label, f.value) for f in done.fields if f.key in bank and f.value]
+        if saved:
+            try:
+                await run_in_threadpool(job_profile.add_answers, saved)
+            except ProfileError as exc:
+                return _apply_page(request, posting, error=str(exc), status=400)
+        if do == "send":
+            ask_wake.set()  # the Mac's own server sends it right away
+            return RedirectResponse(back + "?saved=sent", status_code=303)
+        return RedirectResponse(back + "?saved=1", status_code=303)
+
+    def job_apply_shot(request: Request) -> Response:
+        """An attempt's screenshot (JPEG, from the shared database)."""
+        app = applications.get(request.path_params["attempt"])
+        if app is None or app.posting_id != request.path_params["id"]:
+            return PlainTextResponse("No such screenshot.", status_code=404)
+        data = applications.screenshot(app.id)
+        if data is None:
+            return PlainTextResponse("No such screenshot.", status_code=404)
+        return Response(
+            data,
+            media_type="image/jpeg",
+            headers={
+                "Content-Security-Policy": "default-src 'none'",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=86400",
+            },
+        )
 
     def _profile_page(request, f: dict, *, error="", status=200):
         return _jobs_page(
@@ -1927,6 +2055,8 @@ def create_app(
             Route("/jobs/boards", jobs_boards, methods=["POST"]),
             Route("/jobs/boards/{id}", jobs_board, methods=["POST"]),
             Route("/jobs/{id}", job_action, methods=["POST"]),
+            Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
+            Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/messages", messages_page),

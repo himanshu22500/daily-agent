@@ -1,5 +1,62 @@
 # Decisions
 
+## 2026-11-30 — Apply for approved jobs on Greenhouse, Lever and Ashby forms, from the Mac (#197)
+
+The *apply* step of the job-hunt autopilot, for jobs whose apply kind is
+`ats` on Greenhouse, Lever or Ashby. Nothing is started for a job the
+reader didn't approve.
+
+- **Prepare, then review.** In the Ask loop on the Mac, every approved job
+  of those three ATSs gets an attempt (`job_applications`, one row per
+  attempt). A browser opens the public form and reads every field (label,
+  kind, required, options); Greenhouse's are also read from its public
+  questions API. Contact details (now on the job profile: name, email,
+  phone, LinkedIn, GitHub or portfolio, city; the matcher never sees them)
+  and the current resume are filled in directly; voluntary
+  self-identification is declined where the form offers it; the reader's
+  answers from an earlier attempt are kept. Claude answers the rest from the
+  profile, the answers bank, the resume and the post (no tools; the page is
+  data, not instructions), short and honest, or marks it `needs_you`. With
+  `DAILY_AGENT_APPLY_REVIEW=true` (the default) the packet waits on
+  `/jobs/<id>/apply`: every answer editable, `needs_you` ones highlighted,
+  "Save to my answers bank" ticks, then **Send application**. With review
+  off it's sent straight after preparing, unless something needs the
+  reader.
+- **Modes** (`DAILY_AGENT_AUTO_APPLY`): `off` (or `false`) does nothing;
+  `dry_run` (the default) fills the form, attaches the resume and takes a
+  screenshot, but never clicks submit; `submit` submits, and a confirmation
+  page or text marks the job applied (which creates its Companies row). A
+  packet prepared as a dry run stays one even if the mode is changed before
+  it's sent, so Send always does what the page said. The maintainer does the
+  first real submit.
+- **A cap and a gap.** At most `DAILY_AGENT_AUTO_APPLY_PER_DAY` (10)
+  submits per local day, two minutes apart, one browser session per pass;
+  over the cap a packet waits for tomorrow with a note.
+- **Stop and hand over** on a visible CAPTCHA (a reCAPTCHA or hCaptcha
+  checkbox or challenge, Turnstile; the invisible reCAPTCHA badge most of
+  these forms carry isn't one, and CAPTCHAs are never solved), a sign-in or
+  account wall, a page that moved off the ATS, a page with no form, a
+  required field still empty or new since preparing, a failed upload, no
+  confirmation after submitting, or a send cut short (never re-sent, since
+  it may have gone through). The attempt is `needs_you`, the job `failed`
+  with the reason; the page shows the answers to copy and the form's link,
+  and Telegram says so. Telegram also says when an application went in.
+  "Try again" approves the job again and queues a new attempt.
+- **The browser** is the installed Google Chrome (`channel="chrome"`,
+  Playwright, no `playwright install`) with its own persistent profile in
+  `~/.local/state/daily-agent/apply-browser`, never the reader's Chrome
+  profile; headless unless `DAILY_AGENT_APPLY_HEADLESS=false`. Playwright
+  is imported only when a form is opened, so the feed server never loads
+  it. The page opened is rebuilt from the board token and job id, so a
+  posting can't send the browser elsewhere. Screenshots are JPEGs stored as
+  base64 in the shared database, like resumes.
+- **Never on LinkedIn.** Easy Apply and other LinkedIn applications are not
+  automated (see #195); those jobs, and other ATSs, keep "Open" and "I
+  applied".
+- `daily-agent jobs apply <id> --dry-run` prepares and fills one form end to
+  end and saves a screenshot, whatever the mode; it never submits and never
+  moves the job. Without `--dry-run` it prepares the packet for review.
+
 ## 2026-11-30 — Find jobs on companies' own careers boards (#194)
 
 The first job source for the #192 inbox: the reader pastes a company's

@@ -32,6 +32,7 @@ STORE_MODULES = (
     "design_daily",
     "dsa_daily",
     "insights_store",
+    "job_applications",
     "job_boards",
     "job_postings",
     "job_profile",
