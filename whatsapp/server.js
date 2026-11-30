@@ -53,13 +53,29 @@ client.on('qr', (qr) => {
     console.error(stamp(), 'Not logged in: run `daily-agent messages connect whatsapp`.');
   }
 });
-client.on('ready', () => {
+function markReady(how) {
+  if (ready) return;
   ready = true;
   me = (client.info && client.info.wid && client.info.wid.user) || '';
-  console.log(stamp(), `WhatsApp ready as ${me}`);
+  console.log(stamp(), `WhatsApp ready as ${me} (${how})`);
   if (LOGIN) {
     // Give the session a moment to be written, then stop.
     setTimeout(() => client.destroy().then(() => process.exit(0)), 3000);
+  }
+}
+client.on('ready', () => markReady('ready event'));
+// WhatsApp Web updates sometimes stop whatsapp-web.js from firing 'ready'
+// even though the session works (seen with 1.34.8, 2026-11). Once
+// authenticated, the connection state says when it's usable.
+client.on('authenticated', async () => {
+  console.log(stamp(), 'authenticated');
+  for (let i = 0; i < 60 && !ready; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      if ((await client.getState()) === 'CONNECTED') markReady('connected state');
+    } catch {
+      // the page is still loading
+    }
   }
 });
 client.on('disconnected', (reason) => {
