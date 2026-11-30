@@ -408,7 +408,8 @@ def test_a_broken_email_doesnt_stop_the_others(monkeypatch):
 # --- wiring, the CLI and the page ------------------------------------------------- #
 def test_the_source_is_wired_only_where_gmail_is_connected(db):
     plain = Settings(_env_file=None, db_path=db, gmail_refresh_token="")
-    assert cli._job_sync(plain, "claude-code:x").sources == []
+    names = [s.name for s in cli._job_sync(plain, "claude-code:x").sources]
+    assert "linkedin" not in names  # the careers boards (#194) are always there
     connected = Settings(
         _env_file=None,
         db_path=db,
@@ -416,8 +417,12 @@ def test_the_source_is_wired_only_where_gmail_is_connected(db):
         gmail_client_secret="secret",
         gmail_refresh_token="refresh",
     )
-    (found,) = cli._job_sync(connected, "claude-code:x").sources
-    assert isinstance(found, LinkedInAlerts) and found.name == "linkedin"
+    (found,) = [
+        s
+        for s in cli._job_sync(connected, "claude-code:x").sources
+        if s.name == "linkedin"
+    ]
+    assert isinstance(found, LinkedInAlerts)
     assert "LinkedIn's job alert emails" in cli._GMAIL_GUIDE
 
 
