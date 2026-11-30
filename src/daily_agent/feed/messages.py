@@ -729,6 +729,8 @@ class MessageSync:
     every: timedelta = SYNC_EVERY
     # Runs after every pass (#179: follow-ups from what was sent and received).
     after: object = None
+    # Answers the app's requests to list and read chats (#180, #181).
+    requests: object = None
 
     def __post_init__(self) -> None:
         self.store = MessageStore(self.db_path)
@@ -773,9 +775,221 @@ class MessageSync:
             self.store.set_sync_state(
                 channel, account=account, synced_at=iso(self.clock()), error=""
             )
+        if self.requests is not None:
+            report.errors.extend(await self.requests.run(self.connectors))
         if self.after is not None:
             try:
                 self.after()
             except Exception as exc:  # noqa: BLE001 - never stops syncing
                 report.errors.append(f"follow-ups: {first_line(exc)}")
         return report
+
+
+# --- reading whole chats, on request (#180, #181) ------------------------------ #
+
+LIST_CHATS, IMPORT_CHAT, FIND_OUTREACH = "chats", "import", "outreach"
+JOB_KINDS = (LIST_CHATS, IMPORT_CHAT, FIND_OUTREACH)
+JOB_DONE, JOB_FAILED, JOB_PENDING, JOB_RUNNING = "done", "failed", "pending", "running"
+JOB_KEEP = timedelta(days=2)  # chat lists and drafts of contacts aren't kept long
+
+
+@dataclass(frozen=True)
+class ChatSummary:
+    channel: str
+    id: str  # the channel's chat or thread id
+    name: str
+    handle: str  # the other person's handle ("" for a group)
+    is_group: bool
+    last_at: datetime
+    last_from_me: bool
+    preview: str = ""
+
+
+@dataclass(frozen=True)
+class ChatLine:
+    """One message of a chat being read for contacts."""
+
+    direction: str
+    author: str
+    text: str
+    at: datetime
+    vcards: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Card:
+    """A shared contact card (vCard)."""
+
+    name: str
+    phones: tuple[str, ...] = ()
+    emails: tuple[str, ...] = ()
+    org: str = ""
+    title: str = ""
+
+
+def parse_vcard(text: str) -> Card | None:
+    """The useful fields of a vCard (``None`` if it has no name)."""
+    name, phones, emails, org, title = "", [], [], "", ""
+    for raw in str(text or "").replace("\r\n", "\n").split("\n"):
+        if ":" not in raw:
+            continue
+        key, value = raw.split(":", 1)
+        field_name, _, params = key.partition(";")
+        # Apple and WhatsApp group fields: "item1.TEL;waid=…".
+        field_name, value = field_name.upper().rsplit(".", 1)[-1], value.strip()
+        if field_name == "FN":
+            name = value
+        elif field_name == "N" and not name:
+            parts = [p for p in value.split(";") if p]
+            name = " ".join(reversed(parts[:2]))
+        elif field_name == "TEL":
+            waid = re.search(r"waid=(\d+)", params, re.I)
+            phones.append(waid.group(1) if waid else re.sub(r"[^\d+]", "", value))
+        elif field_name == "EMAIL":
+            emails.append(value.lower())
+        elif field_name == "ORG":
+            org = value.replace(";", " ").strip()
+        elif field_name == "TITLE":
+            title = value
+    if not name:
+        return None
+    return Card(name, tuple(p for p in phones if p), tuple(emails), org, title)
+
+
+class JobRow(SQLModel, table=True):
+    __tablename__ = "msg_jobs"
+
+    id: str = Field(primary_key=True)
+    kind: str
+    params: str = "{}"
+    state: str = JOB_PENDING
+    result: str = ""
+    error: str = ""
+    created_at: str
+    claimed_at: str | None = None
+    finished_at: str | None = None
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    kind: str
+    params: dict
+    state: str
+    result: object
+    error: str
+    created_at: datetime
+    finished_at: datetime | None
+
+    @property
+    def waiting(self) -> bool:
+        return self.state in (JOB_PENDING, JOB_RUNNING)
+
+
+def _job(row: JobRow) -> Job:
+    import json
+
+    return Job(
+        row.id,
+        row.kind,
+        json.loads(row.params or "{}"),
+        row.state,
+        json.loads(row.result) if row.result else None,
+        row.error,
+        aware(row.created_at),
+        aware(row.finished_at) if row.finished_at else None,
+    )
+
+
+class JobQueue:
+    """Requests from the app that only the Mac can do: list chats, read one
+    for contacts, find outreach (``msg_jobs``)."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self._engine = make_engine(str(db_path))
+        create_tables(self._engine, JobRow)
+
+    def ask(self, kind: str, params: dict, *, now: datetime) -> Job:
+        import json
+
+        if kind not in JOB_KINDS:
+            raise MessageError("Unknown request.")
+        row = JobRow(
+            id="j" + secrets.token_hex(5),
+            kind=kind,
+            params=json.dumps(params),
+            created_at=iso(now),
+        )
+        with session_scope(self._engine) as session:
+            session.execute(
+                delete(JobRow).where(JobRow.created_at < iso(now - JOB_KEEP))
+            )
+            session.add(row)
+        return _job(row)
+
+    def get(self, job_id: str) -> Job | None:
+        with session_scope(self._engine) as session:
+            row = session.get(JobRow, job_id)
+        return _job(row) if row else None
+
+    def latest(self, kind: str) -> Job | None:
+        with session_scope(self._engine) as session:
+            row = session.exec(
+                select(JobRow)
+                .where(JobRow.kind == kind)
+                .order_by(JobRow.created_at.desc(), JobRow.id)
+                .limit(1)
+            ).first()
+        return _job(row) if row else None
+
+    def claim(self, *, now: datetime, limit: int = 3) -> list[Job]:
+        stale = iso(now - CLAIM_TTL)
+        claimed = []
+        with session_scope(self._engine) as session:
+            ids = session.exec(
+                select(JobRow.id)
+                .where(
+                    (JobRow.state == JOB_PENDING)
+                    | ((JobRow.state == JOB_RUNNING) & (JobRow.claimed_at < stale))
+                )
+                .order_by(JobRow.created_at)
+                .limit(limit)
+            ).all()
+        for job_id in ids:
+            with session_scope(self._engine) as session:
+                won = session.execute(
+                    update(JobRow)
+                    .where(JobRow.id == job_id)
+                    .where(
+                        (JobRow.state == JOB_PENDING)
+                        | ((JobRow.state == JOB_RUNNING) & (JobRow.claimed_at < stale))
+                    )
+                    .values(state=JOB_RUNNING, claimed_at=iso(now))
+                    .returning(JobRow.id)
+                ).first()
+            if won is not None:
+                claimed.append(self.get(job_id))
+        return [j for j in claimed if j is not None]
+
+    def finish(self, job_id: str, result: object, *, now: datetime) -> None:
+        import json
+
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id)
+                .values(
+                    state=JOB_DONE,
+                    result=json.dumps(result),
+                    finished_at=iso(now),
+                    error="",
+                )
+            )
+
+    def fail(self, job_id: str, error: str, *, now: datetime) -> None:
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(JobRow)
+                .where(JobRow.id == job_id)
+                .values(state=JOB_FAILED, error=error[:300], finished_at=iso(now))
+            )

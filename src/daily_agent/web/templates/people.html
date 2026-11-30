@@ -9,6 +9,7 @@
   <h1>People</h1>
   <p class="jobs-sub">{{ people|length }} {{ "person" if people|length == 1 else "people" }}{% if due %} · <strong class="due-count">{{ due|length }} to follow up</strong>{% endif %}</p>
 </div>
+<p class="today-links"><a href="/messages/import">Import people from a WhatsApp chat or email →</a></p>
 <details class="add-box" id="add"{% if error or not people or request.query_params.get('company') %} open{% endif %}>
   <summary><span class="add-plus" aria-hidden="true">+</span> Add a person</summary>
   <form method="post" action="/people" class="job-form">

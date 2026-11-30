@@ -1,0 +1,45 @@
+{% extends "layout.html" %}
+{% set section = "messages" %}
+{% block title %}Review people{% endblock %}
+{% block content %}
+<main class="jobs">
+  {% if job.waiting %}<meta http-equiv="refresh" content="4">{% endif %}
+  <p class="crumb"><a href="/messages/import">← Chats</a></p>
+  {% if added or problems %}
+  <div class="jobs-head"><h1>Added</h1></div>
+  <ul class="ai-changes">{% for line in added %}<li><span class="ai-change">{{ line }}</span></li>{% endfor %}</ul>
+  {% for p in problems %}<p class="form-error">{{ p }}</p>{% endfor %}
+  <p class="today-links"><a href="/people">See People →</a> <a href="/messages/import">Import from another chat →</a></p>
+  {% elif job.waiting %}
+  <p class="ai-head" role="status"><span class="spark pulse" aria-hidden="true">✦</span> {{ "Looking through your recent chats" if job.kind == "outreach" else "Reading " ~ job.params.get("name", "the chat") }} on your Mac…</p>
+  {% elif job.state == "failed" %}
+  <p class="form-error">Couldn't do that: {{ job.error }}</p>
+  {% else %}
+  {% set found = job.result.get("candidates", []) %}
+  <div class="jobs-head">
+    <h1>{{ "Your outreach" if job.kind == "outreach" else "People in " ~ job.result.get("chat", "the chat") }}</h1>
+    <p class="jobs-sub">{{ job.result.get("summary", "") }}</p>
+  </div>
+  {% if not found %}<p class="empty-note">Nobody to add here.</p>{% else %}
+  <form method="post" action="/messages/import/{{ job.id }}" class="review-form">
+    {% for c in found %}{% set i = loop.index0 %}
+    <fieldset class="panel review-row">
+      <label class="review-keep"><input type="checkbox" name="keep_{{ i }}" value="1" checked> <strong>{{ c.name }}</strong>{% if c.known_as %} <span class="dim">· already in your list as {{ c.known_as }}, adds what's new</span>{% endif %}{% if c.status %} <span class="dim">· {{ c.status }}</span>{% endif %}</label>
+      <div class="fields">
+        <label class="field"><span>Name</span><input name="name_{{ i }}" value="{{ c.name }}"></label>
+        <label class="field"><span>WhatsApp / phone</span><input name="phone_{{ i }}" value="{{ c.phone }}" inputmode="tel"></label>
+        <label class="field"><span>Email</span><input name="email_{{ i }}" value="{{ c.email }}" inputmode="email"></label>
+        <label class="field"><span>LinkedIn</span><input name="linkedin_{{ i }}" value="{{ c.linkedin }}"></label>
+        <label class="field"><span>Company</span><input name="company_{{ i }}" value="{{ c.company }}"></label>
+        <label class="field"><span>Role</span><input name="role_{{ i }}" value="{{ c.role }}"></label>
+        <label class="field"><span>Follow up on</span><input type="date" name="follow_up_on_{{ i }}" value="{{ c.follow_up_on }}"></label>
+        <label class="field field-wide"><span>Note</span><input name="note_{{ i }}" value="{{ c.note }}"></label>
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="form-bar"><button type="submit" class="btn-primary">Add the ticked people</button><span class="dim small">New companies go to your Wishlist.</span></div>
+  </form>
+  {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

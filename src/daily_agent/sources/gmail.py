@@ -33,7 +33,17 @@ from urllib.parse import urlencode
 
 import httpx
 
-from ..feed.messages import GMAIL, IN, OUT, Incoming, Message, Outgoing, Sent
+from ..feed.messages import (
+    GMAIL,
+    IN,
+    OUT,
+    ChatLine,
+    ChatSummary,
+    Incoming,
+    Message,
+    Outgoing,
+    Sent,
+)
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -325,3 +335,90 @@ class Gmail:
             at=self._clock(),
             ref=message_id,
         )
+
+    # --- whole threads, on request (#180, #181) ------------------------------- #
+    async def recent_chats(
+        self, *, since: datetime, limit: int = 100
+    ) -> list[ChatSummary]:
+        """Recent conversations with people: threads, without promotions,
+        social, updates and forums."""
+        me = await self.account()
+        query = (
+            f"after:{int(since.timestamp())} -category:promotions -category:social "
+            "-category:updates -category:forums"
+        )
+        listing = await self._call(
+            "GET", "/threads", params={"q": query, "maxResults": min(limit, 100)}
+        )
+        found = []
+        for ref in listing.get("threads") or []:
+            thread = await self._call(
+                "GET",
+                f"/threads/{ref['id']}",
+                params=[
+                    ("format", "metadata"),
+                    ("metadataHeaders", "From"),
+                    ("metadataHeaders", "To"),
+                    ("metadataHeaders", "Subject"),
+                ],
+            )
+            messages = thread.get("messages") or []
+            if not messages:
+                continue
+            last = messages[-1]
+            head = _headers(last.get("payload") or {})
+            senders = getaddresses([head.get("from", "")])
+            from_me = any(a.lower() == me for _, a in senders)
+            others = getaddresses([head.get("to", "")]) if from_me else senders
+            name, handle = next(
+                ((n, a.lower()) for n, a in others if a and a.lower() != me), ("", "")
+            )
+            if not handle:
+                continue
+            first_head = _headers(messages[0].get("payload") or {})
+            found.append(
+                ChatSummary(
+                    channel=GMAIL,
+                    id=ref["id"],
+                    name=name or handle,
+                    handle=handle,
+                    is_group=False,
+                    last_at=datetime.fromtimestamp(
+                        int(last.get("internalDate", "0")) / 1000, timezone.utc
+                    ),
+                    last_from_me=from_me,
+                    preview=(
+                        first_head.get("subject", "")
+                        + " · "
+                        + html.unescape(last.get("snippet", ""))
+                    )[:160],
+                )
+            )
+        return found
+
+    async def read_chat(
+        self, chat_id: str, *, limit: int = 60
+    ) -> tuple[str, list[ChatLine]]:
+        me = await self.account()
+        thread = await self._call(
+            "GET", f"/threads/{chat_id}", params={"format": "full"}
+        )
+        lines, subject = [], ""
+        for raw in (thread.get("messages") or [])[-limit:]:
+            payload = raw.get("payload") or {}
+            head = _headers(payload)
+            subject = subject or head.get("subject", "")
+            from_me = any(
+                a.lower() == me for _, a in getaddresses([head.get("from", "")])
+            )
+            lines.append(
+                ChatLine(
+                    direction=OUT if from_me else IN,
+                    author="me" if from_me else head.get("from", ""),
+                    text=without_quote(body_text(payload)) or raw.get("snippet", ""),
+                    at=datetime.fromtimestamp(
+                        int(raw.get("internalDate", "0")) / 1000, timezone.utc
+                    ),
+                )
+            )
+        return subject, lines

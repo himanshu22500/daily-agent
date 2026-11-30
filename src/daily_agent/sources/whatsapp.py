@@ -18,7 +18,17 @@ from datetime import datetime, timezone
 
 import httpx
 
-from ..feed.messages import IN, OUT, WHATSAPP, Incoming, Message, Outgoing, Sent
+from ..feed.messages import (
+    IN,
+    OUT,
+    WHATSAPP,
+    ChatLine,
+    ChatSummary,
+    Incoming,
+    Message,
+    Outgoing,
+    Sent,
+)
 
 DEFAULT_URL = "http://127.0.0.1:8790"
 TIMEOUT = 60.0
@@ -110,3 +120,44 @@ class WhatsApp:
             external_id=done["id"],
             at=datetime.fromtimestamp(int(done["timestamp"]), timezone.utc),
         )
+
+    # --- whole chats, on request (#180, #181) -------------------------------- #
+    async def recent_chats(
+        self, *, since: datetime, limit: int = 300
+    ) -> list[ChatSummary]:
+        data = await self._call(
+            "POST", "/chats", {"since": int(since.timestamp() * 1000), "limit": limit}
+        )
+        return [
+            ChatSummary(
+                channel=WHATSAPP,
+                id=c["id"],
+                name=c.get("name") or (f"+{c['number']}" if c.get("number") else "?"),
+                handle=c.get("number", "") if not c.get("isGroup") else "",
+                is_group=bool(c.get("isGroup")),
+                last_at=datetime.fromtimestamp(
+                    int(c.get("timestamp") or 0), timezone.utc
+                ),
+                last_from_me=bool(c.get("lastFromMe")),
+                preview=c.get("preview", ""),
+            )
+            for c in data.get("chats") or []
+        ]
+
+    async def read_chat(
+        self, chat_id: str, *, limit: int = 120
+    ) -> tuple[str, list[ChatLine]]:
+        data = await self._call("POST", "/chat", {"chat": chat_id, "limit": limit})
+        lines = [
+            ChatLine(
+                direction=OUT if m.get("fromMe") else IN,
+                author="me"
+                if m.get("fromMe")
+                else (data.get("name") or m.get("author", "")),
+                text=m.get("body", ""),
+                at=datetime.fromtimestamp(int(m["timestamp"]), timezone.utc),
+                vcards=tuple(m.get("vcards") or ()),
+            )
+            for m in data.get("messages") or []
+        ]
+        return data.get("name", ""), lines

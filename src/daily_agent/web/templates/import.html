@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% set section = "messages" %}
+{% block title %}Import from a chat{% endblock %}
+{% block content %}
+<main class="jobs">
+  {% if job and job.waiting %}<meta http-equiv="refresh" content="4">{% endif %}
+  <p class="crumb"><a href="/messages">← Messages</a></p>
+  <div class="jobs-head">
+    <h1>Import from a chat</h1>
+    <p class="jobs-sub">Pick a WhatsApp chat or email thread; Claude lists the people in it (shared contacts too) for you to review and add.</p>
+  </div>
+  {% if job and job.waiting %}
+  <p class="ai-head" role="status"><span class="spark pulse" aria-hidden="true">✦</span> Getting your recent chats from your Mac…</p>
+  {% elif not job or not fresh %}
+  <form method="post" action="/messages/import"><input type="hidden" name="do" value="list"><button type="submit" class="btn-primary">Load my recent chats</button></form>
+  {% endif %}
+  {% if job and job.state == "failed" %}<p class="form-error">Couldn't load chats: {{ job.error }}</p>{% endif %}
+  {% if job and job.state == "done" %}
+  {% for problem in job.result.get("problems", []) %}<p class="form-error">{{ problem }}</p>{% endfor %}
+  <div class="import-bar">
+    <form method="get" action="/messages/import" class="import-search"><input type="search" name="q" value="{{ q }}" placeholder="Search chats" aria-label="Search chats"></form>
+    {% if fresh %}<form method="post" action="/messages/import"><input type="hidden" name="do" value="list"><button type="submit" class="act act-quiet">Refresh</button></form>{% endif %}
+  </div>
+  <ul class="thread-list">
+    {% for c in chats %}
+    <li>
+      <form method="post" action="/messages/import" class="chat-pick">
+        <input type="hidden" name="channel" value="{{ c.channel }}">
+        <input type="hidden" name="chat_id" value="{{ c.id }}">
+        <input type="hidden" name="name" value="{{ c.name }}">
+        <button type="submit" class="thread-row chat-row">
+          <span class="co-icon" style="--sh:{{ source_hue(c.name) }}" aria-hidden="true">{{ source_initial(c.name) }}</span>
+          <span class="co-main">
+            <span class="co-name">{{ c.name }} <span class="dim">· {{ channel_names[c.channel] }}{% if c.is_group %} · group{% endif %}{% if c.known %} · in your list{% endif %}</span></span>
+            <span class="co-next">{{ "You: " if c.last_from_me }}{{ c.preview }}</span>
+          </span>
+          <span class="thread-when">{{ c.last_at[:10]|day }}</span>
+        </button>
+      </form>
+    </li>
+    {% else %}
+    <p class="empty-note">No chats{% if q %} match "{{ q }}"{% endif %}.</p>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</main>
+{% endblock %}
