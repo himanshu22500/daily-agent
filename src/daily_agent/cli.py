@@ -1543,6 +1543,23 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
             feed_url=settings.feed_url,
             questions=settings.interview_questions,
         ),
+        assistant=_assistant_sync(settings, chosen),
+    )
+
+
+def _assistant_sync(settings, model: str):
+    """The in-app assistant (#173), answered in the Ask loop on the Mac."""
+    from datetime import datetime
+
+    from .agents.assistant_agent import run_agent
+    from .feed.assistant import AssistantSync
+    from .feed.prep_progress import local_zone
+
+    zone = local_zone(settings.timezone)
+    return AssistantSync(
+        settings.db,
+        lambda request: run_agent(model, request),
+        today=lambda: datetime.now(zone).date(),
     )
 
 

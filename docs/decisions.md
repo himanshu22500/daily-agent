@@ -1,5 +1,25 @@
 # Decisions
 
+## 2026-11-30 — An in-app assistant that changes the job search, with Undo (#173)
+
+The maintainer asked for an AI agent in the app that can do anything: add a
+contact or company, update a stage. They chose "act, then show what changed"
+over "propose, then confirm".
+
+- Messages queue in `agent_turns` on the shared DB. The Mac answers them in the
+  Ask loop (`QuestionSync.assistant`), with `claude -p` on the Ask model and no
+  tools. Claude gets the whole job search as JSON and the last 8 turns, and
+  returns a reply plus actions (a flat schema: op, target_id, company_id,
+  fields as name/value pairs).
+- The app applies the actions through `JobSearch` and writes each change's
+  label itself, so a change Claude only claims is never listed. A failed
+  action shows as "Couldn't do: …" in the reply.
+- Every change keeps a snapshot of the record from before it; Undo removes
+  what was created and restores what was changed or deleted, including a
+  company's rounds.
+- Messaging (Gmail, WhatsApp, LinkedIn) comes next (#174). The assistant will
+  draft messages there, and the reader sends them.
+
 ## 2026-11-30 — The product is interview prep and the job search (#167, #168, #169)
 
 TranZact is in the past; the app becomes an interview-prep and job-search

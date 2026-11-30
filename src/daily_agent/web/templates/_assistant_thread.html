@@ -1,0 +1,42 @@
+{# The conversation with the assistant (#173): each message, the reply and
+   the changes it made (each with Undo). Polls while one is waiting. #}
+<section class="ai-thread" data-ai-thread{% if waiting %} data-ai-poll{% endif %}>
+  {% for t in turns %}
+  <div class="ai-turn" id="turn-{{ t.id }}">
+    <p class="ai-said">{{ t.text }}</p>
+    {% if t.done %}
+    <div class="ai-reply">
+      <p class="ai-head"><span class="spark" aria-hidden="true">✦</span> Assistant</p>
+      <p class="ai-text">{{ t.reply }}</p>
+      {% if t.changes %}
+      <ul class="ai-changes">
+        {% for c in t.changes %}
+        <li class="{{ 'is-undone' if c.undone }}">
+          <span class="ai-change">{{ c.label }}</span>
+          {% if c.undone %}<span class="dim">undone</span>
+          {% else %}
+          <form method="post" action="/assistant/{{ t.id }}/undo" data-ai-undo>
+            <input type="hidden" name="change" value="{{ loop.index0 }}">
+            <button type="submit" class="act act-quiet">Undo</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% elif t.failed %}
+    <div class="ai-reply is-failed"><p class="ai-text">Couldn't do that: {{ t.error }}. Try again.</p></div>
+    {% else %}
+    <div class="ai-reply is-waiting" role="status">
+      <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span>
+        {% if t.writing %}Working on it…{% elif t.retrying %}Trying again soon <span class="dim">· {{ t.error }}</span>{% else %}Waiting for your Mac…{% endif %}</p>
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="empty-note">Tell it what happened in your job search, or ask about it. It updates your companies, rounds and people, and lists every change with an Undo.</p>
+  {% endfor %}
+  <span id="latest"></span>
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+</section>

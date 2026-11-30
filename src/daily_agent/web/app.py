@@ -36,6 +36,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from ..feed.assistant import AssistantError, AssistantStore, undo
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
 from ..feed.today import build_today
@@ -262,6 +263,11 @@ def create_app(
     practice = CodePractice(db_path)
     runs = asyncio.Semaphore(MAX_PARALLEL_RUNS)
     jobs = JobSearch(db_path)
+    assistant = (
+        questions.assistant.store
+        if questions is not None and questions.assistant is not None
+        else AssistantStore(db_path)
+    )
     prefs = Preferences(db_path)
     prep_progress = PrepProgress(db_path)
     zone = local_zone(local_tz)
@@ -1009,6 +1015,58 @@ def create_app(
             back if back != "/" else f"/people/{person_id}", status_code=303
         )
 
+    # --- the assistant (#173) ------------------------------------------- #
+    def _assistant_page(request, *, error="", text="", status=200):
+        partial = request.headers.get("x-requested-with") == "fetch" or (
+            request.query_params.get("partial") == "1"
+        )
+        context = {
+            "turns": assistant.recent(),
+            "waiting": assistant.any_waiting(),
+            "error": error,
+            "text": text,
+        }
+        name = "_assistant_thread.html" if partial else "assistant.html"
+        return templates.TemplateResponse(request, name, context, status_code=status)
+
+    async def assistant_page(request: Request) -> Response:
+        """The conversation (GET), or a new message (POST ``text``)."""
+        if request.method == "GET":
+            return _assistant_page(request)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        text = (await _form(request, MAX_JOB_FORM)).get("text", "")
+        try:
+            await run_in_threadpool(assistant.say, text, now=datetime.now(timezone.utc))
+        except AssistantError as exc:
+            return _assistant_page(
+                request, error=str(exc), text=text, status=exc.status
+            )
+        ask_wake.set()  # the Mac's own server answers right away
+        if request.headers.get("x-requested-with") == "fetch":
+            return _assistant_page(request)
+        return RedirectResponse("/assistant#latest", status_code=303)
+
+    async def assistant_undo(request: Request) -> Response:
+        """Undo one change (POST ``change`` = its index in the turn)."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request)
+        try:
+            index = int(form.get("change", ""))
+        except ValueError:
+            return PlainTextResponse("Which change?", status_code=400)
+        try:
+            await run_in_threadpool(
+                undo, assistant, jobs, request.path_params["turn"], index
+            )
+        except AssistantError as exc:
+            return PlainTextResponse(str(exc), status_code=exc.status)
+        if request.headers.get("x-requested-with") == "fetch":
+            return _assistant_page(request)
+        turn = request.path_params["turn"]
+        return RedirectResponse(f"/assistant#turn-{turn}", status_code=303)
+
     def card(request: Request) -> Response:
         """One feed card, to refresh it after acting on it in the reader."""
         entry = feed.entry(request.path_params["key"])
@@ -1339,6 +1397,8 @@ def create_app(
             Route("/sources/unfollow", unfollow, methods=["POST"]),
             Route("/progress", progress),
             Route("/today", today_page),
+            Route("/assistant", assistant_page, methods=["GET", "POST"]),
+            Route("/assistant/{turn}/undo", assistant_undo, methods=["POST"]),
             Route("/companies", companies, methods=["GET", "POST"]),
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/people", people, methods=["GET", "POST"]),

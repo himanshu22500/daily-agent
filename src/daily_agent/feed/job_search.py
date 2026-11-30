@@ -551,3 +551,56 @@ class JobSearch:
             for c in self.companies()
             if c.active and c.next_on and c.next_on <= today.isoformat()
         ]
+
+    # --- snapshots, for the assistant's Undo (#173) ---------------------------- #
+    _KINDS = {"company": CompanyRow, "round": RoundRow, "person": PersonRow}
+
+    def round(self, round_id: str) -> Round | None:
+        with session_scope(self._engine) as session:
+            row = session.get(RoundRow, round_id)
+        return _round(row) if row else None
+
+    def snapshot(self, kind: str, record_id: str) -> dict | None:
+        """A record as stored (for Undo); a company brings its rounds and the
+        ids of its people along."""
+        model = self._KINDS[kind]
+        with session_scope(self._engine) as session:
+            row = session.get(model, record_id)
+            if row is None:
+                return None
+            snap = {"row": row.model_dump()}
+            if kind == "company":
+                snap["rounds"] = [
+                    r.model_dump()
+                    for r in session.exec(
+                        select(RoundRow).where(RoundRow.company_id == record_id)
+                    ).all()
+                ]
+                snap["people"] = list(
+                    session.exec(
+                        select(PersonRow.id).where(PersonRow.company_id == record_id)
+                    ).all()
+                )
+            return snap
+
+    def restore(self, kind: str, snap: dict) -> None:
+        """Put a snapshot back as it was (re-creating it if it was deleted)."""
+        model = self._KINDS[kind]
+        with session_scope(self._engine) as session:
+            session.merge(model(**snap["row"]))
+            for round_row in snap.get("rounds", []):
+                session.merge(RoundRow(**round_row))
+            for person_id in snap.get("people", []):
+                person = session.get(PersonRow, person_id)
+                if person is not None and not person.company_id:
+                    person.company_id = snap["row"]["id"]
+                    session.add(person)
+
+    def remove(self, kind: str, record_id: str) -> None:
+        if kind == "company":
+            self.delete_company(record_id)
+        elif kind == "person":
+            self.delete_person(record_id)
+        else:
+            with session_scope(self._engine) as session:
+                session.execute(delete(RoundRow).where(RoundRow.id == record_id))

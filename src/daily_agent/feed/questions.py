@@ -52,6 +52,7 @@ from .story_queue import (
 from .web_feed import FeedEntry, WebFeed
 
 if TYPE_CHECKING:  # mock_interviews imports this module
+    from .assistant import AssistantSync
     from .mock_interviews import InterviewSync
 
 _LOG = logging.getLogger(__name__)
@@ -348,6 +349,7 @@ class QuestionSync:
         per_run: int = PER_RUN,
         clock: Callable[[], datetime] = now_utc,
         interviews: InterviewSync | None = None,
+        assistant: AssistantSync | None = None,
     ) -> None:
         self.store = QuestionStore(db_path)
         self.feed = WebFeed(db_path)
@@ -359,6 +361,7 @@ class QuestionSync:
         self.per_run = max(1, per_run)
         self.clock = clock
         self.interviews = interviews
+        self.assistant = assistant  # the in-app assistant (#173), same loop
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -376,6 +379,12 @@ class QuestionSync:
             report.failed += turns.failed
             report.remaining += turns.remaining
             report.errors.extend(turns.errors)
+        if self.assistant is not None:
+            said = await self.assistant.run_once(limit=limit)
+            report.written += said.written
+            report.failed += said.failed
+            report.remaining += said.remaining
+            report.errors.extend(said.errors)
         return report
 
     def request_for(self, question: Question) -> AskRequest | None:
