@@ -103,29 +103,31 @@ def test_type_filter_and_search(client):
 
 
 def test_type_chips_are_bare_labels_most_common_first(client):
-    chips = re.findall(r'<a class="chip[^"]*"[^>]*>(.*?)</a>', client.get("/").text)
+    chips = re.findall(
+        r'<a class="chip[^"]*"[^>]*>(.*?)</a>', client.get("/?view=for-you").text
+    )
     assert chips == ["All types", "Gotcha", "Repo"]  # no per-type counts
 
 
 def test_for_you_is_a_new_edition_each_open(client):
-    first, second = client.get("/").text, client.get("/").text
+    first, second = client.get("/?view=for-you").text, client.get("/?view=for-you").text
     assert _session(first) != _session(second)
     assert sorted(_whole_edition(client, first)) == ["a", "b", "c"]
-    assert "For you" in first and 'class="tab on" href="/"' in first
+    assert "For you" in first and 'class="tab on" href="/?view=for-you"' in first
 
 
 def test_viewed_insights_leave_for_you_until_due(client, db):
-    page = client.get("/").text
+    page = client.get("/?view=for-you").text
     seen = client.post(
         "/seen",
         json={"session": _session(page), "keys": ["insight:a", "insight:b"]},
         headers=FETCH,
     )
     assert seen.json() == {"counted": 2}
-    assert _whole_edition(client, client.get("/").text) == ["c"]
+    assert _whole_edition(client, client.get("/?view=for-you").text) == ["c"]
 
     client.post("/seen", json={"session": "s2", "keys": ["insight:c"]})
-    done = client.get("/").text
+    done = client.get("/?view=for-you").text
     assert _order(done) == [] and "all caught up" in done
     assert "comes back in" in done  # next revisit after the 1-day gap
     assert "0 unseen" not in done and "unseen" not in done.split("</header>")[0]
@@ -137,7 +139,7 @@ def test_due_revisits_are_labelled(client, db):
         session_id="old",
         now=datetime.now(timezone.utc) - timedelta(days=2),
     )
-    for_you = _whole_body(client, client.get("/").text)
+    for_you = _whole_body(client, client.get("/?view=for-you").text)
     latest = _whole_body(client, client.get("/?view=latest").text)
     assert for_you.count("↻ Revisit") == 1 and "insight:b" in for_you
     assert "↻ Revisit" not in latest  # labelled in For you only
@@ -193,7 +195,10 @@ def test_hide_and_undo_without_js_redirect(client):
     )
     assert res.status_code == 303 and res.headers["location"] == "/?type=gotcha"
     assert _order(client.get("/?view=latest").text) == ["b", "a"]
-    assert sorted(_whole_edition(client, client.get("/").text)) == ["a", "b"]
+    assert sorted(_whole_edition(client, client.get("/?view=for-you").text)) == [
+        "a",
+        "b",
+    ]
     assert _order(client.get("/?view=hidden").text) == ["c"]
 
     client.post("/items/insight%3Ac/unhide", follow_redirects=False)
@@ -216,8 +221,18 @@ def test_redirect_never_leaves_the_site(client, target):
 def test_unknown_host_names_are_refused(db):
     # DNS-rebinding guard: only the configured names may address the server.
     app = create_app(db, allowed_hosts=["127.0.0.1", "localhost"])
-    assert TestClient(app, base_url="http://evil.example").get("/").status_code == 400
-    assert TestClient(app, base_url="http://127.0.0.1:8765").get("/").status_code == 200
+    assert (
+        TestClient(app, base_url="http://evil.example")
+        .get("/?view=for-you")
+        .status_code
+        == 400
+    )
+    assert (
+        TestClient(app, base_url="http://127.0.0.1:8765")
+        .get("/?view=for-you")
+        .status_code
+        == 200
+    )
 
 
 def test_cross_site_posts_are_refused(client):
@@ -240,7 +255,9 @@ def test_errors(client):
 
 
 def test_new_count_reports_insights_published_after_open(client, db):
-    opened = re.search(r'data-opened="([^"]+)"', client.get("/").text).group(1)
+    opened = re.search(
+        r'data-opened="([^"]+)"', client.get("/?view=for-you").text
+    ).group(1)
     since = html.unescape(opened)
     assert client.get("/new-count", params={"since": since}).json() == {"count": 0}
     InsightStore(db).add(
@@ -253,7 +270,7 @@ def test_insight_text_cannot_inject_markup(tmp_path):
     path = str(tmp_path / "xss.db")
     _add(path, "x", stored=1, text="Use `<b>` not <img src=x onerror=alert(1)>")
     client = TestClient(create_app(path))
-    for body in (client.get("/").text, client.get("/i/insight%3Ax").text):
+    for body in (client.get("/?view=for-you").text, client.get("/i/insight%3Ax").text):
         assert "<img" not in body
     assert "<code>&lt;b&gt;</code>" in client.get("/i/insight%3Ax").text
 
@@ -314,11 +331,17 @@ def test_web_command_serves_the_configured_db(monkeypatch, tmp_path):
     assert calls["host"] == "127.0.0.1" and calls["port"] == 9999
     served = calls["app"]
     assert (
-        TestClient(served, base_url="http://127.0.0.1:9999").get("/").status_code == 200
+        TestClient(served, base_url="http://127.0.0.1:9999")
+        .get("/?view=for-you")
+        .status_code
+        == 200
     )
     # The CLI always enables the Host allowlist (DNS-rebinding guard).
     assert (
-        TestClient(served, base_url="http://evil.example").get("/").status_code == 400
+        TestClient(served, base_url="http://evil.example")
+        .get("/?view=for-you")
+        .status_code
+        == 400
     )
 
 
@@ -393,7 +416,7 @@ def test_saving_a_hidden_insight_returns_its_card_not_the_undo_note(client):
 
 
 def test_static_assets_are_versioned_for_cache_busting(client):
-    body = client.get("/").text
+    body = client.get("/?view=for-you").text
     version = re.search(r"/static/app\.js\?v=(\w+)", body).group(1)
     assert f"/static/app.css?v={version}" in body
     assert client.get(f"/static/app.js?v={version}").status_code == 200

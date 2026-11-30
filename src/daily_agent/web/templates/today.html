@@ -1,0 +1,90 @@
+{% extends "layout.html" %}
+{% from "_job_forms.html" import follow_up %}
+{% set section = "today" %}
+{% set rail = false %}
+{% block title %}Today{% endblock %}
+{% block content %}
+{% set t = today_summary() %}
+{% set iso = t.today.isoformat() %}
+<main class="today">
+  <header class="today-head">
+    <h1>Today</h1>
+    <p class="jobs-sub">{{ iso|day }}{% if t.days_left is not none %} · <strong>{{ t.days_left }} day{{ "s" if t.days_left != 1 }}</strong> to your interview{% endif %}{% if t.to_do %} · {{ t.to_do }} thing{{ "s" if t.to_do != 1 }} to do{% endif %}</p>
+  </header>
+
+  <div class="today-grid">
+    <section class="panel today-practice">
+      <h2>Practice</h2>
+      {% if t.dsa %}
+      <a class="today-card" href="{{ reader_url(t.dsa.key, '/') }}" data-open>
+        <span class="ri-kind k-dsa">Today's DSA problem</span>
+        <span class="tc-title">{{ t.dsa.title }}</span>
+        <span class="tc-meta">{% if t.dsa.attempt and t.dsa.attempt.ok %}✓ Solved, all {{ t.dsa.attempt.total }} tests pass{% elif t.dsa.attempt and t.dsa.attempt.total %}Your code passes {{ t.dsa.attempt.passed }}/{{ t.dsa.attempt.total }} tests{% else %}Code it and run the tests{% endif %}</span>
+      </a>
+      {% endif %}
+      {% if t.design %}
+      <a class="today-card" href="{{ reader_url(t.design.key, '/') }}" data-open>
+        <span class="ri-kind k-design">Today's system design</span>
+        <span class="tc-title">{{ t.design.title }}</span>
+      </a>
+      {% endif %}
+      <div class="today-tracks">
+        {% for track, name in track_names.items() %}
+        <a class="track-tile t-{{ track }}" href="{{ feed_url(view='interview', track=track) }}">
+          <span class="tt-n">{{ t.due.get(track, 0) }}</span>
+          <span class="tt-name">{{ name }}</span>
+          <span class="tt-sub">card{{ "s" if t.due.get(track, 0) != 1 }} waiting</span>
+        </a>
+        {% endfor %}
+      </div>
+      <p class="today-links"><a href="{{ feed_url(view='interview') }}">Practise everything →</a> <a href="/progress">Progress →</a></p>
+    </section>
+
+    <section class="panel">
+      <h2>Coming up</h2>
+      {% for a in t.rounds %}
+      <a class="round-ahead{% if a.round.day == iso %} is-today{% endif %}" href="/companies/{{ a.company.id }}#round-{{ a.round.id }}">
+        <span class="ra-date"><span class="ra-day">{{ "Today" if a.round.day == iso else a.round.day|day }}</span>{% if a.round.time %}<span class="ra-time">{{ a.round.time }}</span>{% endif %}</span>
+        <span class="ra-main"><strong>{{ a.company.name }}</strong><span class="dim">{{ a.round.label }}{% if a.company.role %} · {{ a.company.role }}{% endif %}</span></span>
+      </a>
+      {% if a.company.prep_tag %}<a class="ra-prep" href="{{ feed_url(view='interview', tag=a.company.prep_tag) }}">Prepare for {{ a.company.name }} →</a>{% endif %}
+      {% else %}
+      <p class="empty-note">No rounds in the next two weeks. Add them on a <a href="/companies">company</a>.</p>
+      {% endfor %}
+    </section>
+
+    <section class="panel">
+      <h2>Follow up</h2>
+      {% for p in t.follow_ups %}
+      {% set co = company_of(p.company_id) if p.company_id else none %}
+      <div class="person-row">
+        <a href="/people/{{ p.id }}" class="person-name">{{ p.name }}</a>{% if co %} <span class="dim">· {{ co.name }}</span>{% endif %}
+        {{ follow_up(p, iso, "/") }}
+      </div>
+      {% endfor %}
+      {% for c in t.next_steps %}
+      <div class="person-row">
+        <a href="/companies/{{ c.id }}" class="person-name">{{ c.name }}</a> <span class="dim">· next step</span>
+        <div class="follow-up {{ 'is-overdue' if c.next_on < iso else 'is-due' }}"><span class="fu-when">{{ "Today" if c.next_on == iso else "Overdue · " ~ c.next_on|day }}</span><span class="fu-note">{{ c.next_step or "Next step" }}</span></div>
+      </div>
+      {% endfor %}
+      {% if not t.follow_ups and not t.next_steps %}
+      <p class="empty-note">Nobody to follow up with today.</p>
+      {% endif %}
+      <a class="act add-link" href="/people#add">+ Add a person</a>
+    </section>
+
+    <section class="panel">
+      <h2>Pipeline</h2>
+      {% if t.pipeline %}
+      <div class="rail-pipe">
+        {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
+      </div>
+      {% else %}
+      <p class="empty-note">No applications yet.</p>
+      {% endif %}
+      <a class="act add-link" href="/companies">+ Add a company</a>
+    </section>
+  </div>
+</main>
+{% endblock %}

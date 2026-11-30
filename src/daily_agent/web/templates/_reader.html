@@ -26,7 +26,7 @@
       </div>
     </details>
   </header>
-  <article class="reader-body">
+  <article class="reader-body{% if entry.type == 'dsa' %} is-wide{% endif %}">
     {% if entry.kicker %}<p class="kicker k-{{ entry.track }}">{{ entry.kicker }}</p>{% endif %}
     <h1 class="reader-h1">{{ entry.headline }}</h1>
     {% set post = post_media(entry.key) if entry.post_id else none %}

@@ -1688,3 +1688,141 @@ details.step[open] > summary .step-count { margin-left: auto; }
 .fu-when { font-weight: 700; }
 .fu-note { flex: 1; min-width: 120px; }
 .fu-actions { display: flex; gap: 4px; margin: 0 0 0 auto; }
+
+/* --- App shell (#168): sidebar + page + Today panel; bottom tabs on phones -- */
+.side, .rail { display: none; }
+.page-title { margin: 0; font-size: 1.35rem; font-weight: 600; }
+.page-title .dim { font-weight: 500; }
+
+.bottom-nav {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-around;
+  padding: 6px 4px max(6px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.bn { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 1px; padding: 4px 0; color: var(--muted); font-size: 0.72rem; font-weight: 600; text-decoration: none; }
+.bn-icon { font-size: 1.15rem; line-height: 1.2; }
+.bn.on { color: var(--new); }
+.shell-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+html.reading .bottom-nav { display: none; }
+
+@media (min-width: 900px) {
+  .shell { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100vh; }
+  .bottom-nav { display: none; }
+  .shell-main { min-width: 0; padding-bottom: 0; }
+  .side {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    height: 100vh;
+    padding: 18px 12px;
+    border-right: 1px solid var(--line);
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+  .side-brand { display: flex; align-items: center; gap: 8px; margin: 0 8px 14px; color: var(--text); font-size: 1.25rem; font-weight: 700; text-decoration: none; }
+  .side-logo { color: var(--claude); }
+  .side-nav { display: flex; flex-direction: column; gap: 1px; }
+  .side-head { margin: 14px 10px 4px; color: var(--muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  .side-link, .side-sub { padding: 7px 10px; border-radius: 10px; color: var(--text); font-weight: 600; text-decoration: none; }
+  .side-sub { padding-left: 22px; color: var(--muted); font-size: 0.92rem; font-weight: 500; }
+  .side-link:hover, .side-sub:hover { background: var(--chip); }
+  .side-link.on, .side-sub.on { background: color-mix(in srgb, var(--new) 14%, transparent); color: var(--new); }
+  /* The reader opens over the page and the Today panel, not the sidebar. */
+  .overlay { left: 228px; border-left: 1px solid var(--line); }
+}
+@media (min-width: 1280px) {
+  .shell { grid-template-columns: 228px minmax(0, 1fr) 320px; }
+  .shell.no-rail { grid-template-columns: 228px minmax(0, 1fr); }
+  .rail {
+    position: sticky;
+    top: 0;
+    display: block;
+    height: 100vh;
+    padding: 18px 14px;
+    border-left: 1px solid var(--line);
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+}
+.rail-title { margin: 2px 4px 12px; font-weight: 700; }
+.rail-title a { color: var(--text); text-decoration: none; }
+.rail-box { margin: 0 0 12px; padding: 12px; border: 1px solid var(--card-line); border-radius: 14px; background: var(--card); }
+.rail-box h3 { margin: 0 0 6px; color: var(--muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.rail-box h3 a { color: inherit; text-decoration: none; }
+.rail-item { display: flex; align-items: baseline; gap: 8px; padding: 6px 2px; border-radius: 8px; color: var(--text); font-size: 0.88rem; text-decoration: none; }
+.rail-item:hover { background: var(--chip); }
+.ri-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ri-when { flex: none; color: var(--muted); font-size: 0.8rem; }
+.ri-when.is-due { color: var(--love); font-weight: 600; }
+.ri-when.ok { color: var(--right); font-weight: 600; }
+.ri-kind { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; }
+.ri-kind.k-dsa { background: color-mix(in srgb, var(--track-dsa) 16%, transparent); color: var(--track-dsa); }
+.ri-kind.k-design { background: color-mix(in srgb, var(--track-design) 16%, transparent); color: var(--track-design); }
+.rail-due { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 0.85rem; }
+.rail-due a { padding: 3px 10px; border-radius: 999px; background: var(--chip); color: var(--text); text-decoration: none; }
+.rail-pipe { display: flex; flex-wrap: wrap; gap: 6px; }
+.pipe-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--text); font-size: 0.85rem; font-weight: 600; text-decoration: none; }
+
+/* Today (#168) */
+.today { max-width: 1100px; margin: 0 auto; padding: max(14px, env(safe-area-inset-top)) 16px 32px; }
+.today h1 { margin: 4px 0 2px; font-size: 1.7rem; font-weight: 600; }
+.today h2 { margin: 0 0 10px; color: var(--muted); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.today-head { margin-bottom: 14px; }
+.today-grid { display: grid; gap: 14px; }
+.today-grid .panel { margin: 0; background: var(--card); }
+@media (min-width: 900px) {
+  .today-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .today-practice { grid-row: span 2; }
+}
+.today-card { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); text-decoration: none; }
+.today-card:hover { border-color: var(--new); }
+.today-card .ri-kind { align-self: flex-start; margin-bottom: 4px; }
+.tc-title { font-size: 1.05rem; font-weight: 600; }
+.tc-meta { color: var(--muted); font-size: 0.85rem; }
+.today-tracks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 8px; }
+.track-tile { display: flex; flex-direction: column; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.tt-n { font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
+.tt-name { font-weight: 600; font-size: 0.9rem; }
+.tt-sub { color: var(--muted); font-size: 0.75rem; }
+.track-tile.t-dsa .tt-n { color: var(--track-dsa); }
+.track-tile.t-design .tt-n { color: var(--track-design); }
+.track-tile.t-resume .tt-n { color: var(--new); }
+.today-links { display: flex; gap: 16px; margin: 6px 0 0; font-size: 0.9rem; }
+.today-links a, .today .empty-note a { color: var(--new); text-decoration: none; }
+.round-ahead { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.round-ahead:first-of-type { border-top: 0; }
+.ra-date { display: flex; flex: none; flex-direction: column; min-width: 78px; }
+.ra-day { font-weight: 700; font-size: 0.9rem; }
+.ra-time { color: var(--muted); font-size: 0.82rem; }
+.round-ahead.is-today .ra-day { color: var(--love); }
+.ra-main { display: flex; flex-direction: column; min-width: 0; }
+.ra-main .dim { font-size: 0.85rem; }
+.ra-prep { display: inline-block; margin: 0 0 8px 94px; color: var(--track-dsa); font-size: 0.85rem; font-weight: 600; text-decoration: none; }
+
+/* Wide screens: feed and practice columns get more room; a DSA problem and
+   its editor sit side by side. */
+@media (min-width: 900px) {
+  .top > *, .sticky > * { max-width: 760px; }
+  .feed { max-width: 760px; }
+  .reader-page .reader-bar { top: 0; }
+}
+@media (min-width: 1100px) {
+  .reader-body.is-wide { max-width: 1240px; }
+  .reader-body.is-wide > :not(.steps) { max-width: 720px; }
+  .dsa-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .dsa-code { position: sticky; top: 64px; }
+  .dsa-code .code-pad { margin-top: 0; }
+  .dsa-code .code-box { min-height: 420px; }
+  .reader-body.is-wide .steps > :not(.dsa-split) { max-width: 720px; }
+}

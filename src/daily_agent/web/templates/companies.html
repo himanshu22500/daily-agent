@@ -2,7 +2,8 @@
 {% from "_job_forms.html" import company_fields %}
 {% set section = "companies" %}
 {% block title %}Companies{% endblock %}
-{% block main %}
+{% block content %}
+<main class="jobs">
 <div class="jobs-head">
   <h1>Companies</h1>
   <p class="jobs-sub">{{ companies|selectattr("active")|list|length }} in the pipeline{% set closed = companies|rejectattr("active")|list|length %}{% if closed %} · {{ closed }} closed{% endif %}</p>
@@ -36,4 +37,5 @@
   </section>
   {% endfor %}
 </div>
+</main>
 {% endblock %}

@@ -1,24 +1,9 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme: dark)">
-  <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
-  <title>Sources · Insights</title>
-</head>
-<body>
-  <header class="top">
-    <div class="bar">
-      <a class="brand" href="/">Insights</a>
-      <a class="bar-link" href="/">Back to feed</a>
-    </div>
-  </header>
-  <main class="sources">
+{% extends "layout.html" %}
+{% set section = "reading" %}
+{% set sub = "sources" %}
+{% block title %}Sources{% endblock %}
+{% block content %}
+<main class="sources">
     <h1>Sources</h1>
     <p class="sources-intro">Follow a YouTube channel or playlist, or an Instagram Business or Creator account. Its latest 5 videos or posts become stories in your feed, and so does each new one. On a day a YouTube channel posts nothing new, one of its older videos comes instead, going back a video a day. Claude writes each story from the video's captions, or from the post's caption and images.</p>
     <form class="follow" method="post" action="/sources">
@@ -65,5 +50,4 @@
     </section>
     {% endif %}
   </main>
-</body>
-</html>
+{% endblock %}

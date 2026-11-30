@@ -510,7 +510,7 @@ def test_a_flashcard_grades_after_its_answer(client):
 def test_other_items_keep_thumbs_and_no_grades(client):
     page = client.get("/i/insight:x").text
     assert "Was this worth reading?" in page and 'class="grade' not in page
-    assert 'data-rate="down"' in client.get("/").text
+    assert 'data-rate="down"' in client.get("/?view=for-you").text
 
 
 def test_a_drill_shows_its_options_as_buttons(client):

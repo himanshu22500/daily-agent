@@ -1,3 +1,5 @@
+{% extends "layout.html" %}
+{% set section = "progress" %}
 {%- macro figures(x) -%}
 {%- set parts = [] -%}
 {%- if x.got %}{% set _ = parts.append(x.got ~ " got it") %}{% endif -%}
@@ -36,27 +38,9 @@
 {%- macro legend(ungraded=True) -%}
 <p class="legend"><span><i class="sw seg-got"></i>Got it</span><span><i class="sw seg-shaky"></i>Shaky</span><span><i class="sw seg-missed"></i>Missed</span>{% if ungraded %}<span><i class="sw seg-none"></i>Not graded</span>{% endif %}</p>
 {%- endmacro -%}
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme: dark)">
-  <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
-  <title>Progress · Insights</title>
-</head>
-<body>
-  <header class="top">
-    <div class="bar">
-      <a class="brand" href="/">Insights</a>
-      <a class="bar-link" href="{{ feed_url(view='interview') }}">Back to Interview</a>
-    </div>
-  </header>
-  <main class="progress">
+{% block title %}Progress{% endblock %}
+{% block content %}
+<main class="progress">
     <h1>Progress</h1>
 
     <section class="kpis" aria-label="Summary">
@@ -163,5 +147,4 @@
       {%- endif %}
     </section>
   </main>
-</body>
-</html>
+{% endblock %}

@@ -1,0 +1,62 @@
+{# The Today panel beside every page on a wide screen (#168): what's due now. #}
+{% set t = today_summary() %}
+<div class="rail-inner">
+  <p class="rail-title"><a href="/">Today</a> <span class="dim">· {{ t.today.isoformat()|day }}{% if t.days_left is not none %} · {{ t.days_left }} day{{ "s" if t.days_left != 1 }} to go{% endif %}</span></p>
+  {% if t.rounds %}
+  <section class="rail-box">
+    <h3>Coming up</h3>
+    {% for a in t.rounds[:4] %}
+    <a class="rail-item" href="/companies/{{ a.company.id }}#round-{{ a.round.id }}">
+      <span class="ri-main"><strong>{{ a.company.name }}</strong> · {{ a.round.label }}</span>
+      <span class="ri-when{% if a.round.day == t.today.isoformat() %} is-due{% endif %}">{{ "Today" if a.round.day == t.today.isoformat() else a.round.day|day }}{% if a.round.time %} {{ a.round.time }}{% endif %}</span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% if t.follow_ups or t.next_steps %}
+  <section class="rail-box">
+    <h3>Follow up</h3>
+    {% for p in t.follow_ups[:5] %}
+    <a class="rail-item" href="/people/{{ p.id }}">
+      <span class="ri-main"><strong>{{ p.name }}</strong>{% if p.follow_up_note %} · {{ p.follow_up_note }}{% endif %}</span>
+      <span class="ri-when is-due">{{ "Today" if p.follow_up_on == t.today.isoformat() else "Overdue" }}</span>
+    </a>
+    {% endfor %}
+    {% for c in t.next_steps[:3] %}
+    <a class="rail-item" href="/companies/{{ c.id }}">
+      <span class="ri-main"><strong>{{ c.name }}</strong> · {{ c.next_step or "Next step" }}</span>
+      <span class="ri-when is-due">{{ "Today" if c.next_on == t.today.isoformat() else "Overdue" }}</span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <section class="rail-box">
+    <h3>Practice</h3>
+    {% if t.dsa %}
+    <a class="rail-item" href="{{ reader_url(t.dsa.key) }}" data-open>
+      <span class="ri-main"><span class="ri-kind k-dsa">DSA</span> {{ t.dsa.title }}</span>
+      {% if t.dsa.attempt and t.dsa.attempt.ok %}<span class="ri-when ok">Solved</span>{% elif t.dsa.attempt and t.dsa.attempt.total %}<span class="ri-when">{{ t.dsa.attempt.passed }}/{{ t.dsa.attempt.total }}</span>{% endif %}
+    </a>
+    {% endif %}
+    {% if t.design %}
+    <a class="rail-item" href="{{ reader_url(t.design.key) }}" data-open>
+      <span class="ri-main"><span class="ri-kind k-design">Design</span> {{ t.design.title }}</span>
+    </a>
+    {% endif %}
+    <div class="rail-due">
+      {% for track, name in track_names.items() if t.due.get(track) %}
+      <a href="{{ feed_url(view='interview', track=track) }}"><strong>{{ t.due[track] }}</strong> {{ name }}</a>
+      {% else %}
+      <span class="dim">No cards waiting.</span>
+      {% endfor %}
+    </div>
+  </section>
+  {% if t.pipeline %}
+  <section class="rail-box">
+    <h3><a href="/companies">Pipeline</a></h3>
+    <div class="rail-pipe">
+      {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>

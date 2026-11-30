@@ -133,15 +133,16 @@ def _tab_links(body: str) -> dict[str, str]:
     }
 
 
-def test_home_opens_the_interview_tab_and_links_for_you_by_name(db):
+def test_today_is_home_and_feed_links_name_their_view(db):
+    # Bare / is the Today page (#168); a link without a view opens ``home``.
     client = _client(db, home="interview", work_insights=False)
-    home = client.get("/").text
-    assert 'data-view="interview"' in home
-    assert OTHER[1] in home and WORK[0] not in home
-    tabs = _tab_links(home)
-    assert tabs["Interview"] == "/" and tabs["For you"] == "/?view=for-you"
+    assert "<h1>Today</h1>" in client.get("/").text
+    practice = client.get("/?q=").text
+    assert 'data-view="interview"' in practice
+    assert OTHER[1] in practice and WORK[0] not in practice
 
     for_you = client.get("/?view=for-you").text
+    assert _tab_links(for_you)["For you"] == "/?view=for-you"
     assert 'data-view="for-you"' in for_you
     assert not any(key in for_you for key in WORK)
 
@@ -150,9 +151,9 @@ def test_home_opens_the_interview_tab_and_links_for_you_by_name(db):
 
 
 def test_for_you_stays_home_by_default(db):
-    body = _client(db).get("/").text
+    body = _client(db).get("/?q=").text
     assert 'data-view="for-you"' in body
-    assert _tab_links(body)["For you"] == "/"
+    assert _tab_links(body)["For you"] == "/?view=for-you"
 
 
 def test_an_unknown_home_tab_is_refused(db):
