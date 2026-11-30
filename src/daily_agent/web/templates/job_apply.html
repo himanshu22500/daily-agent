@@ -1,0 +1,133 @@
+{% extends "layout.html" %}
+{% set section = "jobs" %}
+{% block title %}Apply: {{ p.title }}{% endblock %}
+{% macro copy_list(fields) %}
+<ol class="packet-list is-copy">
+  {% for f in fields %}
+  <li class="packet-field{% if f.blocking %} is-needs{% endif %}">
+    <span class="packet-label">{{ f.label }}{% if f.required %} <span class="req" title="Required">*</span>{% endif %}</span>
+    {% if f.is_file %}
+    <span class="packet-file">{{ f.value or "Attach it yourself" }}</span>
+    {% elif f.value %}
+    <span class="copy-value">{{ f.value }}</span>
+    {% else %}
+    <span class="dim small">{{ f.note or "Left empty" }}</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+{% block content %}
+<main class="jobs apply-page">
+<p class="crumb"><a href="/jobs?tab={{ 'applied' if p.state == 'applied' else 'approved' }}#job-{{ p.id }}">← Jobs</a></p>
+<div class="jobs-head">
+  <h1>{{ p.title }}</h1>
+  <p class="jobs-sub">{{ p.company }}{% if p.location %} · {{ p.location }}{% endif %}{% if target %} · {{ target.ats_label }} · <a href="{{ target.url }}" target="_blank" rel="noopener noreferrer">Open the form ↗</a>{% endif %}</p>
+</div>
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if saved == "sent" %}<p class="job-saved" role="status">{% if app and app.dry %}Sent to your Mac for a dry run: it fills the form and takes a screenshot, without submitting.{% else %}Sent to your Mac. It fills in the form and submits it; you'll get a Telegram message.{% endif %}</p>
+{% elif saved %}<p class="job-saved" role="status">Saved.</p>{% endif %}
+
+{% if not target %}
+<p class="empty-note">Your Mac applies only on Greenhouse, Lever and Ashby forms. Open the job and apply there, then mark it applied.</p>
+{% elif not app %}
+<p class="empty-note">{% if p.state == "approved" %}No application prepared yet. Your Mac prepares one for every approved job while auto-apply is on (<code>DAILY_AGENT_AUTO_APPLY</code>).{% else %}Approve the job first.{% endif %}</p>
+{% if p.state in ("approved", "failed") %}
+<form method="post" action="/jobs/{{ p.id }}/apply" class="form-bar"><button type="submit" name="do" value="retry" class="btn-primary">Prepare it now</button></form>
+{% endif %}
+{% else %}
+
+<p class="apply-state is-{{ app.state }}"><strong>{{ app.state_label }}</strong>{% if app.dry %} · <span class="dim">Dry run: your Mac fills the form and takes a screenshot, but doesn't submit</span>{% endif %}</p>
+
+{% if app.state in ("queued", "preparing") %}
+<p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac opens the form, reads every question and has Claude draft the answers. This page shows them when they're ready.</p>
+{% if app.error %}<p class="dim small">Last try: {{ app.error }}</p>{% endif %}
+
+{% elif app.state == "review" %}
+<p class="dim">Check every answer; change anything that's off. {% if app.needs_you %}<strong class="needs-you">{{ app.needs_you|length }} need{{ "s" if app.needs_you|length == 1 else "" }} you.</strong>{% endif %} Tick “Save to my answers bank” to reuse an answer on later forms.</p>
+<form method="post" action="/jobs/{{ p.id }}/apply" class="packet">
+  <ol class="packet-list">
+    {% for f in app.fields %}
+    {% set n = loop.index0 %}
+    {% set value = typed.get(f.key, f.value) %}
+    <li class="packet-field{% if f.blocking %} is-needs{% endif %}" id="field-{{ n }}">
+      {% if f.is_file %}
+      <span class="packet-label">{{ f.label }}{% if f.required %} <span class="req" title="Required">*</span>{% endif %}</span>
+      <span class="packet-file">{% if f.value %}📎 {{ f.value }} <span class="dim small">(your current resume)</span>{% else %}{{ f.note or "Not attached" }}{% endif %}</span>
+      {% else %}
+      <input type="hidden" name="k{{ n }}" value="{{ f.key }}">
+      <div class="field field-wide">
+        <label class="packet-label" for="pf-{{ n }}">{{ f.label }}{% if f.required %} <span class="req" title="Required">*</span>{% endif %}</label>
+        {% if f.kind == "checkbox" and not f.options %}
+        <select name="v{{ n }}" id="pf-{{ n }}">
+          <option value=""{% if not value %} selected{% endif %}>—</option>
+          {% for o in ("Yes", "No") %}<option{% if o == value %} selected{% endif %}>{{ o }}</option>{% endfor %}
+        </select>
+        {% elif f.kind == "select" and f.options %}
+        <select name="v{{ n }}" id="pf-{{ n }}">
+          <option value=""{% if not value %} selected{% endif %}>—</option>
+          {% for o in f.options %}<option{% if o == value %} selected{% endif %}>{{ o }}</option>{% endfor %}
+        </select>
+        {% elif f.kind == "multiselect" and f.options %}
+        {% set picked = value.split("\n") %}
+        <span class="packet-choices" id="pf-{{ n }}">
+          {% for o in f.options %}<label class="check"><input type="checkbox" name="v{{ n }}" value="{{ o }}"{% if o in picked %} checked{% endif %}> {{ o }}</label>{% endfor %}
+        </span>
+        {% elif f.kind == "textarea" or value|length > 80 %}
+        <textarea name="v{{ n }}" id="pf-{{ n }}" rows="{{ 6 if value|length > 300 else 3 }}" maxlength="5000">{{ value }}</textarea>
+        {% else %}
+        <input name="v{{ n }}" id="pf-{{ n }}" value="{{ value }}" maxlength="5000"{% if f.kind in ("email", "tel", "url") %} type="{{ f.kind }}" autocapitalize="off" spellcheck="false"{% endif %}>
+        {% endif %}
+      </div>
+      <span class="packet-meta">
+        {% if f.blocking %}<span class="needs-you">Needs you</span>{% elif f.source_label %}<span class="dim small">{{ f.source_label }}</span>{% endif %}
+        {% if f.note %}<span class="dim small">{{ f.note }}</span>{% endif %}
+        {% if f.bankable %}<label class="check small"><input type="checkbox" name="b{{ n }}" value="1"> Save to my answers bank</label>{% endif %}
+      </span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  <div class="form-bar job-profile-bar">
+    <button type="submit" name="do" value="send" class="btn-primary">{{ "Run the dry run" if app.dry else "Send application" }}</button>
+    <button type="submit" name="do" value="save" class="act">Save changes</button>
+  </div>
+</form>
+
+{% elif app.state in ("send", "sending") %}
+<p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> {% if app.dry %}Your Mac is filling in the form for a dry run.{% else %}Your Mac is filling in and submitting the form.{% endif %}</p>
+{% if app.state == "send" and app.error %}<p class="dim small">{{ app.error }}</p>{% endif %}
+{{ copy_list(app.fields) }}
+
+{% else %}
+{% if app.state == "needs_you" %}
+<div class="panel apply-handover">
+  <p><strong>Your Mac stopped:</strong> {{ app.error }}.</p>
+  <p class="dim small">Apply yourself: <a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">open the form ↗</a> and copy the answers below. Then mark the job applied.</p>
+</div>
+{% elif app.result %}
+<p>{{ app.result }}{% if app.finished_at %} <span class="dim small">· {{ app.finished_at|ago_long }}</span>{% endif %}</p>
+{% endif %}
+{% if app.has_screenshot %}
+<figure class="apply-shot" id="shot"><a href="/jobs/{{ p.id }}/apply/{{ app.id }}.jpg" target="_blank" rel="noopener"><img src="/jobs/{{ p.id }}/apply/{{ app.id }}.jpg" alt="The form as your Mac left it" loading="lazy"></a><figcaption class="dim small">The form as your Mac left it{% if app.state == "dry_run" %} (not submitted){% endif %}.</figcaption></figure>
+{% endif %}
+{{ copy_list(app.fields) }}
+{% if p.state in ("approved", "failed") %}
+<form method="post" action="/jobs/{{ p.id }}" class="job-actions">
+  <input type="hidden" name="next" value="/jobs/{{ p.id }}/apply">
+  <button type="submit" name="do" value="retry" class="act act-go">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
+  <button type="submit" name="do" value="applied" class="act">I applied</button>
+</form>
+{% endif %}
+{% endif %}
+
+{% if earlier %}
+<details class="brief apply-earlier"><summary>Earlier tries</summary>
+  <ul class="plain-list">
+    {% for a in earlier %}<li><strong>{{ a.state_label }}</strong> <span class="dim small">{{ a.created_at|ago_long }}</span>{% if a.error or a.result %} · <span class="small">{{ a.error or a.result }}</span>{% endif %}{% if a.has_screenshot %} · <a href="/jobs/{{ p.id }}/apply/{{ a.id }}.jpg" target="_blank" rel="noopener">screenshot</a>{% endif %}</li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endif %}
+</main>
+{% endblock %}

@@ -106,8 +106,30 @@
     {% else %}<p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude scores it on your Mac.</p>{% endif %}
     {% endif %}
     {% if p.state in ("skipped", "expired") and p.skip_reason %}<p class="dim small job-why">{{ p.skip_reason }}</p>{% endif %}
+    {% set app = packets.get(p.id) %}
+    {% set auto = p.id in appliable %}
+    {% if auto and app and p.state in ("approved", "failed") %}
+    <div class="apply-status is-{{ app.state }}">
+      {% if app.state in ("queued", "preparing") %}
+      <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is preparing the application.</p>
+      {% elif app.state == "review" %}
+      <p><strong>Application ready to review</strong>{% if app.needs_you %} · <span class="needs-you">{{ app.needs_you|length }} need{{ "s" if app.needs_you|length == 1 else "" }} you</span>{% endif %}{% if app.dry %} <span class="dim small">(dry run)</span>{% endif %}</p>
+      {% elif app.state in ("send", "sending") %}
+      <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> {% if app.dry %}Your Mac is filling in the form (dry run: it won't submit).{% else %}Your Mac is sending the application.{% endif %}</p>
+      {% if app.state == "send" and app.error %}<p class="dim small">{{ app.error }}</p>{% endif %}
+      {% elif app.state == "dry_run" %}
+      <p><strong>Dry run done</strong> <span class="dim small">{{ app.finished_at|ago_long }}</span><br><span class="dim small">{{ app.result }}</span></p>
+      {% if app.has_screenshot %}<a class="apply-thumb" href="/jobs/{{ p.id }}/apply#shot"><img src="/jobs/{{ p.id }}/apply/{{ app.id }}.jpg" alt="The form as filled in" loading="lazy"></a>{% endif %}
+      {% elif app.state == "needs_you" %}
+      <p class="form-error small">Needs you: {{ app.error }}</p>
+      {% elif app.state == "cancelled" %}
+      <p class="dim small">{{ app.result }}</p>
+      {% endif %}
+    </div>
+    {% elif p.state == "failed" and p.skip_reason %}<p class="form-error small job-why">{{ p.skip_reason }}</p>
+    {% endif %}
     {% if p.state == "applied" %}
-    <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
+    <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if app and app.state == "applied" %} by your Mac · <a href="/jobs/{{ p.id }}/apply">What was sent</a>{% endif %}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
     {% endif %}
     {% if p.description %}
     <details class="brief job-post"><summary>The job post</summary><div class="brief-text">{{ p.description|truncate(6000) }}</div></details>
@@ -120,7 +142,13 @@
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
       {% elif p.state in ("approved", "failed") %}
-      <button type="submit" name="do" value="applied" class="act act-go">Mark applied</button>
+      {% if auto and app and app.state == "review" %}
+      <a class="act act-go" href="/jobs/{{ p.id }}/apply">Review and send</a>
+      {% elif auto and app and app.state in ("needs_you", "dry_run", "cancelled") %}
+      <a class="act act-go" href="/jobs/{{ p.id }}/apply">{{ "Your answers" if app.state == "needs_you" else "See it" }}</a>
+      <button type="submit" name="do" value="retry" class="act">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
+      {% endif %}
+      <button type="submit" name="do" value="applied" class="act{% if not (auto and app and app.state in ('review', 'needs_you', 'dry_run', 'cancelled')) %} act-go{% endif %}">Mark applied</button>
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       {% elif p.state == "skipped" %}
       <button type="submit" name="do" value="unskip" class="act">Un-skip</button>

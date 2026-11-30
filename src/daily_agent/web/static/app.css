@@ -2058,3 +2058,29 @@ html.reading .ai-fab { display: none; }
 .run-grade .grade-btn { flex: none; min-height: 36px; padding: 4px 14px; }
 .grade-btn.is-suggested { border-color: currentColor; }
 .chip-browse { margin-left: auto; }
+
+/* Applications the Mac prepares and sends (#197) */
+.apply-status { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--chip); font-size: 0.92rem; }
+.apply-status p { margin: 0; }
+.apply-status.is-review { background: color-mix(in srgb, var(--new) 12%, var(--surface)); }
+.apply-status.is-needs_you { background: color-mix(in srgb, var(--love) 10%, var(--surface)); }
+.apply-status.is-dry_run { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.apply-thumb img { display: block; width: 72px; height: 54px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 8px; }
+.needs-you { color: var(--love); font-weight: 600; }
+.apply-state { margin: 0 0 8px; }
+.packet-list { display: grid; gap: 4px; margin: 12px 0; padding: 0; list-style: none; }
+.packet-field { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--card-line); border-radius: 14px; background: var(--card); }
+.packet-field.is-needs { border-color: color-mix(in srgb, var(--love) 55%, var(--card-line)); background: color-mix(in srgb, var(--love) 7%, var(--card)); }
+.packet-label { color: var(--text, inherit); font-weight: 600; font-size: 0.92rem; }
+.packet-label .req { color: var(--love); }
+.packet-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.packet-meta .check { min-height: 30px; }
+.packet-choices { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.packet-file { font-size: 0.92rem; }
+.packet-list.is-copy .packet-field { grid-template-columns: minmax(0, 1fr); }
+.copy-value { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; padding: 6px 8px; border-radius: 8px; background: var(--chip); }
+.apply-handover { background: color-mix(in srgb, var(--love) 8%, var(--card)); }
+.apply-handover p { margin: 0 0 6px; }
+.apply-shot { margin: 12px 0; }
+.apply-shot img { display: block; max-width: 100%; max-height: 520px; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 12px; }
+.apply-earlier { margin-top: 16px; }

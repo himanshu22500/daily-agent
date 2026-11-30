@@ -16,8 +16,9 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
   is ever submitted without an approval.
 - **Apply / track.** ``mark_applied`` creates the ``job_companies`` row
   (stage Applied) and links it, so the application is tracked on Companies.
-  Submitting applications for approved jobs comes in later issues; they use
-  the ``failed`` and ``expired`` states.
+  Submitting applications for approved jobs (#197, ``feed/job_apply.py``)
+  ends in ``mark_applied``, or in ``mark_failed`` when it hands the job back
+  to the reader ("Needs you").
 
 States::
 
@@ -25,7 +26,8 @@ States::
      │               │                    │
      └───────────────┴──skip / low score──┴──▶ skipped ──unskip──▶ scored/new
 
-``failed`` (an application attempt failed) is for the apply issues.
+``failed`` (an application attempt stopped and handed over, #197) keeps why
+in ``skip_reason``; approving it again tries again.
 ``expired`` (the post is gone) is set by ``expire``, for sources that list
 every open job (a company's job board, #194), on jobs still new, scored or
 approved; one listed again comes back.
@@ -73,11 +75,13 @@ _VERBS = {
     SKIPPED: "skipped",
     SCORED: "un-skipped",
     NEW: "un-skipped",
+    FAILED: "handed back to you",
 }
 # Which states each move may start from.
 _APPROVE_FROM = (NEW, SCORED, SKIPPED, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, FAILED)
 _EXPIRE_FROM = (NEW, SCORED, APPROVED)
+_FAIL_FROM = (APPROVED, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
 ATS, EASY_APPLY, EXTERNAL, UNKNOWN = "ats", "easy_apply", "external", "unknown"
@@ -804,6 +808,15 @@ class JobPostings:
             raise KeyError(posting_id)
         back = SCORED if posting.scored else NEW
         return self._move(posting_id, back, (SKIPPED,), now, skip_reason="")
+
+    def mark_failed(
+        self, posting_id: str, reason: str, *, now: datetime | None = None
+    ) -> Posting:
+        """An application attempt stopped and handed the job back (#197):
+        ``failed`` (from approved), with ``reason`` kept as the why. Approving
+        it again tries again."""
+        why = " ".join(str(reason or "").split())[:MAX_SHORT] or "Needs you"
+        return self._move(posting_id, FAILED, _FAIL_FROM, now, skip_reason=why)
 
     def mark_applied(
         self,

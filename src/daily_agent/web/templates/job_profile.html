@@ -7,7 +7,7 @@
 <p class="crumb"><a href="/jobs">← Jobs</a></p>
 <div class="jobs-head">
   <h1>Job profile</h1>
-  <p class="jobs-sub">What you're looking for. Claude scores every job against this and <a href="/resume">your resume</a>; the screening answers fill application forms later.</p>
+  <p class="jobs-sub">What you're looking for. Claude scores every job against this and <a href="/resume">your resume</a>; your details and screening answers fill application forms.</p>
 </div>
 {% if saved %}<p class="job-saved" role="status">Saved. New jobs are scored against it from now on.</p>{% endif %}
 <form method="post" action="/jobs/profile" class="job-profile">
@@ -21,6 +21,18 @@
       <label class="field field-wide"><span>Cities (comma-separated)</span><input name="locations" value="{{ val(f, 'locations') }}" maxlength="2000" placeholder="Bengaluru, Gurugram"></label>
       <label class="check"><input type="checkbox" name="remote_ok" value="1"{% if val(f, 'remote_ok') %} checked{% endif %}> Remote is fine</label>
       <label class="check"><input type="checkbox" name="hybrid_ok" value="1"{% if val(f, 'hybrid_ok') %} checked{% endif %}> Hybrid is fine</label>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>About you, for application forms</h2>
+    <p class="empty-note">Your Mac fills these into Greenhouse, Lever and Ashby forms for jobs you approve. Claude never sees them when it scores a job.</p>
+    <div class="fields">
+      <label class="field"><span>Full name</span><input name="full_name" value="{{ val(f, 'full_name') }}" maxlength="200" autocomplete="name"></label>
+      <label class="field"><span>Email</span><input type="email" name="email" value="{{ val(f, 'email') }}" maxlength="200" autocomplete="email" autocapitalize="off" spellcheck="false"></label>
+      <label class="field"><span>Phone</span><input type="tel" name="phone" value="{{ val(f, 'phone') }}" maxlength="30" autocomplete="tel" placeholder="+91 98765 43210"></label>
+      <label class="field"><span>Current city</span><input name="current_city" value="{{ val(f, 'current_city') }}" maxlength="200" placeholder="Bengaluru"></label>
+      <label class="field"><span>LinkedIn</span><input name="linkedin_url" value="{{ val(f, 'linkedin_url') }}" maxlength="200" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://www.linkedin.com/in/…"></label>
+      <label class="field"><span>GitHub or portfolio</span><input name="github_url" value="{{ val(f, 'github_url') }}" maxlength="200" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://github.com/…"></label>
     </div>
   </section>
   <section class="panel">

@@ -5,7 +5,9 @@ the roles wanted, experience and level, cities and whether remote or hybrid
 work is fine, expected and current CTC, notice period, work authorization,
 must-have and avoid keywords, companies to skip, and a bank of answers to
 standard screening questions (``{question, answer}``) that the apply issues
-use to fill application forms.
+use to fill application forms. The applicant's contact details (name, email,
+phone, LinkedIn, GitHub or portfolio, current city) fill the forms' standard
+fields (#197); the matcher never sees them.
 
 The fields are stored as one JSON document, so adding a field later needs no
 schema change (deploys must work for the old and the new code at once).
@@ -29,6 +31,17 @@ from .job_postings import company_name
 ROW_ID = "me"
 MAX_SHORT, MAX_ITEMS, MAX_ANSWERS = 200, 30, 50
 MAX_ANSWER = 2000
+# The applicant's contact details (#197): what application forms always ask.
+CONTACT_FIELDS = (
+    "full_name",
+    "email",
+    "phone",
+    "linkedin_url",
+    "github_url",
+    "current_city",
+)
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHONE = re.compile(r"^\+?[0-9 ()./-]{6,25}$")
 # Form field names for the answers bank: answer_q_0 / answer_a_0, ...
 ANSWER_Q, ANSWER_A = "answer_q_", "answer_a_"
 
@@ -67,6 +80,13 @@ class Profile:
     avoid: list[str] = field(default_factory=list)  # keywords
     skip_companies: list[str] = field(default_factory=list)
     answers: list[Answer] = field(default_factory=list)
+    # Contact details for application forms (#197).
+    full_name: str = ""
+    email: str = ""
+    phone: str = ""  # "+91 98765 43210"
+    linkedin_url: str = ""
+    github_url: str = ""  # GitHub or a portfolio
+    current_city: str = ""
     updated_at: datetime | None = None
 
     @property
@@ -89,12 +109,31 @@ class Profile:
         return f"{self.years:g}"
 
     def for_matcher(self) -> dict:
-        """What Claude sees when it scores a job (no screening answers or
-        timestamps; CTC stays, since pay fit is part of the match)."""
+        """What Claude sees when it scores a job (no screening answers,
+        contact details or timestamps; CTC stays, since pay fit is part of
+        the match)."""
         data = asdict(self)
         data.pop("answers")
         data.pop("updated_at")
+        for name in CONTACT_FIELDS:
+            data.pop(name)
         return data
+
+    def for_applying(self) -> dict:
+        """What Claude sees when it fills an application form (#197): all of
+        it, the answers bank included, without the timestamp."""
+        data = asdict(self)
+        data.pop("updated_at")
+        return data
+
+    @property
+    def first_name(self) -> str:
+        return self.full_name.split(" ")[0] if self.full_name else ""
+
+    @property
+    def last_name(self) -> str:
+        parts = self.full_name.split(" ")
+        return " ".join(parts[1:]) if len(parts) > 1 else ""
 
     def as_form(self) -> dict[str, str]:
         """The profile as the page's form fields (lists comma-separated)."""
@@ -112,6 +151,7 @@ class Profile:
             "must_have": ", ".join(self.must_have),
             "avoid": ", ".join(self.avoid),
             "skip_companies": ", ".join(self.skip_companies),
+            **{name: getattr(self, name) for name in CONTACT_FIELDS},
         }
         for n, answer in enumerate(self.answers):
             form[f"{ANSWER_Q}{n}"] = answer.question
@@ -161,6 +201,31 @@ def _years(value: object) -> float | None:
     if not 0 <= years <= 60:
         raise ProfileError("Years of experience should be between 0 and 60.")
     return round(years, 1)
+
+
+def _link(value: object, name: str) -> str:
+    text = _short(value, name).replace(" ", "")
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    if not re.match(r"^https?://[^/\s]+\.[^/\s]+", text):
+        raise ProfileError(f"{name} isn't a web link.")
+    return text
+
+
+def _email(value: object) -> str:
+    text = _short(value, "Email")
+    if text and not _EMAIL.match(text):
+        raise ProfileError("That email doesn't look right.")
+    return text
+
+
+def _phone(value: object) -> str:
+    text = _short(value, "Phone")
+    if text and not _PHONE.match(text):
+        raise ProfileError("A phone number has only digits, spaces and + ( ) - .")
+    return text
 
 
 def _flag(value: object) -> bool:
@@ -234,6 +299,12 @@ def clean_profile(form: dict) -> Profile:
         avoid=_items(form.get("avoid"), "Avoid keywords"),
         skip_companies=_items(form.get("skip_companies"), "Companies to skip"),
         answers=_answers(form),
+        full_name=_short(form.get("full_name"), "Full name"),
+        email=_email(form.get("email")),
+        phone=_phone(form.get("phone")),
+        linkedin_url=_link(form.get("linkedin_url"), "The LinkedIn link"),
+        github_url=_link(form.get("github_url"), "The GitHub or portfolio link"),
+        current_city=_short(form.get("current_city"), "Current city"),
     )
 
 
@@ -281,3 +352,29 @@ class JobProfile:
                 .on_conflict_do_update(index_elements=["id"], set_=values)
             )
         return _load(values["data"], updated)
+
+    def add_answers(
+        self, pairs: list[tuple[str, str]], *, now: datetime | None = None
+    ) -> Profile:
+        """Add screening answers to the bank (#197: ticked on an application's
+        review page). A question already in the bank (compared loosely) gets
+        the new answer; empty answers are ignored. Raises ``ProfileError``
+        when the bank would be over its limit."""
+        profile = self.get()
+        bank = [(a.question, a.answer) for a in profile.answers]
+        for question, answer in pairs:
+            question = " ".join(str(question or "").split())
+            answer = str(answer or "").replace("\r\n", "\n").strip()
+            if not question or not answer:
+                continue
+            key = question.lower()
+            for n, (q, _) in enumerate(bank):
+                if q.lower() == key:
+                    bank[n] = (q, answer)
+                    break
+            else:
+                bank.append((question, answer))
+        form = asdict(profile)
+        form.pop("updated_at")
+        form["answers"] = [{"question": q, "answer": a} for q, a in bank]
+        return self.save(form, now=now)

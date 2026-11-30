@@ -139,6 +139,15 @@ class Settings(BaseSettings):
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
+    # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
+    # off (also false), dry_run (fill the form and screenshot it, never
+    # submit) or submit. At most auto_apply_per_day are submitted per local
+    # day. With apply_review on, each prepared application waits on
+    # /jobs/<id>/apply for your Send. The browser is the installed Chrome.
+    auto_apply: str = "dry_run"
+    auto_apply_per_day: int = 10
+    apply_review: bool = True
+    apply_headless: bool = True
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

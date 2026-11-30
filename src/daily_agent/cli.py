@@ -1560,6 +1560,7 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         messages=_message_sync(settings),
         research=_research_sync(settings, chosen),
         jobs=_job_sync(settings, chosen),
+        apply=_apply_sync(settings, chosen),
         job_mail=_job_mail_sync(settings, chosen),
     )
 
@@ -1629,6 +1630,33 @@ def _job_sync(settings, model: str):
         score=lambda request: match_job(model, request),
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
+    )
+
+
+def _apply_sync(settings, model: str, *, headless: bool | None = None):
+    """Applications for approved Greenhouse / Lever / Ashby jobs (#197),
+    prepared and sent on the Mac in the Ask loop. Playwright loads only when
+    a form is opened, so the feed server never imports it."""
+    from datetime import datetime as _dt
+
+    from .agents.application_writer import write_answers
+    from .feed.job_apply import ApplySync
+    from .feed.prep_progress import local_zone
+    from .sources.ats_apply import PlaywrightForm
+
+    zone = local_zone(settings.timezone)
+    hidden = settings.apply_headless if headless is None else headless
+    return ApplySync(
+        settings.db,
+        lambda: PlaywrightForm(headless=hidden),
+        lambda request: write_answers(model, request),
+        today=lambda: _dt.now(zone).date(),
+        mode=settings.auto_apply,
+        review=settings.apply_review,
+        per_day=settings.auto_apply_per_day,
+        zone=zone,
+        notify=_telegram_notifier(settings),
+        feed_url=settings.feed_url,
     )
 
 
@@ -1959,6 +1987,67 @@ def jobs_run(
         )
     for error in found.errors + scored.errors:
         console.print(f"  [dim]{error}[/dim]", markup=False)
+
+
+@jobs_app.command("apply")
+def jobs_apply(
+    posting_id: str = typer.Argument(..., help="The job's id (see jobs list)."),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Prepare and fill the form now, take a screenshot; never submits.",
+    ),
+    screenshot: Path = typer.Option(
+        None, help="Where to save the dry run's screenshot (default: ./apply-<id>.jpg)."
+    ),
+    show: bool = typer.Option(False, "--show", help="Show the browser window."),
+    model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
+) -> None:
+    """Apply for a Greenhouse / Lever / Ashby job (#197): prepare its
+    application for review in the app, or with --dry-run fill the form end to
+    end and save a screenshot. Nothing is ever submitted from here."""
+    from .feed.job_applications import SOURCES, ApplicationError
+
+    settings = get_settings()
+    sync = _apply_sync(
+        settings, model or settings.ask_model, headless=False if show else None
+    )
+    try:
+        if dry_run:
+            app = asyncio.run(sync.dry_run(posting_id))
+        else:
+            app = asyncio.run(sync.prepare_now(posting_id))
+    except KeyError:
+        console.print(f"No job {posting_id} (see: daily-agent jobs list).")
+        raise typer.Exit(1)
+    except ApplicationError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(2)
+    for f in app.fields:
+        mark = "!" if f.blocking else ("*" if f.required else " ")
+        value = f.value.replace("\n", " / ")
+        value = value if len(value) <= 90 else value[:89] + "…"
+        origin = SOURCES.get(f.source, "")
+        console.print(
+            f"{mark} {f.label[:60]}: {value or '—'}"
+            + (f"  [{origin}]" if origin else "")
+            + (f"  ({f.note})" if f.note else ""),
+            markup=False,
+            soft_wrap=True,
+        )
+    console.print(
+        f"{app.state_label}: {app.result or app.error or app.url}", markup=False
+    )
+    if dry_run:
+        shot = sync.applications.screenshot(app.id)
+        if shot:
+            path = screenshot or Path(f"apply-{posting_id}.jpg")
+            path.write_bytes(shot)
+            console.print(f"Screenshot: {path}", markup=False)
+    else:
+        console.print(f"Review it in the app: /jobs/{posting_id}/apply", markup=False)
+    if SPEND.calls:
+        console.print(f"Claude cost ${SPEND.cost_usd:.2f}.")
 
 
 @jobs_app.command("list")
