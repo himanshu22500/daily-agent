@@ -1,0 +1,17 @@
+{
+  "name": "daily-agent-whatsapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WhatsApp Web for daily-agent's message hub (#174): a local daemon on the Mac",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "login": "node server.js --login",
+    "start": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "^1.26.0"
+  }
+}

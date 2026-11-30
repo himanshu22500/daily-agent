@@ -1568,6 +1568,10 @@ def _message_sync(settings):
                 settings.gmail_refresh_token,
             )
         )
+    if settings.whatsapp_token:
+        from .sources.whatsapp import WhatsApp
+
+        connectors.append(WhatsApp(settings.whatsapp_token, url=settings.whatsapp_url))
     return MessageSync(settings.db, connectors) if connectors else None
 
 
@@ -1589,12 +1593,15 @@ mail with the people you add in the app, and only sends what you send.
 
 @messages_app.command("connect")
 def messages_connect(
-    channel: str = typer.Argument(..., help="gmail"),
+    channel: str = typer.Argument(..., help="gmail or whatsapp"),
     env_file: Path = typer.Option(Path(".env"), help="The .env file to save to."),
 ) -> None:
     """Connect a message channel (one-time setup)."""
+    if channel == "whatsapp":
+        _connect_whatsapp(env_file)
+        return
     if channel != "gmail":
-        console.print("Only gmail can be connected so far.", style="red")
+        console.print("Connect gmail or whatsapp.", style="red")
         raise typer.Exit(1)
     import http.server
     import secrets as _secrets
@@ -1656,6 +1663,47 @@ def messages_connect(
     )
     console.print(
         f"Gmail connected; saved to {env_file}. Restart the feed server "
+        "(launchctl kickstart -k gui/$UID/com.daily-agent.web) to start syncing.",
+        markup=False,
+    )
+
+
+def _connect_whatsapp(env_file: Path) -> None:
+    """Install the WhatsApp daemon, scan its QR code, keep it running (#174)."""
+    import os
+    import secrets as _secrets
+    import shutil
+    import subprocess
+
+    root = Path(__file__).resolve().parents[2]
+    folder = root / "whatsapp"
+    if shutil.which("node") is None or shutil.which("npm") is None:
+        console.print("WhatsApp needs Node.js (node and npm on PATH).", style="red")
+        raise typer.Exit(1)
+    console.print(
+        "WhatsApp connects as a linked device of your phone (like WhatsApp Web).\n"
+        "It reads only chats with the numbers you add in the app, and only sends "
+        "what you send. It's not an official API: keep it to normal, personal use.\n",
+        markup=False,
+    )
+    console.print("Installing the WhatsApp daemon's packages (a minute)…", markup=False)
+    subprocess.run(
+        ["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
+        cwd=folder,
+        check=True,
+    )
+    token = get_settings().whatsapp_token or _secrets.token_urlsafe(32)
+    _save_env(env_file, {"DAILY_AGENT_WHATSAPP_TOKEN": token})
+    console.print("Scan the QR code with your phone:", markup=False)
+    subprocess.run(
+        ["node", "server.js", "--login"],
+        cwd=folder,
+        env={**os.environ, "DAILY_AGENT_WHATSAPP_TOKEN": token},
+        check=True,
+    )
+    subprocess.run([str(root / "scripts" / "install-whatsapp-launchd.sh")], check=True)
+    console.print(
+        "WhatsApp connected. Restart the feed server "
         "(launchctl kickstart -k gui/$UID/com.daily-agent.web) to start syncing.",
         markup=False,
     )
