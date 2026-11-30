@@ -90,3 +90,12 @@ def test_the_daemon_listens_only_locally_and_needs_its_token():
     server = (Path(__file__).parents[1] / "whatsapp" / "server.js").read_text()
     assert ".listen(PORT, '127.0.0.1'" in server
     assert "Bearer ${TOKEN}" in server and "process.exit(1)" in server
+
+
+def test_a_first_fetch_asks_the_phone_for_older_messages():
+    """#200: a linked device often has only a chat's last message; a first
+    fetch (since = 0) and reading a chat ask the phone for the history."""
+    server = (Path(__file__).parents[1] / "whatsapp" / "server.js").read_text()
+    assert "client.syncHistory(" in server
+    assert "if (!since) await askForHistory(" in server
+    assert "await askForHistory([c]);" in server
