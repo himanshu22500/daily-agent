@@ -58,6 +58,18 @@
     {% endfor %}
   </section>
   {% endif %}
+  {% if t.silent %}
+  <section class="rail-box">
+    <h3><a href="/companies?stage=applied">Silent applications</a></h3>
+    {% for s in t.silent[:4] %}
+    <div class="rail-item rail-silent">
+      <a class="ri-main" href="/companies/{{ s.company.id }}"><strong>{{ s.company.name }}</strong> · no reply in {{ s.silent_days }} days</a>
+      {% if s.people %}<span class="ri-people">You know {% for p in s.people[:3] %}<a href="/people/{{ p.id }}">{{ p.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+      <form method="post" action="/companies/{{ s.company.id }}" class="nudge-form"><input type="hidden" name="do" value="follow-up"><button type="submit" class="act act-quiet">Draft a follow-up</button></form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
   <section class="rail-box">
     <h3>Practice</h3>
     {% if t.dsa %}

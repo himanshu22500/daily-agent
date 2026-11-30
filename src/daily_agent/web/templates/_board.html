@@ -1,0 +1,59 @@
+{# The applications board (#193): a card per application, and the funnel. #}
+
+{% macro board_card(card, today, here) %}{% set c = card.company %}
+<li class="app-card{% if card.silent %} is-silent{% endif %}" id="co-{{ c.id }}">
+  <a class="app-head" href="/companies/{{ c.id }}">
+    <span class="co-icon" style="--sh:{{ source_hue(c.name) }}" aria-hidden="true">{{ source_initial(c.name) }}</span>
+    <span class="co-main">
+      <span class="co-name">{{ c.name }}</span>
+      {% if c.role %}<span class="co-role">{{ c.role }}</span>{% endif %}
+    </span>
+  </a>
+  {% if c.source or card.applied_ago %}
+  <p class="app-facts">{% if c.source %}<span>{{ c.source }}</span>{% endif %}{% if card.applied_ago %}<span>Applied {{ card.applied_ago }}</span>{% endif %}</p>
+  {% endif %}
+  {% if card.silent %}<p class="silent-mark">No reply in {{ card.silent_days }} days</p>{% endif %}
+  {% if c.next_step or c.next_on %}
+  <p class="co-next app-next{% if c.next_on and c.next_on <= today and c.active %} is-due{% endif %}">{{ c.next_step or "Next step" }}{% if c.next_on %} · {{ "today" if c.next_on == today else c.next_on|day }}{% endif %}</p>
+  {% endif %}
+  {% if card.last %}
+  <p class="app-last">{{ card.last.label }}{% if card.last.by != "you" %} · {{ card.last.by_label }}{% endif %} · {{ card.last.moment|ago }}</p>
+  {% elif c.updated %}
+  <p class="app-last">Updated {{ c.updated|ago }}</p>
+  {% endif %}
+  <form method="post" action="/companies/{{ c.id }}" class="app-move">
+    <input type="hidden" name="do" value="stage">
+    <input type="hidden" name="next" value="{{ here }}">
+    <label><span class="visually-hidden">Move {{ c.name }} to</span>
+      <select name="stage" class="stage-select stage-{{ c.stage }}" onchange="this.form.requestSubmit()">
+        {% for code, name in stage_names.items() %}<option value="{{ code }}"{% if code == c.stage %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <noscript><button type="submit" class="act">Move</button></noscript>
+  </form>
+</li>
+{% endmacro %}
+
+{% macro funnel_table(board) %}
+<section class="panel funnel" id="funnel">
+  <h2>Funnel by source</h2>
+  {% if board.funnel %}
+  <div class="funnel-scroll">
+    <table class="funnel-table">
+      <thead><tr><th scope="col">Source</th><th scope="col">Applied</th><th scope="col">Replied</th><th scope="col">Interviewing</th><th scope="col">Offer</th></tr></thead>
+      <tbody>
+        {% for r in board.funnel %}
+        <tr><th scope="row">{{ r.source }}</th><td>{{ r.applied }}</td><td>{{ r.replied }}{% if r.replied %} <span class="dim">{{ r.reply_rate }}%</span>{% endif %}</td><td>{{ r.interviewing }}</td><td>{{ r.offers }}</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if board.total %}{% set r = board.total %}
+      <tfoot><tr><th scope="row">{{ r.source }}</th><td>{{ r.applied }}</td><td>{{ r.replied }}{% if r.replied %} <span class="dim">{{ r.reply_rate }}%</span>{% endif %}</td><td>{{ r.interviewing }}</td><td>{{ r.offers }}</td></tr></tfoot>
+      {% endif %}
+    </table>
+  </div>
+  <p class="dim small">Replied: moved past Applied. Each application counts at the furthest stage it reached.</p>
+  {% else %}
+  <p class="empty-note">Once you've applied somewhere, this shows which sources get replies.</p>
+  {% endif %}
+</section>
+{% endmacro %}

@@ -100,6 +100,19 @@
       {% endfor %}
     </section>
     {% endif %}
+    {% if t.silent %}
+    <section class="panel">
+      <h2>Silent applications</h2>
+      {% for s in t.silent %}
+      <div class="person-row waiting-row">
+        <a href="/companies/{{ s.company.id }}" class="person-name">{{ s.company.name }}</a>
+        <span class="dim">· no reply in {{ s.silent_days }} days{% if s.company.source %} · {{ s.company.source }}{% endif %}</span>
+        <form method="post" action="/companies/{{ s.company.id }}" class="nudge-form"><input type="hidden" name="do" value="follow-up"><button type="submit" class="act">Draft a follow-up</button></form>
+        <p class="silent-people dim small">{% if s.people %}You know {% for p in s.people %}<a href="/people/{{ p.id }}">{{ p.name }}</a>{% if p.title %} ({{ p.title }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}You don't know anyone there yet. <a href="/people?company={{ s.company.id }}#add">Add someone</a>{% endif %}</p>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
     <section class="panel">
       <h2>Pipeline</h2>
       {% if t.pipeline %}

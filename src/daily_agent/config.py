@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     web_ask_poll_seconds: float = 15.0
     # "No reply in N days" from the message channels (#179).
     follow_up_after_days: int = 4
+    # An application still in Applied with nothing logged for this many days
+    # is "silent": marked on the board and listed on Today (#193). 0 = off.
+    stale_application_days: int = 14
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1
