@@ -14,6 +14,7 @@
         <li class="{{ 'is-undone' if c.undone }}">
           <span class="ai-change">{{ c.label }}</span>
           {% if c.undone %}<span class="dim">undone</span>
+          {% elif c.kind == "research" %}<a class="act act-quiet" href="/companies/{{ c.id }}#research">Open</a>
           {% else %}
           <form method="post" action="/assistant/{{ t.id }}/undo" data-ai-undo>
             <input type="hidden" name="change" value="{{ loop.index0 }}">

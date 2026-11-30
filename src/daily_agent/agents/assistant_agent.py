@@ -36,6 +36,7 @@ OPS = (
     "follow_up_done",
     "snooze_follow_up",
     "draft_message",
+    "research_company",
 )
 
 SYSTEM_PROMPT = """\
@@ -59,7 +60,7 @@ Reply with:
 Actions (every field is required; use "" for "not given"):
 - op: one of add_company, update_company, delete_company, add_round,
   update_round, delete_round, add_person, update_person, delete_person,
-  follow_up_done, snooze_follow_up, draft_message.
+  follow_up_done, snooze_follow_up, draft_message, research_company.
 - target_id: the id of the existing company, round or person the op changes
   ("" for add_*).
 - company_id: for add_round and add_person, the company's id. To use a
@@ -79,7 +80,12 @@ Actions (every field is required; use "" for "not given"):
     email or WhatsApp, when it helps: a referral ask, a recruiter). The
     reader reviews the draft and sends it themselves; you never send. Write
     as the reader, warm and brief, in their voice, using `resume` for what
-    they've done (never invent experience).
+    they've done (never invent experience), and the company's `research`
+    when there is one (what they build, why the reader fits).
+  - research_company (target_id = the company): look the company up on the
+    web (takes a minute or two; the brief shows on its page). Use it when
+    the reader asks about a company or wants outreach to one with no
+    `research` yet.
 
 Values:
 - stage: wishlist, applied, screening, interviewing, offer, rejected, withdrawn

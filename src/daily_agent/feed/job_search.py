@@ -309,6 +309,7 @@ def _stage_order(company: Company) -> tuple:
 
 class JobSearch:
     def __init__(self, db_path: str | Path) -> None:
+        self.db_path = str(db_path)
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, CompanyRow, RoundRow, PersonRow)
 

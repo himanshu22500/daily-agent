@@ -1925,3 +1925,13 @@ html.reading .ai-fab { display: none; }
 .resume-old a { color: var(--text); }
 .inline-form { margin: 0 0 0 auto; }
 .attach-cv { display: flex; align-items: center; gap: 6px; }
+
+/* Company research (#187) */
+.research-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.research-head h2 { margin: 0; }
+.research-head form { margin: 0; }
+.brief { border-top: 1px solid var(--line); }
+.brief > summary { padding: 10px 2px; font-weight: 600; cursor: pointer; }
+.brief-text { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.brief-sources { margin: 10px 0 4px; font-size: 0.85rem; color: var(--muted); }
+.brief-sources a { color: var(--new); text-decoration: none; }

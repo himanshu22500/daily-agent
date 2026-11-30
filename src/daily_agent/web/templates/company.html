@@ -30,6 +30,29 @@
 <a class="prep-link" href="{{ feed_url(view='interview', tag=c.prep_tag) }}">Practise for {{ c.name }} →</a>
 {% endif %}
 
+<section class="panel research" id="research">
+  <div class="research-head">
+    <h2>About {{ c.name }}</h2>
+    <form method="post" action="/companies/{{ c.id }}"><input type="hidden" name="do" value="research"><button type="submit" class="act"{% if research and research.waiting %} disabled{% endif %}>{{ "Researching…" if research and research.waiting else ("Refresh" if research and research.brief else "Research " ~ c.name) }}</button></form>
+  </div>
+  {% if research and research.waiting %}<p class="ai-head" role="status"><span class="spark pulse" aria-hidden="true">✦</span> Searching the web on your Mac (a minute or two). Reload to see it.</p>{% endif %}
+  {% if research and research.state == "failed" %}<p class="form-error">Couldn't research it: {{ research.error }}</p>{% endif %}
+  {% if research and research.brief %}
+  {% for key, title in research_sections.items() if research.brief.get(key) %}
+  <details class="brief"{% if loop.index <= 2 or key == "why_you_fit" %} open{% endif %}>
+    <summary>{{ title }}</summary>
+    <div class="brief-text">{{ research.brief[key] }}</div>
+  </details>
+  {% endfor %}
+  {% if research.brief.get("sources") %}
+  <p class="brief-sources">Sources: {% for s in research.brief.sources %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+  <p class="dim small">Researched {{ research.finished_at|ago_long }}.</p>
+  {% elif not research %}
+  <p class="empty-note">Don't know much about {{ c.name }}? Research looks it up on the web: what they build, size and funding, tech stack, culture, interview process, recent news, and why you fit.</p>
+  {% endif %}
+</section>
+
 <div class="jobs-cols">
   <section class="panel" id="rounds">
     <h2>Rounds</h2>

@@ -62,6 +62,28 @@
     <div class="form-bar"><button type="submit" class="btn-primary">Send</button><span class="dim small">Sent from your Mac</span></div>
   </form>
   {% endif %}
+  {% if handles %}
+  <details class="add-box">
+    <summary><span class="spark" aria-hidden="true">✦</span> Draft outreach with AI</summary>
+    <form method="post" action="/people/{{ p.id }}" class="job-form">
+      <input type="hidden" name="do" value="draft-outreach">
+      <div class="fields">
+        <label class="field"><span>Why</span><select name="purpose">
+          <option value="referral">Ask for a referral</option>
+          <option value="cold">About a role at their company</option>
+          <option value="follow-up">Follow up</option>
+          <option value="thanks">Say thank you</option>
+          <option value="catch-up">Reconnect first</option>
+        </select></label>
+        <label class="field"><span>On</span><select name="channel">{% for channel in handles %}<option value="{{ channel }}">{{ channel_names[channel] }}</option>{% endfor %}</select></label>
+        <label class="field field-wide"><span>Anything to mention (optional)</span><input name="notes" maxlength="600" placeholder="e.g. the SDE-2 backend opening, we met at the Postgres meetup"></label>
+      </div>
+      {% set cv = current_resume() %}
+      {% if cv %}<label class="dim small attach-cv"><input type="checkbox" name="attach" value="1"> Attach my resume</label>{% else %}<p class="dim small">Upload <a href="/resume">your resume</a> so drafts can use it.</p>{% endif %}
+      <div class="form-bar"><button type="submit" class="btn-primary">Draft it</button><span class="dim small">Uses your resume and the company research; the draft lands here for you to review and send.</span></div>
+    </form>
+  </details>
+  {% endif %}
   <details class="add-box"{% if not handles %} open{% endif %}>
     <summary>How to reach {{ p.name }}</summary>
     <form method="post" action="/people/{{ p.id }}" class="job-form">
