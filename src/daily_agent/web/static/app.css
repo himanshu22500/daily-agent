@@ -726,6 +726,8 @@ details.step[open] > summary .step-count { margin-left: auto; }
 .code-pad > summary::-webkit-details-marker { display: none; }
 .code-pad > summary::before { content: "</>"; color: var(--track-dsa); font: 700 0.85rem var(--mono); }
 .code-title { font-weight: 600; }
+.code-pending { margin: 14px 0 10px; padding: 12px 16px; font-size: 0.92rem; }
+.code-pending::before { content: "</> "; color: var(--track-dsa); font: 700 0.85rem var(--mono); }
 .code-meta { color: var(--muted); font-size: 0.85rem; }
 .code-chip {
   margin-left: auto;
