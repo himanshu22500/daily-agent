@@ -328,6 +328,11 @@ def create_app(
         else AssistantStore(db_path)
     )
     prefs = Preferences(db_path)
+    # Once: practice cards that views (not grades) scheduled away come back,
+    # now that only a grade moves a practice card.
+    if prefs.get("prep_views_released") is None:
+        feed.release_ungraded_prep(set(grades.latest()))
+        prefs.set("prep_views_released", "1")
     prep_progress = PrepProgress(db_path)
     zone = local_zone(local_tz)
     interview_on = interview_day(interview_date)
@@ -499,14 +504,16 @@ def create_app(
         of one track, resume point and tag (``deck``; #137)."""
         params = request.query_params
         edition = params.get("session") or ""
-        narrow = {name: value or None for name, value in deck.items()}
+        narrow = {name: value or None for name, value in deck.items() if name != "all"}
         try:
             offset = int(params.get("offset") or 0)
         except ValueError:
             return PlainTextResponse("Invalid offset.", status_code=400)
 
         def build() -> str:
-            return feed.new_edition(interview=True, **narrow)
+            return feed.new_edition(
+                interview=True, browse=deck.get("all") == "1", **narrow
+            )
 
         if not edition:
             if partial:
@@ -557,6 +564,8 @@ def create_app(
             "track": track,
             "tag": slug(params.get("tag") or "", limit=40),
             "point": point,
+            # Browse every card of the deck, due or not.
+            "all": "1" if params.get("all") == "1" else "",
         }
 
     def today_summary():

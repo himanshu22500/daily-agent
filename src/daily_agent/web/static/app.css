@@ -2049,3 +2049,9 @@ html.reading .ai-fab { display: none; }
 .answer-bank li { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .job-profile-bar { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); padding: 10px 0; background: color-mix(in srgb, var(--bg) 94%, transparent); }
 @media (min-width: 900px) { .job-profile-bar { bottom: 0; } }
+
+/* Grade right after a Code it run; browse every card */
+.run-grade { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+.run-grade .grade-btn { flex: none; min-height: 36px; padding: 4px 14px; }
+.grade-btn.is-suggested { border-color: currentColor; }
+.chip-browse { margin-left: auto; }

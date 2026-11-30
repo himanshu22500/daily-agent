@@ -390,6 +390,7 @@ class WebFeed:
         prep_mix: float = 0.0,
         now: datetime | None = None,
         rng: random.Random | None = None,
+        browse: bool = False,
     ) -> str:
         """Build and store a fresh deck; return its edition id.
 
@@ -414,7 +415,15 @@ class WebFeed:
         with session_scope(self._engine) as session:
             candidates = [_candidate(*row) for row in session.exec(stmt).all()]
         rng = rng or random.Random()
-        if mixing:
+        if browse:
+            # Browse all: every card of the deck, due or not, newest first.
+            keys = [
+                c.key
+                for c in sorted(
+                    candidates, key=lambda c: (c.published_at, c.key), reverse=True
+                )
+            ]
+        elif mixing:
             keys = blend_edition(
                 [c for c in candidates if c.type not in PREP_TYPES],
                 [c for c in candidates if c.type in PREP_TYPES],
@@ -437,6 +446,7 @@ class WebFeed:
                     created_at=_iso(moment),
                     type_filter=(
                         f"interview:{track or ''}:{tag or ''}:{point or ''}"
+                        + (":all" if browse else "")
                         if interview
                         else type or ""
                     ),
@@ -696,13 +706,18 @@ class WebFeed:
         A key counts once per ``session_id`` (one edition or page load), so
         scrolling back up never double-counts. Each counted view schedules the
         next revisit by the spaced-repetition gap for its new view count.
+
+        Practice cards are the exception: seeing one isn't practising it, so
+        a view never sends it away. It stays due until it's graded, and only
+        the grade decides when it comes back.
         """
         moment = now or _now()
         stamp = _iso(moment)
         counted = 0
         with session_scope(self._engine) as session:
             for key in dict.fromkeys(keys):
-                if session.get(InsightRow, key) is None:
+                insight = session.get(InsightRow, key)
+                if insight is None:
                     continue
                 state = session.get(WebFeedStateRow, key) or WebFeedStateRow(key=key)
                 if state.last_session == session_id:
@@ -711,11 +726,36 @@ class WebFeed:
                 state.seen_at = state.seen_at or stamp
                 state.last_seen_at = stamp
                 state.last_session = session_id
-                gap = revisit_interval(state.view_count, saved=bool(state.saved_at))
-                state.due_at = _iso(moment + gap)
+                if insight.type in PREP_TYPES:
+                    state.due_at = state.due_at or stamp  # a grade moves it
+                else:
+                    gap = revisit_interval(state.view_count, saved=bool(state.saved_at))
+                    state.due_at = _iso(moment + gap)
                 session.add(state)
                 counted += 1
         return counted
+
+    def release_ungraded_prep(
+        self, graded: set[str], *, now: datetime | None = None
+    ) -> int:
+        """Bring back practice cards that views (not grades) scheduled away,
+        from before views stopped doing that; returns how many."""
+        stamp = _iso(now or _now())
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(WebFeedStateRow)
+                .join(InsightRow, InsightRow.key == WebFeedStateRow.key)
+                .where(InsightRow.type.in_(PREP_TYPES))
+                .where(WebFeedStateRow.due_at > stamp)
+            ).all()
+            released = 0
+            for state in rows:
+                if state.key in graded:
+                    continue
+                state.due_at = stamp
+                session.add(state)
+                released += 1
+        return released
 
     def _exists(self, key: str) -> bool:
         with session_scope(self._engine) as session:

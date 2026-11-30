@@ -23,6 +23,9 @@ from .job_search import JobSearch, Person
 from .messages import CHANNELS, MessageStore
 
 WAIT_DAYS = 4
+# Older silences aren't "waiting" any more: a chat from last year that never
+# got a reply isn't a follow-up for today.
+WAIT_MAX_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,7 @@ def waiting_on_reply(
         since = act.last_out.astimezone(zone).date()
         days = (today - since).days
         person = jobs.person(person_id)
-        if person is None or days < after_days:
+        if person is None or not after_days <= days <= WAIT_MAX_DAYS:
             continue
         found.append(Waiting(person, since, days, act.out_channel))
     return sorted(found, key=lambda w: (-w.days, w.person.name.lower()))

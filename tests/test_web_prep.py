@@ -14,7 +14,9 @@ from test_deep_dive import make_folder
 from daily_agent.agents.concept_writer import ConceptRequest
 from daily_agent.feed.insights_store import InsightStore
 from daily_agent.feed.prep import PrepSync, card_key, concept_key
-from daily_agent.feed.web_feed import WebFeed
+from daily_agent.db import session_scope
+from daily_agent.feed.prep_grades import GOT, MISSED, GradeStore
+from daily_agent.feed.web_feed import WebFeed, WebFeedStateRow
 from daily_agent.models import Insight, VideoStory
 from daily_agent.web.app import create_app
 
@@ -170,12 +172,13 @@ async def test_interview_tab_is_a_rotating_practice_deck(mixed, db):
     # they sit under the Resume track chip.
     first = mixed.get("/?view=interview").text
     chips = re.findall(r'class="chip[^"]*"[^>]*>([^<]+)</a>', first)
-    assert chips == ["All", "Resume"]
+    assert chips == ["All", "Resume", "Browse all"]
     resume = mixed.get("/?view=interview&track=resume").text
     chips = re.findall(r'class="chip[^"]*"[^>]*>([^<]+)</a>', resume)
     assert chips == [
         "All",
         "Resume",
+        "Browse all",
         "All points",
         "T0 · Role overview",
         "T5 · MySQL 8 → PostgreSQL 18 on AWS DMS + UUIDv7",
@@ -184,7 +187,7 @@ async def test_interview_tab_is_a_rotating_practice_deck(mixed, db):
     assert _deck(mixed, "/?view=interview&point=s1") == [card_key("S1", 1)]
 
 
-def test_seen_cards_leave_the_deck_until_they_are_due(mixed, db):
+def test_seen_cards_stay_in_the_deck_until_they_are_graded(mixed, db):
     feed = WebFeed(db)
     t0 = datetime.now(timezone.utc)
     seen = [card_key("T5", 1), card_key("T5", 2)]
@@ -194,25 +197,49 @@ def test_seen_cards_leave_the_deck_until_they_are_due(mixed, db):
         edition = feed.new_edition(interview=True, now=moment)
         return [e.key for e in feed.edition_page(edition, limit=50).entries]
 
-    later = deck_at(t0 + timedelta(hours=1))
-    assert set(later) == {card_key("T5", 4), card_key("T5", 5), card_key("S1", 1)}
-    # After the first gap (1 day), they come back as revisits.
-    assert set(seen) <= set(deck_at(t0 + timedelta(days=1, minutes=1)))
-    # The end of the deck says when the next one is due; For you ignores prep.
-    assert feed.next_revisit_at(interview=True, now=t0) == t0 + timedelta(days=1)
+    everything = {card_key("T5", n) for n in (1, 2, 4, 5)} | {card_key("S1", 1)}
+    # Seeing a card isn't practising it: both are still there.
+    assert set(deck_at(t0 + timedelta(hours=1))) == everything
+    # A grade sends it away until its gap (Got it: a week).
+    GradeStore(db).grade(card_key("T5", 1), GOT, now=t0)
+    assert card_key("T5", 1) not in deck_at(t0 + timedelta(hours=1))
+    assert card_key("T5", 1) in deck_at(t0 + timedelta(days=7, minutes=1))
+    # The end of the deck says when the next graded one is due; For you
+    # ignores prep.
+    assert feed.next_revisit_at(interview=True, now=t0) == t0 + timedelta(days=7)
     assert feed.next_revisit_at(now=t0) is None
+
+
+def test_old_view_schedules_are_released_once(mixed, db):
+    feed = WebFeed(db)
+    t0 = datetime.now(timezone.utc)
+    viewed, graded = card_key("T5", 4), card_key("T5", 5)
+    feed.record_views([viewed, graded], session_id="old", now=t0)
+    GradeStore(db).grade(graded, GOT, now=t0)
+    # As the old code left it: the view pushed the card out by a day.
+    with session_scope(feed._engine) as session:
+        state = session.get(WebFeedStateRow, viewed)
+        state.due_at = (t0 + timedelta(days=1)).isoformat(timespec="microseconds")
+        session.add(state)
+    assert feed.release_ungraded_prep({graded}, now=t0) == 1
+    assert feed.due_at(viewed) <= t0 + timedelta(seconds=1)
+    assert feed.due_at(graded) > t0 + timedelta(days=6)
 
 
 def test_the_end_of_the_deck_says_what_comes_next(mixed, db):
     page = mixed.get("/?view=interview&point=t5").text
     assert "Load more" in page  # 4 cards, page size 3: there is a second page
-    WebFeed(db).record_views(
-        [card_key("T5", n) for n in (1, 2, 4, 5)], session_id="deck-0"
-    )
+    for n in (1, 2, 4, 5):
+        GradeStore(db).grade(card_key("T5", n), MISSED)
     done = mixed.get("/?view=interview&point=t5").text
     assert "You've been through every question that's due." in done
-    assert "The next one is due" in done
+    assert "A card stays in your deck until you grade it" in done
+    assert "The next graded one is due" in done
+    assert "Browse every card, due or not" in done
     assert "No interview prep yet" not in done
+    # Browse all shows every card of the deck, due or not.
+    every = mixed.get("/?view=interview&point=t5&all=1").text
+    assert len(set(re.findall(r'data-key="(prep:t5[^"]+)"', every))) >= 3
 
 
 def test_read_next_keeps_prep_and_insights_apart(mixed):
