@@ -28,6 +28,7 @@ from sqlmodel import Field, SQLModel, func, select
 from ..agents.assistant_agent import Action, AgentReply, AgentRequest
 from ..db import create_tables, make_engine, session_scope
 from .messages import CHANNELS, DRAFT, MessageError, MessageStore
+from .company_research import ResearchStore
 from .resume import Resumes
 from .job_search import (
     OUTCOMES,
@@ -421,6 +422,20 @@ class Applier:
                     f"Drafted {CHANNELS.get(channel, channel)} to {person.name} (review and send on their page)",
                 )
             )
+        elif a.op == "research_company":
+            company = jobs.company(a.target_id)
+            if company is None:
+                raise KeyError(a.target_id)
+            ResearchStore(self.mail.db_path if self.mail else jobs.db_path).request(
+                company.id, now=datetime.now().astimezone()
+            )
+            self.changes.append(
+                Change(
+                    "research",
+                    company.id,
+                    f"Researching {company.name} on the web (a minute or two; see its page)",
+                )
+            )
         elif a.op in ("follow_up_done", "snooze_follow_up"):
             before = jobs.person(a.target_id)
             if before is None:
@@ -458,7 +473,9 @@ def undo(
     change = turn.changes[index]
     if change.undone:
         return change
-    if change.kind == "draft":
+    if change.kind == "research":
+        pass  # nothing to take back; the brief just stays
+    elif change.kind == "draft":
         if mail is not None:
             mail.discard(change.id)
     elif change.before is None:
@@ -477,7 +494,10 @@ RESUME_CHARS = 8000
 
 
 def job_state(
-    jobs: JobSearch, mail: MessageStore | None = None, resume_text: str = ""
+    jobs: JobSearch,
+    mail: MessageStore | None = None,
+    resume_text: str = "",
+    briefs: dict | None = None,
 ) -> dict:
     """The whole job search as Claude sees it (with each person's channels
     and the reader's resume)."""
@@ -490,6 +510,16 @@ def job_state(
                     {k: v for k, v in asdict(r).items() if v and k != "company_id"}
                     for r in jobs.rounds(c.id)
                 ],
+                **(
+                    {
+                        "research": {
+                            k: (briefs[c.id].get(k) or "")[:700]
+                            for k in ("overview", "tech_stack", "why_you_fit")
+                        }
+                    }
+                    if briefs and c.id in briefs
+                    else {}
+                ),
             }
             for c in jobs.companies()
         ],
@@ -551,6 +581,7 @@ class AssistantSync:
                 self.jobs,
                 self.mail,
                 (current.text if (current := Resumes(self.db_path).current()) else ""),
+                ResearchStore(self.db_path).briefs(),
             ),
             conversation=[(t.text, t.reply) for t in earlier[-HISTORY:]],
         )

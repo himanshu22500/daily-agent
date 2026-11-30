@@ -36,6 +36,8 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from ..agents.company_researcher import SECTIONS as RESEARCH_SECTIONS
+from ..feed.company_research import ResearchStore
 from ..feed.contact_import import add_people
 from ..feed.resume import ResumeError, Resumes
 from ..feed.messages import (
@@ -279,6 +281,7 @@ def create_app(
     mail = MessageStore(db_path)
     chat_jobs = JobQueue(db_path)
     resumes = Resumes(db_path)
+    research = ResearchStore(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -897,6 +900,8 @@ def create_app(
             {
                 "c": company,
                 "rounds": jobs.rounds(company.id),
+                "research": research.get(company.id),
+                "research_sections": RESEARCH_SECTIONS,
                 "people": jobs.people(company.id),
                 "error": error,
                 "form": form,
@@ -934,6 +939,12 @@ def create_app(
         try:
             if do == "save":
                 await run_in_threadpool(jobs.save_company, form, company_id)
+            elif do == "research":
+                await run_in_threadpool(
+                    research.request, company_id, now=datetime.now(timezone.utc)
+                )
+                ask_wake.set()
+                anchor = "#research"
             elif do == "stage":
                 await run_in_threadpool(jobs.set_stage, company_id, form.get("stage"))
             elif do == "delete":
@@ -1004,6 +1015,13 @@ def create_app(
         do = form.get("do", "save")
         back = _safe_next(form.get("next"))
         try:
+            if do == "draft-outreach":
+                text = _outreach_request(found, form)
+                await run_in_threadpool(
+                    assistant.say, text, now=datetime.now(timezone.utc)
+                )
+                ask_wake.set()
+                return RedirectResponse("/assistant#latest", status_code=303)
             if do in ("handles", "send", "draft-send", "discard"):
                 anchor = await run_in_threadpool(_message_action, person_id, do, form)
                 if do in ("send", "draft-send"):
@@ -1084,6 +1102,33 @@ def create_app(
         else:
             mail.discard(outbox_id)
         return "#messages-end"
+
+    OUTREACH_PURPOSES = {
+        "referral": "asking them for a referral",
+        "cold": "reaching out about a role at their company",
+        "follow-up": "following up on my last message",
+        "thanks": "thanking them",
+        "catch-up": "reconnecting before asking for anything",
+    }
+
+    def _outreach_request(person, form: dict) -> str:
+        """What "Draft outreach" asks the assistant (#187)."""
+        purpose = OUTREACH_PURPOSES.get(form.get("purpose", ""), "reaching out")
+        channel = CHANNELS.get(form.get("channel", ""), "the best channel")
+        company = jobs.company(person.company_id) if person.company_id else None
+        text = (
+            f"Draft a message to {person.name}"
+            + (f" ({company.name})" if company else "")
+            + f" on {channel}, {purpose}. Use my resume"
+            + (" and the research on " + company.name if company else "")
+            + "."
+        )
+        if form.get("attach") == "1":
+            text += " Attach my resume."
+        extra = " ".join(str(form.get("notes", "")).split())[:600]
+        if extra:
+            text += f" Also: {extra}"
+        return text
 
     def messages_page(request: Request) -> Response:
         """Every conversation with someone in the job search (#174)."""

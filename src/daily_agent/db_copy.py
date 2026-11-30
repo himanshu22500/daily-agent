@@ -27,6 +27,7 @@ STORE_MODULES = (
     "assistant",
     "channel_registry",
     "code_practice",
+    "company_research",
     "covers",
     "design_daily",
     "dsa_daily",

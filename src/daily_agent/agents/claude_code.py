@@ -137,8 +137,11 @@ def build_args(
     system_prompt: str,
     json_schema: dict | None,
     stream: bool = False,
+    tools: Sequence[str] = (),
 ) -> list[str]:
-    """``stream``: read one stream-json message (with images) from stdin."""
+    """``stream``: read one stream-json message (with images) from stdin.
+    ``tools``: built-in tools the call may use, pre-approved (e.g. web search
+    for company research, #187); none by default."""
     io = (
         ["--input-format", "stream-json", "--output-format", "stream-json"]
         + ["--verbose"]  # required by stream-json output with -p
@@ -152,7 +155,8 @@ def build_args(
         model_alias(model),
         *io,
         "--tools",
-        "",
+        ",".join(tools),
+        *(["--allowedTools", ",".join(tools)] if tools else []),
         "--strict-mcp-config",
         "--settings",
         json.dumps({"disableAllHooks": True}),
@@ -231,6 +235,7 @@ async def run_claude(
     images: Sequence[ImageInput] = (),
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     binary: str | None = None,
+    tools: Sequence[str] = (),
 ) -> ClaudeResult:
     """One locked-down ``claude -p`` call; the prompt goes in on stdin.
 
@@ -245,6 +250,7 @@ async def run_claude(
         system_prompt=system_prompt,
         json_schema=json_schema,
         stream=bool(images),
+        tools=tools,
     )
     stdin = stream_message(prompt, images) if images else prompt
     with tempfile.TemporaryDirectory(prefix="daily-agent-claude-") as workdir:

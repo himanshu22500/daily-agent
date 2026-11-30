@@ -1552,6 +1552,23 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         ),
         assistant=_assistant_sync(settings, chosen),
         messages=_message_sync(settings),
+        research=_research_sync(settings, chosen),
+    )
+
+
+def _research_sync(settings, model: str):
+    """Company research from the web (#187), done in the Ask loop on the Mac."""
+    from datetime import datetime as _dt
+
+    from .agents.company_researcher import research_company
+    from .feed.company_research import ResearchSync
+    from .feed.prep_progress import local_zone
+
+    zone = local_zone(settings.timezone)
+    return ResearchSync(
+        settings.db,
+        lambda request: research_company(model, request),
+        today=lambda: _dt.now(zone).date(),
     )
 
 
