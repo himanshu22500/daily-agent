@@ -40,6 +40,7 @@ from ..feed.messages import CHANNELS, MessageError, MessageStore
 from ..feed.assistant import AssistantError, AssistantStore, undo
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
+from ..feed.follow_ups import nudge_request
 from ..feed.today import build_today
 from ..feed.covers import CoverStore, cover_slug
 from ..feed.job_search import (
@@ -217,6 +218,7 @@ def create_app(
     question_poll_seconds: float = 15.0,
     work_insights: bool = True,
     home: str = FOR_YOU,
+    follow_up_after_days: int = 4,
 ) -> Starlette:
     """Build the feed app.
 
@@ -509,9 +511,12 @@ def create_app(
             feed=feed,
             practice=practice,
             interview_on=interview_on,
+            mail=mail,
+            zone=zone,
+            wait_days=follow_up_after_days,
         )
 
-    templates.env.globals.update(today_summary=today_summary)
+    templates.env.globals.update(today_summary=today_summary, nudge_text=nudge_request)
 
     def today_page(request: Request) -> Response:
         """Today (#168): what's due across the job search and practice."""

@@ -1898,3 +1898,9 @@ html.reading .ai-fab { display: none; }
 .thread-when { flex: none; color: var(--muted); font-size: 0.8rem; }
 .chan.is-on { color: var(--right); }
 .chan.is-error { color: var(--love); }
+
+/* Waiting on a reply (#179) */
+.waiting-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.nudge-form { margin: 0 0 0 auto; }
+.rail-wait { align-items: center; }
+.rail-wait .ri-main { color: var(--text); text-decoration: none; }

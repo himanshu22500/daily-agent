@@ -733,6 +733,7 @@ def web(
             # Interview-prep focus (#162).
             work_insights=settings.work_insights,
             home=settings.web_home,
+            follow_up_after_days=settings.follow_up_after_days,
             # Interview prep drill and progress page (#136).
             drill=_prep_drill(settings),
             local_tz=settings.timezone,
@@ -770,6 +771,7 @@ def _prep_drill(settings):
         answer_hour=settings.prep_answer_hour,
         quiet_start=settings.feed_quiet_start,
         quiet_end=settings.feed_quiet_end,
+        wait_days=settings.follow_up_after_days,
     )
 
 
@@ -1572,7 +1574,22 @@ def _message_sync(settings):
         from .sources.whatsapp import WhatsApp
 
         connectors.append(WhatsApp(settings.whatsapp_token, url=settings.whatsapp_url))
-    return MessageSync(settings.db, connectors) if connectors else None
+    if not connectors:
+        return None
+    from datetime import datetime as _dt
+
+    from .feed.follow_ups import reconcile
+    from .feed.job_search import JobSearch
+    from .feed.prep_progress import local_zone
+
+    zone = local_zone(settings.timezone)
+    sync = MessageSync(settings.db, connectors)
+    jobs = JobSearch(settings.db)
+    # What was sent and received updates contacts and follow-ups (#179).
+    sync.after = lambda: reconcile(
+        jobs, sync.store, zone=zone, today=_dt.now(zone).date()
+    )
+    return sync
 
 
 _GMAIL_GUIDE = """\

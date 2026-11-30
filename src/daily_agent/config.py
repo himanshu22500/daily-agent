@@ -128,6 +128,8 @@ class Settings(BaseSettings):
     # asked on the feed server, so the Mac has to look for them.
     web_ask_sync: bool = True
     web_ask_poll_seconds: float = 15.0
+    # "No reply in N days" from the message channels (#179).
+    follow_up_after_days: int = 4
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

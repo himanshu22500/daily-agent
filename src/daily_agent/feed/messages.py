@@ -197,6 +197,22 @@ class Outgoing:
         return CHANNELS.get(self.channel, self.channel)
 
 
+@dataclass
+class Activity:
+    """When a person last wrote to you, and you to them (#179)."""
+
+    last_in: datetime | None = None
+    last_out: datetime | None = None
+    out_channel: str = ""
+
+    @property
+    def waiting(self) -> bool:
+        """Your message is the last one: they haven't replied yet."""
+        return self.last_out is not None and (
+            self.last_in is None or self.last_out > self.last_in
+        )
+
+
 @dataclass(frozen=True)
 class Incoming:
     """A message a connector found (the store decides if it's new)."""
@@ -637,6 +653,40 @@ class MessageStore:
                 setattr(row, name, value)
             session.add(row)
 
+    def activity(self) -> dict[str, "Activity"]:
+        """Per person: their last message, and your last one (#179)."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(
+                    ThreadRow.person_id,
+                    MessageRow.direction,
+                    func.max(MessageRow.at),
+                )
+                .join(ThreadRow, ThreadRow.id == MessageRow.thread_id)
+                .where(ThreadRow.person_id != "")
+                .group_by(ThreadRow.person_id, MessageRow.direction)
+            ).all()
+            # The channel of each person's latest message of yours.
+            outs = {person: at for person, direction, at in rows if direction == OUT}
+            channels = {}
+            for person, at in outs.items():
+                row = session.exec(
+                    select(ThreadRow.channel)
+                    .join(MessageRow, MessageRow.thread_id == ThreadRow.id)
+                    .where(ThreadRow.person_id == person, MessageRow.at == at)
+                    .limit(1)
+                ).first()
+                channels[person] = row or ""
+        found: dict[str, Activity] = {}
+        for person, direction, at in rows:
+            item = found.setdefault(person, Activity())
+            if direction == OUT:
+                item.last_out = aware(at)
+                item.out_channel = channels.get(person, "")
+            else:
+                item.last_in = aware(at)
+        return found
+
     def counts(self) -> dict[str, int]:
         with session_scope(self._engine) as session:
             return {
@@ -677,6 +727,8 @@ class MessageSync:
     connectors: list = field(default_factory=list)
     clock: object = now_utc
     every: timedelta = SYNC_EVERY
+    # Runs after every pass (#179: follow-ups from what was sent and received).
+    after: object = None
 
     def __post_init__(self) -> None:
         self.store = MessageStore(self.db_path)
@@ -721,4 +773,9 @@ class MessageSync:
             self.store.set_sync_state(
                 channel, account=account, synced_at=iso(self.clock()), error=""
             )
+        if self.after is not None:
+            try:
+                self.after()
+            except Exception as exc:  # noqa: BLE001 - never stops syncing
+                report.errors.append(f"follow-ups: {first_line(exc)}")
         return report
