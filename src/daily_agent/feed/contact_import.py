@@ -22,10 +22,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 
+import re
+
 from ..agents.contact_extractor import Candidate, ExtractRequest, as_dicts
+from ..agents.outreach_finder import OutreachRequest, to_candidate
 from .job_search import WISHLIST, JobError, JobSearch
 from .messages import (
     CHANNELS,
+    FIND_OUTREACH,
     GMAIL,
     IMPORT_CHAT,
     LINKEDIN,
@@ -42,6 +46,20 @@ from .story_queue import first_line
 _LOG = logging.getLogger(__name__)
 
 CHAT_DAYS = 60
+OUTREACH_CHATS = 80  # most recent unknown chats read per scan
+OUTREACH_LINES = 15
+OUTREACH_BATCH = 12
+# A chat goes to Claude only if one of these is in it (#181): personal chats
+# never leave the Mac.
+JOB_WORDS = re.compile(
+    r"\b(job|jobs|role|roles|opening|openings|position|vacanc\w*|hiring|hire|"
+    r"recruit\w*|referr?al|refer|interview\w*|resume|cv|jd|offer|ctc|salary|"
+    r"notice period|application|applied|apply|round|hr|sde|engineer\w*|"
+    r"backend|developer|opportunit\w*|linkedin|portfolio|naukri|career)\b",
+    re.IGNORECASE,
+)
+
+Finder = Callable[[OutreachRequest], Awaitable[tuple[str, list[dict]]]]
 
 Extractor = Callable[[ExtractRequest], Awaitable[tuple[str, list[Candidate]]]]
 
@@ -81,6 +99,7 @@ class ChatRequests:
         db_path,
         *,
         extract: Extractor,
+        find: Finder | None = None,
         today: Callable[[], date],
         clock: Callable[[], datetime],
     ) -> None:
@@ -88,9 +107,14 @@ class ChatRequests:
         self.jobs = JobSearch(db_path)
         self.mail = MessageStore(db_path)
         self.extract = extract
+        self.find = find
         self.today = today
         self.clock = clock
-        self.handlers = {LIST_CHATS: self._chats, IMPORT_CHAT: self._import}
+        self.handlers = {
+            LIST_CHATS: self._chats,
+            IMPORT_CHAT: self._import,
+            FIND_OUTREACH: self._outreach,
+        }
 
     async def run(self, connectors: list) -> list[str]:
         """Answer what's waiting; returns errors in words."""
@@ -167,6 +191,77 @@ class ChatRequests:
             "chat": params.get("name") or name,
             "channel": channel,
             "summary": summary,
+            "candidates": as_dicts(candidates),
+        }
+
+    async def _outreach(self, params: dict, connectors: dict) -> dict:
+        """Job-search chats not in the app yet, from the last ``days``."""
+        if self.find is None:
+            raise MessageError("finding outreach isn't set up on the Mac")
+        since = self.clock() - timedelta(days=int(params.get("days") or 30))
+        known = known_handles(self.mail)
+        unknown = []
+        for channel, connector in connectors.items():
+            try:
+                chats = await connector.recent_chats(since=since)
+            except Exception:  # noqa: BLE001 - the other channel still counts
+                continue
+            unknown += [
+                c
+                for c in chats
+                if not c.is_group and c.handle and f"{channel}:{c.handle}" not in known
+            ]
+        unknown.sort(key=lambda c: c.last_at, reverse=True)
+        unknown = unknown[:OUTREACH_CHATS]
+        chats, by_ref = [], {}
+        for n, chat in enumerate(unknown):
+            try:
+                _, lines = await connectors[chat.channel].read_chat(
+                    chat.id, limit=OUTREACH_LINES
+                )
+            except Exception:  # noqa: BLE001 - skip a chat that won't open
+                continue
+            lines = [line for line in lines if line.text][-OUTREACH_LINES:]
+            if not any(JOB_WORDS.search(line.text) for line in lines):
+                continue  # never sent to Claude
+            ref = f"c{n}"
+            by_ref[ref] = chat
+            chats.append(
+                {
+                    "ref": ref,
+                    "channel": CHANNELS[chat.channel],
+                    "name": chat.name,
+                    "messages": [
+                        {
+                            "who": "me" if line.direction == "out" else chat.name,
+                            "text": line.text[:500],
+                            "at": line.at.isoformat()[:16],
+                        }
+                        for line in lines
+                    ],
+                }
+            )
+        candidates, summaries = [], []
+        for i in range(0, len(chats), OUTREACH_BATCH):
+            summary, picks = await self.find(
+                OutreachRequest(
+                    today=self.today().isoformat(), chats=chats[i : i + OUTREACH_BATCH]
+                )
+            )
+            summaries.append(summary)
+            for pick in picks:
+                chat = by_ref.get(pick["ref"])
+                if chat is not None:
+                    candidates.append(
+                        to_candidate(pick, channel=chat.channel, handle=chat.handle)
+                    )
+        found = len(candidates)
+        return {
+            "summary": (
+                f"Looked at {len(unknown)} recent chats not in your list; "
+                f"{len(chats)} mentioned work, {found} look like job-search outreach."
+            )
+            + (" " + summaries[0] if len(summaries) == 1 and summaries[0] else ""),
             "candidates": as_dicts(candidates),
         }
 

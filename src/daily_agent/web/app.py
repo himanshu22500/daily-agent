@@ -39,6 +39,7 @@ from starlette.templating import Jinja2Templates
 from ..feed.contact_import import add_people
 from ..feed.messages import (
     CHANNELS,
+    FIND_OUTREACH,
     IMPORT_CHAT,
     LIST_CHATS,
     JobQueue,
@@ -1136,10 +1137,24 @@ def create_app(
             {"job": latest, "fresh": fresh, "chats": chats[:150], "q": q},
         )
 
+    async def outreach(request: Request) -> Response:
+        """Find my outreach (#181): POST ``days`` to ask the Mac."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request)
+        days = form.get("days", "30")
+        if days not in ("14", "30", "60", "90"):
+            return PlainTextResponse("Pick 14, 30, 60 or 90 days.", status_code=400)
+        job = chat_jobs.ask(
+            FIND_OUTREACH, {"days": int(days)}, now=datetime.now(timezone.utc)
+        )
+        ask_wake.set()
+        return RedirectResponse(f"/messages/import/{job.id}", status_code=303)
+
     async def import_review(request: Request) -> Response:
         """The people Claude found in a chat: review, edit, add (POST)."""
         job = chat_jobs.get(request.path_params["job"])
-        if job is None or job.kind not in (IMPORT_CHAT, "outreach"):
+        if job is None or job.kind not in (IMPORT_CHAT, FIND_OUTREACH):
             return PlainTextResponse("No such import.", status_code=404)
         if request.method == "GET":
             return _jobs_page(
@@ -1560,6 +1575,7 @@ def create_app(
             Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/messages", messages_page),
             Route("/messages/import", import_page, methods=["GET", "POST"]),
+            Route("/messages/outreach", outreach, methods=["POST"]),
             Route("/messages/import/{job}", import_review, methods=["GET", "POST"]),
             Route("/new-count", new_count),
             Route("/version", version),

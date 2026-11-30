@@ -1584,12 +1584,14 @@ def _message_sync(settings):
 
     zone = local_zone(settings.timezone)
     from .agents.contact_extractor import extract_contacts
+    from .agents.outreach_finder import find_outreach
     from .feed.contact_import import ChatRequests
 
     sync = MessageSync(settings.db, connectors)
     sync.requests = ChatRequests(
         settings.db,
         extract=lambda request: extract_contacts(settings.ask_model, request),
+        find=lambda request: find_outreach(settings.ask_model, request),
         today=lambda: _dt.now(zone).date(),
         clock=lambda: _dt.now(zone),
     )
