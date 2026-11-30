@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     web_ask_poll_seconds: float = 15.0
     # "No reply in N days" from the message channels (#179).
     follow_up_after_days: int = 4
+    # Jobs inbox (#192): jobs Claude scores below this (0-100) are skipped;
+    # they stay visible under Skipped.
+    job_min_score: int = 60
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

@@ -109,6 +109,11 @@ messages_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(messages_app, name="messages")
+jobs_app = typer.Typer(
+    help="The jobs inbox: find jobs, score them with Claude, approve, apply.",
+    no_args_is_help=True,
+)
+app.add_typer(jobs_app, name="jobs")
 console = Console()
 
 
@@ -1553,6 +1558,7 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         assistant=_assistant_sync(settings, chosen),
         messages=_message_sync(settings),
         research=_research_sync(settings, chosen),
+        jobs=_job_sync(settings, chosen),
     )
 
 
@@ -1569,6 +1575,25 @@ def _research_sync(settings, model: str):
         settings.db,
         lambda request: research_company(model, request),
         today=lambda: _dt.now(zone).date(),
+    )
+
+
+def _job_sync(settings, model: str):
+    """The jobs inbox (#192): find jobs and score them, in the Ask loop on the
+    Mac. Sources plug in here (LinkedIn alerts, job boards: later issues)."""
+    from datetime import datetime as _dt
+
+    from .agents.job_matcher import match_job
+    from .feed.job_sync import JobSync
+    from .feed.prep_progress import local_zone
+
+    zone = local_zone(settings.timezone)
+    return JobSync(
+        settings.db,
+        sources=[],
+        score=lambda request: match_job(model, request),
+        today=lambda: _dt.now(zone).date(),
+        min_score=settings.job_min_score,
     )
 
 
@@ -1848,6 +1873,73 @@ def questions_answer(
         console.print("Telegram isn't configured, so no message was sent.")
     for error in report.errors:
         console.print(f"  [dim]{error}[/dim]", markup=False)
+
+
+@jobs_app.command("run")
+def jobs_run(
+    limit: int = typer.Option(None, help="Score at most N jobs (default 3)."),
+    model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
+    force: bool = typer.Option(False, help="Check every source, even if not due."),
+) -> None:
+    """Find jobs from the sources that are due, then score new ones now."""
+    settings = get_settings()
+    sync = _job_sync(settings, model or settings.ask_model)
+
+    async def run():
+        found = await sync.find(force=force)
+        scored = await sync.score_new(limit=limit or sync.per_run)
+        return found, scored
+
+    found, scored = asyncio.run(run())
+    console.print(
+        f"Checked {found.checked} source(s), found {found.queued} new job(s); "
+        f"scored {scored.written}"
+        + (f", {scored.failed} failed" if scored.failed else "")
+        + (f", {scored.remaining} still waiting" if scored.remaining else "")
+        + (f"; cost ${SPEND.cost_usd:.2f}" if SPEND.calls else "")
+        + "."
+    )
+    if sync.profiles.get().is_empty and sync.resumes.current() is None:
+        console.print(
+            "No job profile or resume yet, so nothing was scored: set them up "
+            "at /jobs/profile and /resume."
+        )
+    for error in found.errors + scored.errors:
+        console.print(f"  [dim]{error}[/dim]", markup=False)
+
+
+@jobs_app.command("list")
+def jobs_list(
+    state: str = typer.Option(
+        "scored", help="new, scored, approved, applied, skipped, failed or expired."
+    ),
+    limit: int = typer.Option(20, help="Show at most N jobs."),
+) -> None:
+    """Jobs in the inbox in one state (matches: best first)."""
+    from .feed.job_postings import NEW, SCORED, STATES, JobPostings
+
+    if state not in STATES:
+        console.print(
+            f"[red]Unknown state {state!r}[/red]; one of {', '.join(STATES)}."
+        )
+        raise typer.Exit(2)
+    postings = JobPostings(get_settings().db).by_state(
+        state, best_first=state in (NEW, SCORED), limit=limit
+    )
+    if not postings:
+        console.print(f"No {state} jobs.")
+    for p in postings:
+        score = f"{p.score:>3}" if p.score is not None else "  -"
+        place = f" · {p.location}" if p.location else ""
+        console.print(
+            f"{score}  {p.found_at:%Y-%m-%d}  {p.company} — {p.title}{place}  "
+            f"[{p.source_label}]  {p.id}",
+            markup=False,
+        )
+        if p.verdict:
+            console.print(f"       {p.verdict}", markup=False)
+        if p.skip_reason:
+            console.print(f"       skipped: {p.skip_reason}", markup=False)
 
 
 @app.command(name="telegram-check")

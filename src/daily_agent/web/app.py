@@ -63,6 +63,19 @@ from ..feed.job_search import (
     JobSearch,
 )
 from ..feed.instagram_posts import InstagramStore, InstagramSync, shortcode_of
+from ..feed.job_postings import (
+    APPLIED as JOB_APPLIED,
+    APPROVED as JOB_APPROVED,
+    EXPIRED as JOB_EXPIRED,
+    FAILED as JOB_FAILED,
+    NEW as JOB_NEW,
+    SCORED as JOB_SCORED,
+    SKIPPED as JOB_SKIPPED,
+    JobPostings,
+    PostingError,
+    manual_posting,
+)
+from ..feed.job_profile import JobProfile, ProfileError, answer_pairs
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
 from ..feed.prep import PrepStore, PrepSync
@@ -114,6 +127,21 @@ MAX_FORM_BODY = 8 * 1024
 MAX_CODE_BODY = MAX_CODE_CHARS * 9 + 1024
 MAX_PARALLEL_RUNS = 2
 MAX_JOB_FORM = 64 * 1024  # notes can be long
+# A pasted job description (up to 50,000 characters) or the answers bank.
+MAX_POSTING_FORM = 400 * 1024
+# The jobs inbox's tabs (#192): which posting states each one lists.
+_JOB_TABS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "matches": ("Matches", (JOB_SCORED, JOB_NEW)),
+    "approved": ("Approved", (JOB_APPROVED, JOB_FAILED)),
+    "applied": ("Applied", (JOB_APPLIED,)),
+    "skipped": ("Skipped", (JOB_SKIPPED, JOB_EXPIRED)),
+}
+
+
+def _job_tab(state: str) -> str:
+    return next(
+        (tab for tab, (_, states) in _JOB_TABS.items() if state in states), "matches"
+    )
 
 
 def _feed_url(
@@ -282,6 +310,8 @@ def create_app(
     chat_jobs = JobQueue(db_path)
     resumes = Resumes(db_path)
     research = ResearchStore(db_path)
+    postings = JobPostings(db_path)
+    job_profile = JobProfile(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -1130,6 +1160,111 @@ def create_app(
             text += f" Also: {extra}"
         return text
 
+    # --- jobs inbox (#192) ----------------------------------------------- #
+    def _jobs_inbox(request, *, error="", form=None, status=200):
+        tab = request.query_params.get("tab", "")
+        tab = tab if tab in _JOB_TABS else "matches"
+        counts = postings.counts()
+        return _jobs_page(
+            request,
+            "jobs.html",
+            {
+                "tab": tab,
+                "tabs": {
+                    name: (label, sum(counts.get(s, 0) for s in states))
+                    for name, (label, states) in _JOB_TABS.items()
+                },
+                "postings": postings.by_state(
+                    *_JOB_TABS[tab][1], best_first=tab == "matches"
+                ),
+                "profile": job_profile.get(),
+                "error": error,
+                "form": form or {},
+            },
+            status,
+        )
+
+    async def jobs_inbox(request: Request) -> Response:
+        """The jobs inbox (GET, ``?tab=``), or a job added by hand (POST)."""
+        if request.method == "GET":
+            return _jobs_inbox(request)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_POSTING_FORM)
+        try:
+            new = manual_posting(form)
+            added = await run_in_threadpool(postings.add, new)
+            found = added or await run_in_threadpool(postings.duplicate_of, new)
+        except PostingError as exc:
+            return _jobs_inbox(request, error=str(exc), form=form, status=400)
+        if added is not None:
+            ask_wake.set()  # the Mac scores it on its next pass
+        if found is None:  # added and deleted meanwhile; nothing to show
+            return RedirectResponse("/jobs", status_code=303)
+        return RedirectResponse(
+            f"/jobs?tab={_job_tab(found.state)}#job-{found.id}", status_code=303
+        )
+
+    async def job_action(request: Request) -> Response:
+        """A job's ``do=approve|skip|unskip|applied``."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        posting_id = request.path_params["id"]
+        form = await _form(request)
+        do = form.get("do", "")
+        try:
+            if do == "approve":
+                done = await run_in_threadpool(postings.approve, posting_id)
+            elif do == "skip":
+                done = await run_in_threadpool(
+                    postings.skip, posting_id, form.get("reason", "")
+                )
+            elif do == "unskip":
+                done = await run_in_threadpool(postings.unskip, posting_id)
+            elif do == "applied":
+                done = await run_in_threadpool(
+                    lambda: postings.mark_applied(posting_id, jobs, today=today())
+                )
+                return RedirectResponse(
+                    f"/jobs?tab=applied#job-{done.id}", status_code=303
+                )
+            else:
+                return PlainTextResponse("Unknown action.", status_code=400)
+        except KeyError:
+            return PlainTextResponse("No such job.", status_code=404)
+        except (PostingError, JobError) as exc:
+            return _jobs_inbox(request, error=str(exc), status=400)
+        back = _safe_next(form.get("next"))
+        if back == "/":
+            back = f"/jobs?tab={_job_tab(done.state)}#job-{done.id}"
+        return RedirectResponse(back, status_code=303)
+
+    def _profile_page(request, f: dict, *, error="", status=200):
+        return _jobs_page(
+            request,
+            "job_profile.html",
+            {
+                "f": f,
+                "answers": [*answer_pairs(f), ("", ""), ("", "")],
+                "saved": request.query_params.get("saved") == "1" and not error,
+                "error": error,
+            },
+            status,
+        )
+
+    async def job_profile_page(request: Request) -> Response:
+        """The job profile (GET), or saving it (POST)."""
+        if request.method == "GET":
+            return _profile_page(request, job_profile.get().as_form())
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_POSTING_FORM)
+        try:
+            await run_in_threadpool(job_profile.save, form)
+        except ProfileError as exc:
+            return _profile_page(request, form, error=str(exc), status=400)
+        return RedirectResponse("/jobs/profile?saved=1", status_code=303)
+
     def messages_page(request: Request) -> Response:
         """Every conversation with someone in the job search (#174)."""
         threads = mail.threads()
@@ -1669,6 +1804,9 @@ def create_app(
             Route("/assistant/{turn}/undo", assistant_undo, methods=["POST"]),
             Route("/companies", companies, methods=["GET", "POST"]),
             Route("/companies/{id}", company, methods=["GET", "POST"]),
+            Route("/jobs", jobs_inbox, methods=["GET", "POST"]),
+            Route("/jobs/profile", job_profile_page, methods=["GET", "POST"]),
+            Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/messages", messages_page),

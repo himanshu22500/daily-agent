@@ -1,7 +1,7 @@
 {#- The app shell (#168). Wide screens: the sections in a sidebar, the page in
    the middle, and the Today panel on the right (from 1280px). Phones: the
    page, with the sections as bottom tabs.
-   A page sets `section` (today, practice, companies, people, progress,
+   A page sets `section` (today, practice, jobs, companies, people, progress,
    reading), optionally `sub` (the practice track or reading view), and
    `rail = false` to leave out the Today panel. It fills `content`. -#}
 {%- set section = section or "" -%}
@@ -33,6 +33,7 @@
       <a class="side-sub{% if section == 'practice' and sub == 'resume' %} on{% endif %}" href="{{ feed_url(view='interview', track='resume') }}">Resume</a>
       <a class="side-link{% if section == 'progress' %} on{% endif %}" href="/progress">Progress</a>
       <p class="side-head">Job search</p>
+      <a class="side-link{% if section == 'jobs' %} on{% endif %}" href="/jobs">Jobs</a>
       <a class="side-link{% if section == 'companies' %} on{% endif %}" href="/companies">Companies</a>
       <a class="side-link{% if section == 'people' %} on{% endif %}" href="/people">People</a>
       <a class="side-link{% if section == 'resume' %} on{% endif %}" href="/resume">My resume</a>
@@ -56,6 +57,7 @@
   <nav class="bottom-nav" aria-label="Sections">
     <a class="bn{% if section == 'today' %} on{% endif %}" href="/"><span class="bn-icon" aria-hidden="true">◎</span>Today</a>
     <a class="bn{% if section in ('practice', 'progress') %} on{% endif %}" href="{{ feed_url(view='interview') }}"><span class="bn-icon" aria-hidden="true">✦</span>Practice</a>
+    <a class="bn{% if section == 'jobs' %} on{% endif %}" href="/jobs"><span class="bn-icon" aria-hidden="true">◇</span>Jobs</a>
     <a class="bn{% if section == 'companies' %} on{% endif %}" href="/companies"><span class="bn-icon" aria-hidden="true">▤</span>Companies</a>
     <a class="bn{% if section == 'people' %} on{% endif %}" href="/people"><span class="bn-icon" aria-hidden="true">☺</span>People</a>
     <a class="bn{% if section == 'reading' %} on{% endif %}" href="{{ feed_url(view='for-you') }}"><span class="bn-icon" aria-hidden="true">≡</span>Reading</a>
