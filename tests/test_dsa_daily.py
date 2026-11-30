@@ -20,7 +20,8 @@ from daily_agent.agents.dsa_writer import (
 )
 from daily_agent.db_copy import STORE_MODULES, store_tables
 from daily_agent.feed import dsa_daily, prep_view
-from daily_agent.feed.dsa_check import CheckResult
+from daily_agent.feed.code_practice import CodePractice, TestDraft, TestSet
+from daily_agent.feed.dsa_check import Case, CheckResult
 from daily_agent.feed.dsa_daily import (
     DAILY_SOURCE,
     DRILL_SOURCE,
@@ -211,6 +212,35 @@ async def test_the_daily_problem_goes_to_the_weakest_pattern(make):
     kicker = prep_view.kicker(card.type, key, card.tags, "Daily DSA")
     assert kicker == "DSA · Heap / priority queue"
     assert [s.title for s in split_steps(card.text)[1]] == list(DSA_STEPS)
+    # Its tests stay with it, so the reader can code it (#164).
+    tests = CodePractice(db).tests(key)
+    assert tests.entry == "top_k_skus" and len(tests.tests) == 4
+    assert tests.starter == (
+        "def top_k_skus(orders: list[int], k: int) -> list[int]:\n    pass\n"
+    )
+
+
+async def test_a_pass_gives_older_cards_a_test_set(make):
+    build, writers, _, db = make
+    old = pack_card(db, 1, "heap")
+    asked = []
+
+    async def write_test_set(request):
+        asked.append(request.title)
+        return TestDraft(
+            signature="def f(xs: list[int]) -> int:",
+            solution="def f(xs):\n    return sum(xs)\n",
+            tests=TestSet(entry="f", tests=[Case([[1, 2]], 3), Case([[]], 0)]),
+        )
+
+    sync = build(write_test_set=write_test_set, test_sets_per_run=1)
+    report = await sync.run_once()
+    assert report.test_sets == 1 and asked == ["Pack problem 1"]
+    assert CodePractice(db).tests(old).starter == (
+        "def f(xs: list[int]) -> int:\n    pass\n"
+    )
+    # The day's own problem came with its tests: nothing is left to backfill.
+    assert (await sync.run_once()).test_sets == 0 and len(asked) == 1
 
 
 async def test_with_nothing_weak_problems_go_to_the_least_covered(make):
@@ -516,8 +546,17 @@ def run_cli(monkeypatch, tmp_path):
         calls.append((model, request))
         return [fake_drill(p, n) for n, p in enumerate(request.patterns, 1)]
 
+    async def fake_test_set(model, request):
+        calls.append((model, request))
+        return TestDraft(
+            signature="def f(xs: list[int]) -> int:",
+            solution="def f(xs):\n    return sum(xs)\n",
+            tests=TestSet(entry="f", tests=[Case([[1, 2]], 3)]),
+        )
+
     monkeypatch.setattr(dsa_writer, "write_problem", fake_problem)
     monkeypatch.setattr(dsa_writer, "write_drills", fake_drills)
+    monkeypatch.setattr(dsa_writer, "write_test_set", fake_test_set)
 
     def run(*args: str):
         cli.get_settings.cache_clear()
@@ -554,3 +593,14 @@ def test_cli_write_with_no_options_writes_the_days_cards(run_cli):
     assert {model for model, _ in calls} == {"claude-code:sonnet"}
     result = run("write")
     assert "Wrote 0 problem(s) and 0 drill(s)" in result.output
+
+
+def test_cli_writes_test_sets_for_older_cards(run_cli, tmp_path):
+    run, calls = run_cli
+    pack_card(str(tmp_path / "cli.db"), 1, "heap")
+    result = run("status")
+    assert "Code it: 0 of 1 DSA problem(s) have tests to run." in result.output
+    result = run("tests", "--limit", "5")
+    assert result.exit_code == 0, result.output
+    assert "Wrote 1 test set(s)" in result.output
+    assert "Code it: 1 of 1" in run("status").output

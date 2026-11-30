@@ -1,5 +1,29 @@
 # Decisions
 
+## 2026-11-30 — Code it: DSA problem cards run your own solution (#164)
+
+DSA problem cards get a "Code it" editor: write Python, run it against the
+card's tests, see each test's input, expected value, what came back and what
+it printed.
+
+- **Where it runs:** on the feed server, in the same isolated child Python that
+  checks the writers' solutions (`feed/dsa_check.py`), at most two runs at a
+  time, 10 s each. It's the maintainer's own code over the tailnet, same-origin
+  only; the audit hook is a guard against accidents, not a sandbox.
+- **Tests:** a new `prep_code_tests` table, keyed by card. The daily DSA writer
+  now keeps the tests its solution passed. Older cards (the Blinkit pack,
+  earlier dailies) get a test set from Claude, kept only when a reference
+  solution Claude writes with it passes; a failure goes back once, then the
+  card is marked and left alone (`prep dsa tests --retry` tries again). The
+  Mac's DSA loop does one per pass (`DAILY_AGENT_PREP_CODE_TESTS_PER_RUN`, 0 =
+  off); `daily-agent prep dsa tests` does them all now.
+- **Attempts:** `prep_code_attempts` keeps the latest code and result per card,
+  so the editor reopens where you left off on any device. An unsent draft also
+  stays in the browser until a run saves it.
+- **Editor:** a plain textarea with editor keys (Tab/Shift+Tab, auto-indent,
+  Backspace removes an indent, Cmd/Ctrl+Enter runs). No CodeMirror: no build
+  step or CDN, and it works the same on the phone.
+
 ## 2026-11-25 — Interview prep first: work insights off, the app opens on Interview
 
 The maintainer reads the feed almost only for interview prep. Work insights from

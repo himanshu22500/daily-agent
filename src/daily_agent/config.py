@@ -126,6 +126,9 @@ class Settings(BaseSettings):
     prep_dsa_per_day: int = 1
     prep_drills_per_day: int = 3
     web_prep_dsa_sync: bool = True
+    # Older DSA cards given a test set (so they can be coded) per background
+    # pass; 0 turns it off, `prep dsa tests` still works (#164).
+    prep_code_tests_per_run: int = 1
 
     @property
     def db(self) -> str:

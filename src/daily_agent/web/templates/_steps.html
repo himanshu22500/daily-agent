@@ -10,6 +10,7 @@
 {% set picked = choice if drill and choice and drill.option(choice) else "" %}
 <section class="steps{% if drill %} is-drill{% endif %}" data-steps>
   {% if view.prompt %}<div class="reader-text prompt">{{ view.prompt|md }}</div>{% endif %}
+  {% if entry.type == "dsa" %}{% include "_code.html" %}{% endif %}
   {% if drill %}
   <form class="options" method="post" action="/items/{{ quote(entry.key) }}/grade?as=steps&amp;from={{ quote(close_url or '/') }}" data-grade="steps">
     {% for option in drill.options %}

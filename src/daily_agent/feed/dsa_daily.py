@@ -83,6 +83,14 @@ from ..sources.practice_pack import (
     PATTERN_STEP,
     WALKTHROUGH_STEP,
 )
+from .code_practice import (
+    CodePractice,
+    DraftWriter,
+    TestSet,
+    backfill_tests,
+    node_classes,
+    starter_code,
+)
 from .dsa_check import CheckResult, check_solution
 from .headlines import plain
 from .insights_store import InsightRow
@@ -393,6 +401,19 @@ def drill_card(drill: Drill, slot: int) -> str:
     return join_steps(prompt, [("Answer", answer), ("Why not the others", why_not)])
 
 
+def problem_tests(problem: Problem) -> TestSet:
+    """The problem's tests and starter code, for the card's editor (#164)."""
+    prelude = node_classes(problem.solution) if problem.test_adapter else ""
+    return TestSet(
+        entry=problem.entry,
+        tests=list(problem.tests),
+        kind=problem.entry_kind,
+        compare=problem.compare,
+        adapter=problem.test_adapter,
+        starter=starter_code(problem.signature, problem.entry_kind, prelude=prelude),
+    )
+
+
 def check_drill_card(text: str) -> list[str]:
     """What's wrong with a drill card's format (``[]`` when nothing is)."""
     prompt, steps = split_steps(text)
@@ -460,6 +481,7 @@ class ProblemRejected(RuntimeError):
 class DsaReport(SyncReport):
     problems: int = 0
     drills: int = 0
+    test_sets: int = 0  # test sets written for older cards (#164)
 
 
 @dataclass(frozen=True)
@@ -491,10 +513,13 @@ class DsaSync:
         clock: Callable[[], datetime] = now_utc,
         tz: tzinfo | None = None,
         rng: random.Random | None = None,
+        write_test_set: DraftWriter | None = None,
+        test_sets_per_run: int = 1,
     ) -> None:
         self.store = DsaStore(db_path)
         self.items = PrepItems(db_path)
         self.grades = GradeStore(db_path)
+        self.practice = CodePractice(db_path)
         self._engine = make_engine(str(db_path))
         self.write_problem = write_problem
         self.write_drills = write_drills
@@ -506,6 +531,9 @@ class DsaSync:
         # Days start at local midnight (this machine's zone), as in #124.
         self.tz = tz or datetime.now().astimezone().tzinfo
         self.rng = rng or random.Random()
+        # Older DSA cards get a test set, a few per pass, so they can be coded.
+        self.write_test_set = write_test_set
+        self.test_sets_per_run = max(0, test_sets_per_run)
 
     def today(self) -> str:
         return self.clock().astimezone(self.tz).date().isoformat()
@@ -592,7 +620,35 @@ class DsaSync:
         report = DsaReport()
         for job in self.store.ready(now=now, limit=limit or self.per_run):
             await self._run(job, report)
+        if self.write_test_set is not None and self.test_sets_per_run:
+            await self.backfill(limit=self.test_sets_per_run, report=report)
         report.remaining = self.store.ready_count(now=self.clock())
+        return report
+
+    async def backfill(
+        self,
+        *,
+        limit: int | None = None,
+        retry_failed: bool = False,
+        report: DsaReport | None = None,
+    ) -> DsaReport:
+        """Write test sets for up to ``limit`` DSA cards that have none (#164)."""
+        report = report or DsaReport()
+        if self.write_test_set is None:
+            return report
+        done = await backfill_tests(
+            self.practice,
+            self.write_test_set,
+            limit=limit,
+            retry_failed=retry_failed,
+            now=self.clock,
+        )
+        report.test_sets += done.written
+        report.written += done.written
+        report.failed += done.failed
+        report.errors.extend(done.errors)
+        for error in done.errors:
+            _LOG.warning("DSA test set: %s", error)
         return report
 
     async def write_now(
@@ -668,6 +724,8 @@ class DsaSync:
             tags=[pattern, *problem.also_patterns, *PROBLEM_TAGS],
         )
         self.items.put(DAILY_SOURCE, DAILY_LABEL, [item], track=DSA, now=self.clock())
+        # The tests it passed, so the reader can code it too (#164).
+        self.practice.put_tests(key, problem_tests(problem), now=self.clock())
         return [key], pattern
 
     async def _issues(self, problem: Problem, taken: set[str]) -> list[str]:

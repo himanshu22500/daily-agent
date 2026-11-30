@@ -50,7 +50,7 @@ async def test_errors_and_missing_entries_are_reported():
         "def f(xs):\n    return xs[10]\n", [Case([[1]], 1)], entry="f"
     )
     assert crash.failures == [
-        "test 1 (input [[1]]) raised IndexError: list index out of range"
+        "test 1 (input [[1]]) raised IndexError: list index out of range (line 2)"
     ]
     missing = await check_solution("def g():\n    return 1\n", [Case([], 1)], entry="f")
     assert missing.error.endswith("NameError: the solution defines no 'f'")

@@ -36,6 +36,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
 from ..feed.covers import CoverStore, cover_slug
 from ..feed.instagram_posts import InstagramStore, InstagramSync, shortcode_of
@@ -86,6 +87,9 @@ _VIEW_ALIASES = {"all": "latest"}
 MAX_SEEN_BATCH = 500
 MAX_SEEN_BODY = 64 * 1024
 MAX_FORM_BODY = 8 * 1024
+# Code sent to "Run tests" (#164), urlencoded (up to 3 bytes become 9).
+MAX_CODE_BODY = MAX_CODE_CHARS * 9 + 1024
+MAX_PARALLEL_RUNS = 2
 
 
 def _feed_url(
@@ -123,6 +127,12 @@ def _safe_next(value: str | None) -> str:
     return "/"
 
 
+def _py(value: object, limit: int = 600) -> str:
+    """A test's value as Python writes it (``None``, ``True``, ``'a'``)."""
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _same_origin(request: Request) -> bool:
     """Reject cross-site POSTs (a page elsewhere can't flip reader state)."""
     origin = request.headers.get("origin")
@@ -156,10 +166,10 @@ def _running_commit() -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-async def _form(request: Request) -> dict[str, str]:
+async def _form(request: Request, limit: int = MAX_FORM_BODY) -> dict[str, str]:
     """A small urlencoded form body (first value per field)."""
     body = await request.body()
-    if len(body) > MAX_FORM_BODY:
+    if len(body) > limit:
         return {}
     fields = parse_qs(body.decode(errors="replace"), keep_blank_values=True)
     return {name: values[0] for name, values in fields.items()}
@@ -229,6 +239,8 @@ def create_app(
     )
     ratings = Ratings(db_path)
     grades = GradeStore(db_path)
+    practice = CodePractice(db_path)
+    runs = asyncio.Semaphore(MAX_PARALLEL_RUNS)
     prefs = Preferences(db_path)
     prep_progress = PrepProgress(db_path)
     zone = local_zone(local_tz)
@@ -281,6 +293,7 @@ def create_app(
         back_in=back_in,
         tag_label=tag_label,
         reveal=reveal_label,
+        py=lambda value: _py(value),
     )
 
     def last_grade(key: str):
@@ -295,6 +308,8 @@ def create_app(
         grade_names=GRADES,
         track_names=TRACKS,
         deck_names=_DECK_NAMES,
+        code_tests_for=practice.tests,
+        code_attempt=practice.attempt,
     )
     templates.env.globals.update(
         quote=lambda s: quote(s, safe=""),
@@ -727,6 +742,50 @@ def create_app(
             {"entry": entry, "close_url": back, "graded": given, "choice": choice},
         )
 
+    async def run(request: Request) -> Response:
+        """Run the reader's code against a DSA card's tests (#164).
+
+        Body: ``code``. It runs here, in the isolated child Python that checks
+        the writers' solutions, and is kept as the card's latest attempt. A
+        fetch gets the editor back with the results; a plain form post gets
+        the reader page with them.
+        """
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        entry = feed.entry(request.path_params["key"])
+        tests = practice.tests(entry.key) if entry is not None else None
+        if tests is None:
+            return PlainTextResponse("No tests for this card.", status_code=404)
+        code = (await _form(request, MAX_CODE_BODY)).get("code", "")
+        code = code.replace("\r\n", "\n")
+        result, error = None, ""
+        try:
+            async with runs:
+                result = await run_code(tests, code)
+        except CodeError as exc:
+            error = str(exc)
+        if result is not None:
+            await run_in_threadpool(practice.save_attempt, entry.key, code, result)
+        context = {
+            "entry": entry,
+            "close_url": _safe_next(request.query_params.get("from")),
+            "code": code,
+            "run": result,
+            "run_error": error,
+            "code_open": True,
+        }
+        status = 400 if error else 200
+        if request.headers.get("x-requested-with") == "fetch":
+            return templates.TemplateResponse(
+                request, "_code.html", context, status_code=status
+            )
+        return templates.TemplateResponse(
+            request,
+            "reader_page.html",
+            {**_reader_context(request, entry), **context},
+            status_code=status,
+        )
+
     def card(request: Request) -> Response:
         """One feed card, to refresh it after acting on it in the reader."""
         entry = feed.entry(request.path_params["key"])
@@ -1062,6 +1121,7 @@ def create_app(
             Route("/prefs/prep-mode", prep_switch, methods=["POST"]),
             Route("/seen", seen, methods=["POST"]),
             Route("/items/{key:path}/grade", grade, methods=["POST"]),
+            Route("/items/{key:path}/run", run, methods=["POST"]),
             Route("/items/{key:path}/ask", ask, methods=["GET", "POST"]),
             Route("/items/{key:path}/interview", interview, methods=["POST"]),
             Route("/items/{key:path}/reasons", rate_reasons, methods=["POST"]),

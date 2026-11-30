@@ -142,7 +142,14 @@ def plain(value, depth=0):
 
 
 def failure(exc):
-    return (type(exc).__name__ + ": " + str(exc))[:300]
+    # The solution's own line the error came from, if it came from there.
+    line, tb = None, exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_filename == "solution.py":
+            line = tb.tb_lineno
+        tb = tb.tb_next
+    where = " (line %d)" % line if line and not isinstance(exc, SyntaxError) else ""
+    return (type(exc).__name__ + ": " + str(exc))[:300] + where
 
 
 def run(target, kind, args):
@@ -160,13 +167,26 @@ def main():
     watchdog(job["memory_bytes"], out)
 
     class Sink:
+        # The solution's prints: dropped, or kept per test (a reader's own
+        # code, #164), up to a limit.
+        def __init__(self, keep):
+            self.keep, self.parts, self.size = keep, [], 0
+
         def write(self, text):
+            if self.keep and self.size < self.keep:
+                self.parts.append(text[: self.keep - self.size])
+                self.size += len(self.parts[-1])
             return len(text)
 
         def flush(self):
             pass
 
-    sys.stdout = Sink()  # the solution's prints go nowhere
+        def take(self):
+            text, self.parts, self.size = "".join(self.parts), [], 0
+            return text
+
+    sink = Sink(job.get("keep_output", 0))
+    sys.stdout = sink
     guard()
     ns = {"__name__": "solution"}
     try:
@@ -175,9 +195,10 @@ def main():
         if not callable(target):
             raise NameError("the solution defines no " + repr(job["entry"]))
     except BaseException as exc:
-        out.write(MARK + json.dumps({"load_error": failure(exc)}) + "\n")
+        out.write(MARK + json.dumps({"load_error": failure(exc), "stdout": sink.take()}) + "\n")
         out.flush()
         return
+    sink.take()
     results = []
     for args in job["tests"]:
         try:
@@ -188,6 +209,9 @@ def main():
                 results.append({"got": got})
         except BaseException as exc:
             results.append({"error": failure(exc)})
+        printed = sink.take()
+        if printed:
+            results[-1]["stdout"] = printed
     out.write(MARK + json.dumps({"results": results}) + "\n")
     out.flush()
 
@@ -205,6 +229,19 @@ class Case:
     expected: object
 
 
+@dataclass(frozen=True)
+class CaseOutcome:
+    """One test's run: what it was called with, what came back (or the
+    exception), and what it printed (only kept with ``keep_output``)."""
+
+    args: list
+    expected: object
+    passed: bool
+    got: object = None
+    error: str = ""
+    stdout: str = ""
+
+
 @dataclass
 class CheckResult:
     total: int
@@ -212,6 +249,8 @@ class CheckResult:
     failures: list[str] = field(default_factory=list)
     # The whole run failed: no tests, a syntax error, a crash, a timeout.
     error: str = ""
+    cases: list[CaseOutcome] = field(default_factory=list)
+    stdout: str = ""  # printed while loading, when that failed
 
     @property
     def ok(self) -> bool:
@@ -279,8 +318,13 @@ async def check_solution(
     kind: str = FUNCTION,
     compare: str = EXACT,
     timeout: float = TIMEOUT_SECONDS,
+    keep_output: int = 0,
 ) -> CheckResult:
-    """Run ``code`` against ``cases`` in an isolated child Python."""
+    """Run ``code`` against ``cases`` in an isolated child Python.
+
+    ``keep_output``: keep up to that many characters of what the code prints
+    during each test (``CaseOutcome.stdout``); by default prints are dropped.
+    """
     result = CheckResult(total=len(cases))
     if not cases:
         result.error = "the solution came with no tests"
@@ -298,6 +342,7 @@ async def check_solution(
         "cpu_seconds": max(1, math.ceil(timeout)) + 1,
         "memory_bytes": MEMORY_BYTES,
         "max_output": MAX_OUTPUT_CHARS,
+        "keep_output": max(0, keep_output),
     }
     with tempfile.TemporaryDirectory(prefix="daily-agent-dsa-") as workdir:
         proc = await asyncio.create_subprocess_exec(
@@ -344,17 +389,32 @@ async def check_solution(
         return result
     if "load_error" in report:
         result.error = f"the solution doesn't load: {report['load_error']}"
+        result.stdout = report.get("stdout", "")
         return result
     for number, (case, outcome) in enumerate(zip(cases, report["results"]), 1):
         where = f"test {number} (input {_short(case.args)})"
+        printed = outcome.get("stdout", "")
         if "error" in outcome:
             result.failures.append(f"{where} raised {outcome['error']}")
+            result.cases.append(
+                CaseOutcome(
+                    case.args,
+                    case.expected,
+                    False,
+                    error=outcome["error"],
+                    stdout=printed,
+                )
+            )
             continue
         got = json.loads(outcome["got"])
-        if matches(got, case.expected, compare):
+        ok = matches(got, case.expected, compare)
+        if ok:
             result.passed += 1
         else:
             result.failures.append(
                 f"{where}: expected {_short(case.expected)}, got {_short(got)}"
             )
+        result.cases.append(
+            CaseOutcome(case.args, case.expected, ok, got=got, stdout=printed)
+        )
     return result

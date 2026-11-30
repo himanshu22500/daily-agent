@@ -1,0 +1,73 @@
+{# Code it (#164): write a solution to a DSA problem card and run it against
+   the card's tests on the feed server. Without JS it's a plain form post that
+   comes back to the reader with the results. Expects `entry` and `close_url`;
+   after a run, `code`, and `run` (a CheckResult) or `run_error`. #}
+{% set tests = code_tests_for(entry.key) %}
+{% if tests %}
+{% set attempt = code_attempt(entry.key) %}
+{% set ran = run if run is defined else none %}
+{% set refused = run_error if run_error is defined else "" %}
+{% set text = code if code is defined and code is not none else (attempt.code if attempt else tests.starter) %}
+<details class="code-pad" id="code" data-code data-key="{{ entry.key }}"{% if attempt %} data-ran-at="{{ attempt.ran_at.isoformat() }}"{% endif %}{% if ran or refused or (code_open is defined and code_open) %} open{% endif %}>
+  <summary>
+    <span class="code-title">Code it</span>
+    <span class="code-meta">Python · {{ tests.tests|length }} tests</span>
+    {% if attempt and attempt.total %}
+    <span class="code-chip {{ 'is-pass' if attempt.ok else 'is-fail' }}">{{ "Passed" if attempt.ok else attempt.passed ~ "/" ~ attempt.total }}</span>
+    {% endif %}
+  </summary>
+  <form method="post" action="/items/{{ quote(entry.key) }}/run?from={{ quote(close_url or '/') }}" data-code-form>
+    <textarea name="code" class="code-box" rows="14" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Your solution in Python" data-code-box>{{ text }}</textarea>
+    <template data-starter>{{ tests.starter }}</template>
+    <div class="code-bar">
+      <button type="submit" class="run-btn">Run tests</button>
+      <span class="code-hint">Tab indents · ⌘/Ctrl+Enter runs</span>
+      <button type="button" class="code-reset" data-code-reset>Reset</button>
+    </div>
+  </form>
+  <div class="run-out" data-run-out aria-live="polite">
+    {% if refused %}
+    <p class="run-summary is-fail" role="alert">{{ refused }}</p>
+    {% elif ran %}
+    {% if ran.error %}
+    <p class="run-summary is-fail" role="alert">{{ ran.error[:1]|upper }}{{ ran.error[1:] }}</p>
+    {% if ran.stdout %}<pre class="run-stdout">{{ ran.stdout }}</pre>{% endif %}
+    {% elif ran.ok %}
+    <p class="run-summary is-pass" role="status">✓ All {{ ran.total }} tests passed. Compare with the solution, then grade yourself.</p>
+    {% else %}
+    <p class="run-summary is-fail" role="status">{{ ran.passed }} of {{ ran.total }} tests passed</p>
+    {% endif %}
+    {% if ran.cases %}
+    <ol class="run-cases">
+      {% for case in ran.cases %}
+      <li>
+        <details class="run-case {{ 'is-pass' if case.passed else 'is-fail' }}"{% if not case.passed or case.stdout %} open{% endif %}>
+          <summary><span class="run-mark" aria-hidden="true">{{ "✓" if case.passed else "✕" }}</span> Test {{ loop.index }}{% if not case.passed %} <span class="dim">· {{ "raised" if case.error else "wrong answer" }}</span>{% endif %}</summary>
+          <dl>
+            <dt>{{ "Calls" if tests.kind == "class" else "Input" }}</dt>
+            <dd><code>{% if tests.kind == "class" %}{{ case.args|py }}{% else %}{% for arg in case.args %}{{ arg|py }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</code></dd>
+            <dt>Expected</dt>
+            <dd><code>{{ case.expected|py }}</code></dd>
+            {% if case.error %}
+            <dt>Error</dt>
+            <dd><code class="run-err">{{ case.error }}</code></dd>
+            {% else %}
+            <dt>Got</dt>
+            <dd><code{% if not case.passed %} class="run-err"{% endif %}>{{ case.got|py }}</code></dd>
+            {% endif %}
+            {% if case.stdout %}
+            <dt>Printed</dt>
+            <dd><pre class="run-stdout">{{ case.stdout }}</pre></dd>
+            {% endif %}
+          </dl>
+        </details>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+    {% elif attempt and attempt.total %}
+    <p class="run-last">Last run {{ attempt.ran_at|ago_long }}: {{ attempt.passed }}/{{ attempt.total }} passed{% if attempt.error %} ({{ attempt.error }}){% endif %}.</p>
+    {% endif %}
+  </div>
+</details>
+{% endif %}
