@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # account, which Business Discovery reads other accounts through.
     instagram_token: str = ""
     instagram_user_id: str = ""
+    # Gmail as a message channel (#174): `daily-agent messages connect gmail`.
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
     instagram_model: str = "claude-code:claude-opus-5-5"
     instagram_check_hours: float = 3.0
     # Concept explainers for interview prep (`daily-agent prep import`).

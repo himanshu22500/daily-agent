@@ -1,0 +1,327 @@
+"""Gmail as a message channel (#174): read conversations with the people in
+the job search, and send replies, through the Gmail API.
+
+**Connecting** (once, on the Mac: ``daily-agent messages connect gmail``):
+the reader makes a Google Cloud OAuth client of type *Desktop app* with the
+Gmail API enabled. The command opens Google's consent page, catches the code
+on a loopback address (``127.0.0.1``, PKCE), and saves the refresh token in
+``.env``. Scopes: read (``gmail.readonly``) and send (``gmail.send``); it
+never deletes or labels anything.
+
+**Reading**: for the email addresses of the people in the app (and only
+those), messages from or to them since the last sync (the first sync looks
+back 120 days). Each message's plain text is kept, without the quoted reply
+below it.
+
+**Sending**: a plain-text email, in the same Gmail thread when it's a reply
+(``In-Reply-To``/``References`` from the last message), from the connected
+account.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import re
+import secrets
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.utils import getaddresses, make_msgid
+from urllib.parse import urlencode
+
+import httpx
+
+from ..feed.messages import GMAIL, IN, OUT, Incoming, Message, Outgoing, Sent
+
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+API = "https://gmail.googleapis.com/gmail/v1/users/me"
+SCOPES = (
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
+)
+FIRST_LOOKBACK = timedelta(days=120)
+OVERLAP = timedelta(days=1)
+PER_QUERY = 50
+HANDLES_PER_QUERY = 10
+TIMEOUT = 30.0
+
+
+class GmailError(RuntimeError):
+    pass
+
+
+# --- connecting ------------------------------------------------------------------- #
+
+
+def pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    return verifier, challenge
+
+
+def consent_url(client_id: str, redirect_uri: str, challenge: str, state: str) -> str:
+    return (
+        AUTH_URL
+        + "?"
+        + urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": " ".join(SCOPES),
+                "access_type": "offline",
+                "prompt": "consent",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+            }
+        )
+    )
+
+
+def exchange_code(
+    client_id: str,
+    client_secret: str,
+    code: str,
+    *,
+    redirect_uri: str,
+    verifier: str,
+    transport: httpx.BaseTransport | None = None,
+) -> str:
+    """The refresh token for an authorization code."""
+    with httpx.Client(transport=transport, timeout=TIMEOUT) as client:
+        reply = client.post(
+            TOKEN_URL,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "code": code,
+                "code_verifier": verifier,
+                "grant_type": "authorization_code",
+                "redirect_uri": redirect_uri,
+            },
+        )
+    body = reply.json() if reply.content else {}
+    if reply.status_code != 200 or not body.get("refresh_token"):
+        raise GmailError(
+            f"Google didn't give a refresh token: {body.get('error_description') or body.get('error') or reply.status_code}"
+        )
+    return body["refresh_token"]
+
+
+# --- reading ------------------------------------------------------------------------- #
+
+_QUOTE_START = re.compile(
+    r"^(On .{5,200} wrote:|-{2,} ?Original Message ?-{2,}|From: .+@.+)$",
+    re.MULTILINE,
+)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _b64(data: str) -> str:
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode(
+        "utf-8", errors="replace"
+    )
+
+
+def body_text(payload: dict) -> str:
+    """A message's plain text (from its HTML if it has no text part)."""
+    plain, rich = [], []
+
+    def walk(part: dict) -> None:
+        mime = part.get("mimeType", "")
+        data = (part.get("body") or {}).get("data")
+        if data and mime == "text/plain":
+            plain.append(_b64(data))
+        elif data and mime == "text/html":
+            rich.append(_b64(data))
+        for child in part.get("parts") or []:
+            walk(child)
+
+    walk(payload)
+    if plain:
+        return plain[0]
+    if rich:
+        text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", rich[0])
+        return html.unescape(_TAG.sub("", text))
+    return ""
+
+
+def without_quote(text: str) -> str:
+    """The new part of a reply: up to "On … wrote:" and without "> " lines."""
+    text = text.replace("\r\n", "\n")
+    match = _QUOTE_START.search(text)
+    if match:
+        text = text[: match.start()]
+    lines = [line for line in text.split("\n") if not line.startswith(">")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _headers(payload: dict) -> dict[str, str]:
+    return {h["name"].lower(): h["value"] for h in payload.get("headers") or []}
+
+
+def parse_message(raw: dict, *, me: str, handles: set[str]) -> Incoming | None:
+    """A Gmail message as an ``Incoming`` (``None`` if it isn't with anyone in
+    ``handles``)."""
+    payload = raw.get("payload") or {}
+    head = _headers(payload)
+    sender = [a.lower() for _, a in getaddresses([head.get("from", "")])]
+    recipients = [
+        a.lower()
+        for _, a in getaddresses([head.get("to", ""), head.get("cc", "")])
+        if a
+    ]
+    outgoing = me.lower() in sender
+    if outgoing:
+        other = next((a for a in recipients if a in handles), "")
+    else:
+        other = next((a for a in sender if a in handles), "")
+    if not other:
+        return None
+    at = datetime.fromtimestamp(int(raw.get("internalDate", "0")) / 1000, timezone.utc)
+    text = without_quote(body_text(payload)) or raw.get("snippet", "")
+    return Incoming(
+        channel=GMAIL,
+        thread_external_id=raw["threadId"],
+        external_id=raw["id"],
+        handle=other,
+        direction=OUT if outgoing else IN,
+        text=html.unescape(text),
+        at=at,
+        author=head.get("from", ""),
+        subject=head.get("subject", ""),
+        ref=head.get("message-id", ""),
+    )
+
+
+class Gmail:
+    """The Gmail API for the connected account (``channel = "gmail"``)."""
+
+    channel = GMAIL
+
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        refresh_token: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock=lambda: datetime.now(timezone.utc),
+    ) -> None:
+        if not (client_id and client_secret and refresh_token):
+            raise ValueError(
+                "Gmail isn't connected: run `daily-agent messages connect gmail`"
+            )
+        self._client_id = client_id
+        self._secret = client_secret
+        self._refresh = refresh_token
+        self._transport = transport
+        self._clock = clock
+        self._token = ""
+        self._expires = datetime.min.replace(tzinfo=timezone.utc)
+        self._me = ""
+
+    async def _access(self, client: httpx.AsyncClient) -> str:
+        if self._token and self._clock() < self._expires:
+            return self._token
+        reply = await client.post(
+            TOKEN_URL,
+            data={
+                "client_id": self._client_id,
+                "client_secret": self._secret,
+                "refresh_token": self._refresh,
+                "grant_type": "refresh_token",
+            },
+        )
+        body = reply.json() if reply.content else {}
+        if reply.status_code != 200 or "access_token" not in body:
+            raise GmailError(
+                "Gmail sign-in expired; run `daily-agent messages connect gmail` "
+                f"again ({body.get('error') or reply.status_code})"
+            )
+        self._token = body["access_token"]
+        self._expires = self._clock() + timedelta(
+            seconds=int(body.get("expires_in", 3600)) - 60
+        )
+        return self._token
+
+    async def _call(self, method: str, path: str, **kwargs) -> dict:
+        async with httpx.AsyncClient(
+            transport=self._transport, timeout=TIMEOUT
+        ) as client:
+            token = await self._access(client)
+            reply = await client.request(
+                method,
+                API + path,
+                headers={"Authorization": f"Bearer {token}"},
+                **kwargs,
+            )
+        if reply.status_code >= 400:
+            detail = ""
+            try:
+                detail = reply.json().get("error", {}).get("message", "")
+            except ValueError:
+                pass
+            raise GmailError(f"Gmail said {reply.status_code}: {detail}".rstrip(": "))
+        return reply.json() if reply.content else {}
+
+    async def account(self) -> str:
+        if not self._me:
+            self._me = (await self._call("GET", "/profile"))["emailAddress"].lower()
+        return self._me
+
+    async def fetch(
+        self, handles: Sequence[str], *, since: datetime | None
+    ) -> list[Incoming]:
+        me = await self.account()
+        start = (since - OVERLAP) if since else self._clock() - FIRST_LOOKBACK
+        wanted = {h.lower() for h in handles}
+        found: list[Incoming] = []
+        ordered = sorted(wanted)
+        for i in range(0, len(ordered), HANDLES_PER_QUERY):
+            chunk = ordered[i : i + HANDLES_PER_QUERY]
+            people = " OR ".join(f"from:{h} OR to:{h}" for h in chunk)
+            query = f"({people}) after:{int(start.timestamp())}"
+            listing = await self._call(
+                "GET", "/messages", params={"q": query, "maxResults": PER_QUERY}
+            )
+            for ref in listing.get("messages") or []:
+                raw = await self._call(
+                    "GET", f"/messages/{ref['id']}", params={"format": "full"}
+                )
+                item = parse_message(raw, me=me, handles=wanted)
+                if item is not None:
+                    found.append(item)
+        return found
+
+    async def send(self, out: Outgoing, *, reply_to: Message | None) -> Sent:
+        me = await self.account()
+        mail = EmailMessage()
+        mail["From"] = me
+        mail["To"] = out.to
+        mail["Subject"] = out.subject
+        message_id = make_msgid(domain=me.split("@")[-1])
+        mail["Message-ID"] = message_id
+        if reply_to is not None and reply_to.ref:
+            mail["In-Reply-To"] = reply_to.ref
+            mail["References"] = reply_to.ref
+        mail.set_content(out.text)
+        raw = base64.urlsafe_b64encode(mail.as_bytes()).decode()
+        body: dict[str, str] = {"raw": raw}
+        if out.thread_id.startswith(f"{GMAIL}:"):
+            body["threadId"] = out.thread_id.split(":", 1)[1]
+        sent = await self._call("POST", "/messages/send", json=body)
+        return Sent(
+            thread_external_id=sent["threadId"],
+            external_id=sent["id"],
+            at=self._clock(),
+            ref=message_id,
+        )

@@ -35,6 +35,7 @@ OPS = (
     "delete_person",
     "follow_up_done",
     "snooze_follow_up",
+    "draft_message",
 )
 
 SYSTEM_PROMPT = """\
@@ -58,7 +59,7 @@ Reply with:
 Actions (every field is required; use "" for "not given"):
 - op: one of add_company, update_company, delete_company, add_round,
   update_round, delete_round, add_person, update_person, delete_person,
-  follow_up_done, snooze_follow_up.
+  follow_up_done, snooze_follow_up, draft_message.
 - target_id: the id of the existing company, round or person the op changes
   ("" for add_*).
 - company_id: for add_round and add_person, the company's id. To use a
@@ -72,6 +73,10 @@ Actions (every field is required; use "" for "not given"):
   - person: name, title, company_id, contact, notes, follow_up_on,
     follow_up_note
   - snooze_follow_up: days (1-90)
+  - draft_message (target_id = the person): channel (gmail, whatsapp or
+    linkedin; one in that person's `reach`), text, and subject for a new
+    email. The reader reviews the draft and sends it themselves; you never
+    send. Write as the reader, warm and brief, in their voice.
 
 Values:
 - stage: wishlist, applied, screening, interviewing, offer, rejected, withdrawn

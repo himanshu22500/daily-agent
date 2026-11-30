@@ -27,6 +27,7 @@ from sqlmodel import Field, SQLModel, func, select
 
 from ..agents.assistant_agent import Action, AgentReply, AgentRequest
 from ..db import create_tables, make_engine, session_scope
+from .messages import CHANNELS, DRAFT, MessageError, MessageStore
 from .job_search import (
     OUTCOMES,
     ROUND_KINDS,
@@ -260,8 +261,11 @@ def _changed(before: dict, after: dict, names: tuple[str, ...]) -> list[str]:
 class Applier:
     """Applies one reply's actions to the job search, recording each change."""
 
-    def __init__(self, jobs: JobSearch, today: date) -> None:
+    def __init__(
+        self, jobs: JobSearch, today: date, mail: MessageStore | None = None
+    ) -> None:
         self.jobs = jobs
+        self.mail = mail
         self.today = today
         self.created: dict[int, str] = {}  # action index -> new company id
         self.changes: list[Change] = []
@@ -271,8 +275,12 @@ class Applier:
         for index, action in enumerate(actions):
             try:
                 self._one(index, action)
-            except (JobError, KeyError, ValueError) as exc:
-                reason = str(exc) if isinstance(exc, JobError) else "not found"
+            except (JobError, MessageError, KeyError, ValueError) as exc:
+                reason = (
+                    str(exc)
+                    if isinstance(exc, (JobError, MessageError))
+                    else "not found"
+                )
                 self.problems.append(f"{action.op.replace('_', ' ')}: {reason}")
 
     def _company_ref(self, value: str) -> str:
@@ -389,6 +397,26 @@ class Applier:
             self.changes.append(
                 Change(kind, a.target_id, f"Deleted {kind} {name}", snap, deleted=True)
             )
+        elif a.op == "draft_message":
+            person = jobs.person(a.target_id)
+            if person is None or self.mail is None:
+                raise KeyError(a.target_id)
+            channel = a.fields.get("channel", "")
+            draft = self.mail.queue(
+                person.id,
+                channel,
+                a.fields.get("text", ""),
+                subject=a.fields.get("subject", ""),
+                now=datetime.now().astimezone(),
+                state=DRAFT,
+            )
+            self.changes.append(
+                Change(
+                    "draft",
+                    draft.id,
+                    f"Drafted {CHANNELS.get(channel, channel)} to {person.name} (review and send on their page)",
+                )
+            )
         elif a.op in ("follow_up_done", "snooze_follow_up"):
             before = jobs.person(a.target_id)
             if before is None:
@@ -412,7 +440,13 @@ class Applier:
         return f", follow up {person.follow_up_on}" if person.follow_up_on else ""
 
 
-def undo(store: AssistantStore, jobs: JobSearch, turn_id: str, index: int) -> Change:
+def undo(
+    store: AssistantStore,
+    jobs: JobSearch,
+    turn_id: str,
+    index: int,
+    mail: MessageStore | None = None,
+) -> Change:
     """Undo one change of a turn."""
     turn = store.get(turn_id)
     if turn is None or not 0 <= index < len(turn.changes):
@@ -420,7 +454,10 @@ def undo(store: AssistantStore, jobs: JobSearch, turn_id: str, index: int) -> Ch
     change = turn.changes[index]
     if change.undone:
         return change
-    if change.before is None:
+    if change.kind == "draft":
+        if mail is not None:
+            mail.discard(change.id)
+    elif change.before is None:
         jobs.remove(change.kind, change.id)
     else:
         jobs.restore(change.kind, change.before)
@@ -432,8 +469,8 @@ def undo(store: AssistantStore, jobs: JobSearch, turn_id: str, index: int) -> Ch
 # --- the Mac's side ----------------------------------------------------------------- #
 
 
-def job_state(jobs: JobSearch) -> dict:
-    """The whole job search as Claude sees it."""
+def job_state(jobs: JobSearch, mail: MessageStore | None = None) -> dict:
+    """The whole job search as Claude sees it (with each person's channels)."""
     people = jobs.people()
     return {
         "companies": [
@@ -446,7 +483,13 @@ def job_state(jobs: JobSearch) -> dict:
             }
             for c in jobs.companies()
         ],
-        "people": [{k: v for k, v in asdict(p).items() if v} for p in people],
+        "people": [
+            {
+                **{k: v for k, v in asdict(p).items() if v},
+                **({"reach": sorted(mail.handles(p.id))} if mail is not None else {}),
+            }
+            for p in people
+        ],
         "vocabulary": {
             "stages": list(STAGES),
             "round_kinds": list(ROUND_KINDS),
@@ -470,6 +513,7 @@ class AssistantSync:
     ) -> None:
         self.store = AssistantStore(db_path)
         self.jobs = JobSearch(db_path)
+        self.mail = MessageStore(db_path)
         self.agent = agent
         self.today = today
         self.per_run = max(1, per_run)
@@ -491,7 +535,7 @@ class AssistantSync:
         request = AgentRequest(
             message=row.text,
             today=self.today().isoformat(),
-            state=job_state(self.jobs),
+            state=job_state(self.jobs, self.mail),
             conversation=[(t.text, t.reply) for t in earlier[-HISTORY:]],
         )
         try:
@@ -503,7 +547,7 @@ class AssistantSync:
             report.errors.append(f"assistant: {error}")
             _LOG.warning("Assistant turn %s: %s", row.id, error)
             return
-        applier = Applier(self.jobs, self.today())
+        applier = Applier(self.jobs, self.today(), self.mail)
         applier.apply(answer.actions)
         reply = answer.reply
         if applier.problems:
