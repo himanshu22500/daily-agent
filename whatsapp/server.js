@@ -1,0 +1,170 @@
+'use strict';
+// WhatsApp Web for daily-agent's message hub (#174).
+//
+// A small daemon on the Mac that keeps one WhatsApp Web session (a linked
+// device) open and serves it to daily-agent on 127.0.0.1 only:
+//
+//   GET  /status                      -> { ready, me }
+//   POST /fetch { numbers, since, limit } -> { messages: [...] }
+//   POST /send  { to, text }          -> { id, chat, timestamp }
+//
+// Every request needs `Authorization: Bearer <DAILY_AGENT_WHATSAPP_TOKEN>`,
+// so another program on the Mac can't send as you. Only chats with the
+// numbers daily-agent asks about are read.
+//
+//   node server.js --login   show the QR code, wait for the scan, then exit
+//   node server.js           run the daemon (launchd keeps it up)
+//
+// The session is kept in ~/.local/state/daily-agent/whatsapp (LocalAuth), so
+// the QR code is scanned once.
+
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+
+const LOGIN = process.argv.includes('--login');
+const PORT = Number(process.env.DAILY_AGENT_WHATSAPP_PORT || 8790);
+const TOKEN = process.env.DAILY_AGENT_WHATSAPP_TOKEN || '';
+const DATA = process.env.DAILY_AGENT_WHATSAPP_DATA ||
+  path.join(os.homedir(), '.local', 'state', 'daily-agent', 'whatsapp');
+const MAX_BODY = 64 * 1024;
+const ACK_WAIT_MS = 20000;
+
+if (!LOGIN && !TOKEN) {
+  console.error('Set DAILY_AGENT_WHATSAPP_TOKEN (daily-agent messages connect whatsapp does).');
+  process.exit(1);
+}
+
+const stamp = () => `[${new Date().toISOString()}]`;
+const client = new Client({
+  authStrategy: new LocalAuth({ dataPath: DATA }),
+  puppeteer: { headless: true, args: ['--no-sandbox'] },
+});
+let ready = false;
+let me = '';
+
+client.on('qr', (qr) => {
+  if (LOGIN) {
+    console.log('Scan this with WhatsApp → Settings → Linked devices → Link a device:');
+    qrcode.generate(qr, { small: true });
+  } else {
+    console.error(stamp(), 'Not logged in: run `daily-agent messages connect whatsapp`.');
+  }
+});
+client.on('ready', () => {
+  ready = true;
+  me = (client.info && client.info.wid && client.info.wid.user) || '';
+  console.log(stamp(), `WhatsApp ready as ${me}`);
+  if (LOGIN) {
+    // Give the session a moment to be written, then stop.
+    setTimeout(() => client.destroy().then(() => process.exit(0)), 3000);
+  }
+});
+client.on('disconnected', (reason) => {
+  ready = false;
+  console.error(stamp(), 'Disconnected:', reason);
+  process.exit(2); // launchd starts it again
+});
+
+const chatId = (number) => `${String(number).replace(/\D/g, '')}@c.us`;
+
+async function fetchMessages({ numbers = [], since = 0, limit = 50 }) {
+  const out = [];
+  for (const number of numbers) {
+    let chat;
+    try {
+      chat = await client.getChatById(chatId(number));
+    } catch {
+      continue; // no chat with this number
+    }
+    const messages = await chat.fetchMessages({ limit: Math.min(Number(limit) || 50, 200) });
+    for (const m of messages) {
+      if (since && m.timestamp * 1000 < since) continue;
+      if (!m.body) continue; // media without a caption, calls, etc.
+      out.push({
+        id: m.id._serialized,
+        chat: String(number).replace(/\D/g, ''),
+        fromMe: m.fromMe,
+        body: m.body,
+        timestamp: m.timestamp,
+      });
+    }
+  }
+  return { messages: out };
+}
+
+// sendMessage resolves once the message is queued locally; wait until
+// WhatsApp's servers have it (ack >= 1) so a reply is never lost.
+function waitForAck(msg) {
+  return new Promise((resolve) => {
+    const id = msg.id._serialized;
+    let best = msg.ack || 0;
+    const onAck = (m, ack) => {
+      if (m.id._serialized !== id) return;
+      best = Math.max(best, ack);
+      if (best >= 1) finish();
+    };
+    const timer = setTimeout(finish, ACK_WAIT_MS);
+    function finish() {
+      clearTimeout(timer);
+      client.removeListener('message_ack', onAck);
+      resolve(best);
+    }
+    client.on('message_ack', onAck);
+    if (best >= 1) finish();
+  });
+}
+
+async function send({ to, text }) {
+  if (!to || !text) throw new Error('need to and text');
+  const msg = await client.sendMessage(chatId(to), String(text));
+  const ack = await waitForAck(msg);
+  if (ack < 1) throw new Error('WhatsApp did not accept the message (no server ack)');
+  return { id: msg.id._serialized, chat: String(to).replace(/\D/g, ''), timestamp: msg.timestamp };
+}
+
+function reply(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) reject(new Error('too large'));
+      else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+}
+
+if (!LOGIN) {
+  http
+    .createServer(async (req, res) => {
+      if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(res, 401, { error: 'unauthorized' });
+      try {
+        if (req.method === 'GET' && req.url === '/status') return reply(res, 200, { ready, me });
+        if (!ready) return reply(res, 503, { error: 'WhatsApp is still starting or logged out' });
+        if (req.method === 'POST' && req.url === '/fetch') return reply(res, 200, await fetchMessages(await readJson(req)));
+        if (req.method === 'POST' && req.url === '/send') return reply(res, 200, await send(await readJson(req)));
+        return reply(res, 404, { error: 'not found' });
+      } catch (e) {
+        console.error(stamp(), req.url, e && e.message);
+        return reply(res, 500, { error: String((e && e.message) || e) });
+      }
+    })
+    .listen(PORT, '127.0.0.1', () => console.log(stamp(), `listening on 127.0.0.1:${PORT}`));
+}
+
+client.initialize();
