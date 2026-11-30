@@ -1,5 +1,11 @@
-{# The page shell for the job-search pages (#167): head, the top bar with
-   the sections, then the page's own `main` block. #}
+{#- The app shell (#168). Wide screens: the sections in a sidebar, the page in
+   the middle, and the Today panel on the right (from 1280px). Phones: the
+   page, with the sections as bottom tabs.
+   A page sets `section` (today, practice, companies, people, progress,
+   reading), optionally `sub` (the practice track or reading view), and
+   `rail = false` to leave out the Today panel. It fills `content`. -#}
+{%- set section = section or "" -%}
+{%- set sub = sub or "" -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -7,23 +13,50 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Prep">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
-  <title>{% block title %}{% endblock %} · Insights</title>
+  <title>{% block title %}{% endblock %} · Prep</title>
 </head>
-<body>
-  <header class="top">
-    <div class="bar">
-      <a class="brand" href="/">Insights</a>
-      <a class="bar-link" href="{{ feed_url(view='interview') }}">Interview</a>
-      <a class="bar-link{% if section == 'companies' %} on{% endif %}" href="/companies">Companies</a>
-      <a class="bar-link{% if section == 'people' %} on{% endif %}" href="/people">People</a>
-    </div>
-  </header>
-  <main class="jobs">
-    {% block main %}{% endblock %}
-  </main>
+<body class="shell{% if rail is defined and not rail %} no-rail{% endif %} {% block body_class %}{% endblock %}">
+  <aside class="side" aria-label="Sections">
+    <a class="side-brand" href="/"><span class="side-logo" aria-hidden="true">✦</span>Prep</a>
+    <nav class="side-nav">
+      <a class="side-link{% if section == 'today' %} on{% endif %}" href="/">Today</a>
+      <a class="side-link{% if section == 'practice' and not sub %} on{% endif %}" href="{{ feed_url(view='interview') }}">Practice</a>
+      <a class="side-sub{% if section == 'practice' and sub == 'dsa' %} on{% endif %}" href="{{ feed_url(view='interview', track='dsa') }}">DSA</a>
+      <a class="side-sub{% if section == 'practice' and sub == 'design' %} on{% endif %}" href="{{ feed_url(view='interview', track='design') }}">System design</a>
+      <a class="side-sub{% if section == 'practice' and sub == 'resume' %} on{% endif %}" href="{{ feed_url(view='interview', track='resume') }}">Resume</a>
+      <a class="side-link{% if section == 'progress' %} on{% endif %}" href="/progress">Progress</a>
+      <p class="side-head">Job search</p>
+      <a class="side-link{% if section == 'companies' %} on{% endif %}" href="/companies">Companies</a>
+      <a class="side-link{% if section == 'people' %} on{% endif %}" href="/people">People</a>
+      <p class="side-head">Reading</p>
+      <a class="side-sub{% if section == 'reading' and sub == 'for-you' %} on{% endif %}" href="{{ feed_url(view='for-you') }}">For you</a>
+      <a class="side-sub{% if section == 'reading' and sub == 'latest' %} on{% endif %}" href="{{ feed_url(view='latest') }}">Latest</a>
+      <a class="side-sub{% if section == 'reading' and sub == 'saved' %} on{% endif %}" href="{{ feed_url(view='saved') }}">Saved</a>
+      <a class="side-sub{% if section == 'reading' and sub == 'hidden' %} on{% endif %}" href="{{ feed_url(view='hidden') }}">Hidden</a>
+      <a class="side-sub{% if section == 'reading' and sub == 'sources' %} on{% endif %}" href="/sources">Sources</a>
+    </nav>
+  </aside>
+  <div class="shell-main">
+    {% block content %}{% endblock %}
+  </div>
+  {% if rail is not defined or rail %}
+  <aside class="rail" aria-label="Today">{% include "_today_panel.html" %}</aside>
+  {% endif %}
+  <nav class="bottom-nav" aria-label="Sections">
+    <a class="bn{% if section == 'today' %} on{% endif %}" href="/"><span class="bn-icon" aria-hidden="true">◎</span>Today</a>
+    <a class="bn{% if section in ('practice', 'progress') %} on{% endif %}" href="{{ feed_url(view='interview') }}"><span class="bn-icon" aria-hidden="true">✦</span>Practice</a>
+    <a class="bn{% if section == 'companies' %} on{% endif %}" href="/companies"><span class="bn-icon" aria-hidden="true">▤</span>Companies</a>
+    <a class="bn{% if section == 'people' %} on{% endif %}" href="/people"><span class="bn-icon" aria-hidden="true">☺</span>People</a>
+    <a class="bn{% if section == 'reading' %} on{% endif %}" href="{{ feed_url(view='for-you') }}"><span class="bn-icon" aria-hidden="true">≡</span>Reading</a>
+  </nav>
+  <div class="overlay" id="reader-overlay" hidden></div>
+  <div class="toast" id="toast" hidden></div>
+  <script src="/static/app.js?v={{ asset_version }}" defer></script>
 </body>
 </html>

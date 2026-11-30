@@ -325,7 +325,7 @@ def _switch(body: str) -> str:
 
 
 def test_the_switch_is_on_by_default_and_only_on_for_you(client):
-    page = client.get("/").text
+    page = client.get("/?view=for-you").text
     switch = _switch(page)
     assert 'role="switch" aria-checked="true"' in switch
     assert 'name="on" value="0"' in switch and "Prep mode" in switch
@@ -334,7 +334,7 @@ def test_the_switch_is_on_by_default_and_only_on_for_you(client):
 
 
 def test_for_you_with_prep_mode_on(client, db):
-    keys, whole = _whole(client, client.get("/").text)
+    keys, whole = _whole(client, client.get("/?view=for-you").text)
     assert len(keys) == len(set(keys)) == 18  # 6 stories + 12 prep: all fit
     assert _pattern_of(keys) == "WP" * 6 + "P" * 6
     # Prep cards are the Interview tab's cards: the answer stays hidden.
@@ -348,7 +348,7 @@ def test_for_you_with_prep_mode_on(client, db):
 
 
 def test_load_more_and_an_expired_edition_keep_the_mix(client):
-    first = client.get("/").text
+    first = client.get("/?view=for-you").text
     gone = client.get("/?session=gone&offset=4&partial=1")
     assert gone.status_code == 410 and "expired" in gone.text
     rebuilt, _ = _whole(client, client.get("/?session=gone").text)
@@ -358,10 +358,10 @@ def test_load_more_and_an_expired_edition_keep_the_mix(client):
 
 
 def test_the_end_of_the_mix_names_the_next_revisit(client, db):
-    page = client.get("/").text
+    page = client.get("/?view=for-you").text
     keys, _ = _whole(client, page)
     client.post("/seen", json={"session": "s", "keys": keys[:-1]}, headers=FETCH)
-    last = client.get("/").text
+    last = client.get("/?view=for-you").text
     assert _keys(last) == keys[-1:]
     assert "That's the end of this mix." in last
     assert "The next card comes back in" in last
@@ -369,7 +369,7 @@ def test_the_end_of_the_mix_names_the_next_revisit(client, db):
 
 def test_turning_it_off_restores_todays_for_you(client, db, monkeypatch):
     res = client.post("/prefs/prep-mode", data={"on": "0"}, follow_redirects=False)
-    assert res.status_code == 303 and res.headers["location"] == "/"
+    assert res.status_code == 303 and res.headers["location"] == "/?view=for-you"
     assert Preferences(db).prep_mode() is False
 
     asked = []
@@ -380,7 +380,7 @@ def test_turning_it_off_restores_todays_for_you(client, db, monkeypatch):
         return real(self, **kwargs)
 
     monkeypatch.setattr(WebFeed, "new_edition", spy)
-    page = client.get("/").text
+    page = client.get("/?view=for-you").text
     assert asked == [{"type": None, "prep_mix": 0.0}]  # today's call
     assert 'aria-checked="false"' in _switch(page)
     assert 'name="on" value="1"' in _switch(page)
@@ -389,7 +389,10 @@ def test_turning_it_off_restores_todays_for_you(client, db, monkeypatch):
     assert "You're all caught up." in last and "end of this mix" not in last
 
     client.post("/prefs/prep-mode", data={"on": "1"})
-    assert any(k.startswith("prep:") for k in _whole(client, client.get("/").text)[0])
+    assert any(
+        k.startswith("prep:")
+        for k in _whole(client, client.get("/?view=for-you").text)[0]
+    )
 
 
 def test_the_switch_refuses_cross_site_and_bad_values(client, db):
@@ -405,7 +408,7 @@ def test_a_thumbs_down_leaves_the_mix(client, db):
     assert client.post(f"/items/{card}/down", headers=FETCH).status_code == 200
     story = "insight:w5"
     assert client.post(f"/items/{story}/down", headers=FETCH).status_code == 200
-    keys, _ = _whole(client, client.get("/").text)
+    keys, _ = _whole(client, client.get("/?view=for-you").text)
     assert card not in keys and story not in keys and len(keys) == 16
 
 
@@ -422,6 +425,6 @@ def test_a_type_chip_shows_just_that_type(db):
 def test_a_zero_mix_hides_the_switch(db):
     _seed(db, work=3, prep=3)
     client = TestClient(create_app(db, prep_mix=0.0))
-    page = client.get("/").text
+    page = client.get("/?view=for-you").text
     assert "prep-switch" not in page
     assert all(k.startswith("insight:") for k in _keys(page))

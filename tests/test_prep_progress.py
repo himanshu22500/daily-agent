@@ -179,7 +179,7 @@ def test_the_progress_page(tmp_path):
     page = client.get("/progress")
     assert page.status_code == 200
     html = page.text
-    assert "<title>Progress · Insights</title>" in html
+    assert "<title>Progress · Prep</title>" in html
     assert "days to go" in html and f"{date(2099, 1, 1):%a} 1 Jan" in html
     assert 'href="/?view=interview&amp;track=dsa&amp;tag=dp"' in html
     assert 'href="/?view=interview&amp;track=design&amp;tag=caching"' in html
@@ -204,4 +204,4 @@ def test_an_empty_progress_page(tmp_path):
 def test_the_interview_tab_links_to_progress(tmp_path):
     client = TestClient(create_app(tmp_path / "w.db"))
     assert 'href="/progress">Progress</a>' in client.get("/?view=interview").text
-    assert 'href="/progress"' not in client.get("/").text
+    assert 'class="bar-link" href="/progress"' not in client.get("/?view=for-you").text

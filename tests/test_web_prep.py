@@ -118,15 +118,15 @@ def mixed(db, tmp_path) -> TestClient:
 async def test_prep_lives_only_in_the_interview_tab(mixed, db):
     await PrepSync(db, _writer).run_once()  # the explainers, too
     mixed.post("/prefs/prep-mode", data={"on": "0"})  # For you without prep (#132)
-    for url in ("/", "/?view=latest"):
+    for url in ("/?view=for-you", "/?view=latest"):
         page = mixed.get(url).text
         assert _keys(page) == ["insight:uv-sync"]
         assert ">Interview</a>" not in page.split('class="chips"')[1]  # no type chip
         assert ">Concept</a>" not in page
-    assert ">1 unseen<" in mixed.get("/").text  # prep isn't counted
+    assert ">1 unseen<" in mixed.get("/?view=for-you").text  # prep isn't counted
     assert mixed.get("/new-count?since=2000-01-01T00:00:00").json() == {"count": 1}
     # The tab itself, next to the others.
-    assert '<a class="tab" href="/?view=interview">Interview</a>' in mixed.get("/").text
+    assert 'href="/?view=interview">Practice</a>' in mixed.get("/?view=for-you").text
     # Old links to the Interview chip land on the tab.
     moved = mixed.get("/?view=latest&type=interview", follow_redirects=False)
     assert moved.status_code == 303 and moved.headers["location"] == "/?view=interview"

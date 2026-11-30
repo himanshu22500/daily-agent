@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "daily-agent insights",
-  "short_name": "Insights",
+  "name": "Interview Prep",
+  "short_name": "Prep",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -2,7 +2,8 @@
 {% from "_job_forms.html" import company_fields, round_fields, follow_up %}
 {% set section = "companies" %}
 {% block title %}{{ c.name }}{% endblock %}
-{% block main %}
+{% block content %}
+<main class="jobs">
 <p class="crumb"><a href="/companies">← Companies</a></p>
 <div class="jobs-head">
   <h1>{{ c.name }}{% if c.role %} <span class="co-role">· {{ c.role }}</span>{% endif %}</h1>
@@ -99,4 +100,5 @@
     </form>
   </details>
 </section>
+</main>
 {% endblock %}

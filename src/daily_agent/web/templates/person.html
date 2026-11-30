@@ -2,7 +2,8 @@
 {% from "_job_forms.html" import person_fields, follow_up %}
 {% set section = "people" %}
 {% block title %}{{ p.name }}{% endblock %}
-{% block main %}
+{% block content %}
+<main class="jobs">
 {% set co = company_of(p.company_id) if p.company_id else none %}
 <p class="crumb"><a href="/people">← People</a></p>
 <div class="jobs-head">
@@ -28,4 +29,5 @@
     </form>
   </details>
 </section>
+</main>
 {% endblock %}

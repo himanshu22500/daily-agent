@@ -399,6 +399,8 @@
       const box = pad.querySelector("[data-code-box]");
       if (!box || pad.dataset.ready) return;
       pad.dataset.ready = "1";
+      // Side by side with the problem on a wide screen: open from the start.
+      if (pad.closest(".dsa-code") && matchMedia("(min-width: 1100px)").matches) pad.open = true;
       let draft = null;
       try {
         draft = JSON.parse(localStorage.getItem(draftKey(pad)) || "null");

@@ -38,6 +38,7 @@ from starlette.templating import Jinja2Templates
 
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
+from ..feed.today import build_today
 from ..feed.covers import CoverStore, cover_slug
 from ..feed.job_search import (
     OUTCOMES,
@@ -103,9 +104,10 @@ MAX_JOB_FORM = 64 * 1024  # notes can be long
 def _feed_url(
     view: str = "", type: str = "", q: str = "", *, home: str = FOR_YOU, **extra: str
 ) -> str:
-    """A feed link. The ``home`` tab (#162) is the one without a ``view``."""
+    """A feed link. Bare ``/`` is the Today page (#168), so a feed link always
+    names its view; ``home`` (#162) is the view when none is given."""
     view = view or home
-    params = {"view": "" if view == home else view, "type": type, "q": q, **extra}
+    params = {"view": view, "type": type, "q": q, **extra}
     query = urlencode({k: v for k, v in params.items() if v})
     return "/?" + query if query else "/"
 
@@ -492,8 +494,25 @@ def create_app(
             "point": point,
         }
 
+    def today_summary():
+        return build_today(
+            today(),
+            jobs=jobs,
+            feed=feed,
+            practice=practice,
+            interview_on=interview_on,
+        )
+
+    templates.env.globals.update(today_summary=today_summary)
+
+    def today_page(request: Request) -> Response:
+        """Today (#168): what's due across the job search and practice."""
+        return templates.TemplateResponse(request, "today.html", {})
+
     def index(request: Request) -> Response:
         params = request.query_params
+        if not params:
+            return today_page(request)
         view = params.get("view") or home
         view = _VIEW_ALIASES.get(view, view)
         if view not in VIEWS:
@@ -1319,6 +1338,7 @@ def create_app(
             Route("/sources", sources, methods=["GET", "POST"]),
             Route("/sources/unfollow", unfollow, methods=["POST"]),
             Route("/progress", progress),
+            Route("/today", today_page),
             Route("/companies", companies, methods=["GET", "POST"]),
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/people", people, methods=["GET", "POST"]),

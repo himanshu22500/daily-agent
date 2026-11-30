@@ -1,0 +1,97 @@
+"""Today: what to do now across the job search and practice (#168).
+
+One summary feeds the Today page (the app's home) and the Today panel beside
+every page on a wide screen:
+
+- interview rounds coming up (the next 14 days), soonest first;
+- people to follow up with (due today or overdue) and companies whose next
+  step is due;
+- practice: today's DSA problem (and whether its code passes), today's system
+  design card, and how many cards per track are waiting;
+- the pipeline at a glance (companies per live stage) and the days left to
+  the interview date, when one is set.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+from .code_practice import Attempt, CodePractice
+from .design_daily import SOURCE_ID as DESIGN_SOURCE
+from .dsa_daily import DAILY_SOURCE as DSA_SOURCE
+from .job_search import ACTIVE, STAGES, Company, JobSearch, Person, RoundAhead
+from .web_feed import WebFeed
+
+
+ROUNDS_AHEAD_DAYS = 14
+
+
+@dataclass(frozen=True)
+class PracticeCard:
+    key: str
+    title: str
+    attempt: Attempt | None = None
+
+
+@dataclass
+class TodaySummary:
+    today: date
+    rounds: list[RoundAhead] = field(default_factory=list)
+    follow_ups: list[Person] = field(default_factory=list)
+    next_steps: list[Company] = field(default_factory=list)
+    dsa: PracticeCard | None = None
+    design: PracticeCard | None = None
+    due: dict[str, int] = field(default_factory=dict)  # track -> cards waiting
+    pipeline: list[tuple[str, str, int]] = field(default_factory=list)
+    days_left: int | None = None  # to the interview date
+
+    @property
+    def to_do(self) -> int:
+        """Things needing the reader today: follow-ups and next steps due,
+        plus rounds today."""
+        rounds_today = sum(
+            1 for r in self.rounds if r.round.day == self.today.isoformat()
+        )
+        return len(self.follow_ups) + len(self.next_steps) + rounds_today
+
+    @property
+    def cards_due(self) -> int:
+        return sum(self.due.values())
+
+
+def build_today(
+    today: date,
+    *,
+    jobs: JobSearch,
+    feed: WebFeed,
+    practice: CodePractice,
+    interview_on: date | None = None,
+) -> TodaySummary:
+    companies = jobs.companies()
+    summary = TodaySummary(
+        today=today,
+        rounds=jobs.rounds_ahead(today, days=ROUNDS_AHEAD_DAYS),
+        follow_ups=jobs.follow_ups_due(today),
+        next_steps=[
+            c
+            for c in companies
+            if c.active and c.next_on and c.next_on <= today.isoformat()
+        ],
+        due=feed.prep_due(),
+        pipeline=[
+            (stage, STAGES[stage], n)
+            for stage in ACTIVE
+            if (n := sum(1 for c in companies if c.stage == stage))
+        ],
+        days_left=(interview_on - today).days
+        if interview_on and interview_on >= today
+        else None,
+    )
+    latest = feed.latest_prep(DSA_SOURCE)
+    if latest:
+        summary.dsa = PracticeCard(*latest, attempt=practice.attempt(latest[0]))
+    latest = feed.latest_prep(DESIGN_SOURCE)
+    if latest:
+        summary.design = PracticeCard(*latest)
+    return summary

@@ -1,41 +1,33 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Insights">
-  <link rel="manifest" href="/static/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
-  <title>{% if unseen %}({{ unseen }}) {% endif %}Insights</title>
-</head>
-<body>
+{% extends "layout.html" %}
+{# Practice (the Interview deck) and Reading (For you, Latest, Saved, Hidden)
+   in the app shell (#168). #}
+{% set practicing = filters.view == "interview" %}
+{% set section = "practice" if practicing else "reading" %}
+{% set sub = (filters.track or "") if practicing else filters.view %}
+{% block title %}{% if unseen and not practicing %}({{ unseen }}) {% endif %}{{ "Practice" if practicing else "Reading" }}{% endblock %}
+{% block content %}
   <header class="top">
     <div class="bar">
-      <a class="brand" href="/">Insights</a>
-      {% if unseen %}<span class="unseen">{{ unseen }} unseen</span>{% endif %}
-      {% if filters.view == "interview" %}<a class="bar-link" href="/progress">Progress</a>{% endif %}
-      <a class="bar-link" href="/companies">Companies</a>
-      <a class="bar-link" href="/people">People</a>
-      <a class="bar-link" href="/sources">Sources</a>
+      <h1 class="page-title">{{ "Practice" if practicing else "Reading" }}{% if practicing and filters.track %} <span class="dim">· {{ track_names[filters.track] }}</span>{% endif %}</h1>
+      {% if unseen and not practicing %}<span class="unseen">{{ unseen }} unseen</span>{% endif %}
+      {% if practicing %}<a class="bar-link" href="/progress">Progress</a>{% else %}<a class="bar-link" href="/sources">Sources</a>{% endif %}
     </div>
+    {% if not practicing %}
     <form class="search" action="/" method="get" role="search">
       <input type="hidden" name="view" value="latest">
-      <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search insights" aria-label="Search insights">
+      <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search" aria-label="Search">
     </form>
+    {% endif %}
   </header>
   <nav class="sticky" aria-label="Feed">
+    {% if not practicing %}
     <div class="tabs">
       <a class="tab{% if filters.view == 'for-you' %} on{% endif %}" href="{{ feed_url(view='for-you') }}">For you</a>
       <a class="tab{% if filters.view == 'latest' %} on{% endif %}" href="{{ feed_url(view='latest') }}">Latest</a>
-      <a class="tab{% if filters.view == 'interview' %} on{% endif %}" href="{{ feed_url(view='interview') }}">Interview</a>
       <a class="tab{% if filters.view == 'saved' %} on{% endif %}" href="{{ feed_url(view='saved') }}">Saved</a>
       <a class="tab{% if filters.view == 'hidden' %} on{% endif %}" href="{{ feed_url(view='hidden') }}">Hidden</a>
     </div>
+    {% endif %}
     {% if filters.view in ("for-you", "latest") %}
     <div class="chip-bar">
       {% if filters.view == "for-you" and prep_toggle %}
@@ -82,8 +74,4 @@
   <main class="feed" id="feed" data-session="{{ session_id }}" data-opened="{{ opened_at }}" data-view="{{ filters.view }}" data-next="{{ next_url }}">
     {% include "_cards.html" %}
   </main>
-  <div class="overlay" id="reader-overlay" hidden></div>
-  <div class="toast" id="toast" hidden></div>
-  <script src="/static/app.js?v={{ asset_version }}" defer></script>
-</body>
-</html>
+{% endblock %}

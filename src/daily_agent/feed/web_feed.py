@@ -58,7 +58,15 @@ from .insights_store import (
 from .instagram_posts import InstagramStore, shortcode_of
 from .projects import session_projects
 from .prep import PrepStore, level_label, source_of
-from .prep_tracks import CARD_TYPE, PREP_TYPES, TRACKS, PrepItems, track_of, types_for
+from .prep_tracks import (
+    CARD_TYPE,
+    PREP_TYPES,
+    TRACKS,
+    PrepItems,
+    source_session,
+    track_of,
+    types_for,
+)
 from .prep_view import GRADED_TYPES, STEP_TYPES, teaser
 from .prep_view import kicker as prep_kicker
 from .videos import VideoStore, video_id_of
@@ -507,6 +515,41 @@ class WebFeed:
             (track, name, sum(counts.get(t, 0) for t in types_for(track)))
             for track, name in TRACKS.items()
         ]
+
+    def prep_due(self, *, now: datetime | None = None) -> dict[str, int]:
+        """Prep cards to practise now, per track (#168): never seen yet, or
+        due again by their schedule. Dismissed cards don't count."""
+        stamp = _iso(now or _now())
+        stmt = (
+            select(InsightRow.type, func.count())
+            .outerjoin(WebFeedStateRow, WebFeedStateRow.key == InsightRow.key)
+            .where(InsightRow.type.in_(PREP_TYPES))
+            .where(WebFeedStateRow.dismissed_at.is_(None))
+            .where(
+                or_(
+                    WebFeedStateRow.due_at.is_(None),
+                    WebFeedStateRow.due_at <= stamp,
+                )
+            )
+            .group_by(InsightRow.type)
+        )
+        with session_scope(self._engine) as session:
+            counts = dict(session.exec(stmt).all())
+        return {
+            track: sum(counts.get(t, 0) for t in types_for(track)) for track in TRACKS
+        }
+
+    def latest_prep(self, source_id: str) -> tuple[str, str] | None:
+        """``(key, title)`` of the newest card from a prep source (#168)."""
+        stmt = (
+            select(InsightRow.key, InsightRow.title)
+            .where(InsightRow.source_session == source_session(source_id))
+            .order_by(InsightRow.captured_at.desc(), InsightRow.key)
+            .limit(1)
+        )
+        with session_scope(self._engine) as session:
+            row = session.exec(stmt).first()
+        return (row[0], row[1] or "") if row else None
 
     def next_revisit_at(
         self,
