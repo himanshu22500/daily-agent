@@ -55,6 +55,18 @@
       {% endfor %}
     </section>
 
+    {% set replies = unread_threads() %}
+    {% if replies %}
+    <section class="panel">
+      <h2>Replies</h2>
+      {% for th in replies %}{% set who = person_of(th.person_id) %}
+      <a class="thread-row is-unread" href="/people/{{ th.person_id }}#messages-end">
+        <span class="co-main"><span class="co-name">{{ who.name if who else "Someone" }} <span class="dim">· {{ th.channel_label }}</span></span><span class="co-next">{{ th.last_snippet }}</span></span>
+        <span class="thread-when">{{ th.last_at|ago if th.last_at else "" }}</span>
+      </a>
+      {% endfor %}
+    </section>
+    {% endif %}
     <section class="panel">
       <h2>Follow up</h2>
       {% for p in t.follow_ups %}

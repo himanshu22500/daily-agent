@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% set section = "messages" %}
+{% block title %}Messages{% endblock %}
+{% block content %}
+<main class="jobs">
+  <div class="jobs-head">
+    <h1>Messages</h1>
+    <p class="jobs-sub">
+      {% for channel, name in channel_names.items() %}{% set st = states[channel] %}<span class="chan{% if st and not st.error %} is-on{% elif st %} is-error{% endif %}">{{ name }}: {% if st and st.error %}{{ st.error }}{% elif st %}{{ st.account }}{% else %}not connected{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+    </p>
+  </div>
+  {% if not threads %}
+  <p class="empty-note">Conversations with the people in your job search show up here. Add someone's email, WhatsApp or LinkedIn on their page; a channel is connected once on the Mac (<code>daily-agent messages connect gmail</code>).</p>
+  {% endif %}
+  <ul class="thread-list">
+    {% for t in threads %}
+    {% set who = person_of(t.person_id) %}
+    <li>
+      <a class="thread-row{% if t.unread %} is-unread{% endif %}" href="/people/{{ t.person_id }}#messages-end">
+        <span class="co-icon" style="--sh:{{ source_hue(who.name if who else '?') }}" aria-hidden="true">{{ source_initial(who.name if who else '?') }}</span>
+        <span class="co-main">
+          <span class="co-name">{{ who.name if who else "Someone" }} <span class="dim">· {{ t.channel_label }}{% if t.subject %} · {{ t.subject }}{% endif %}</span></span>
+          <span class="co-next">{{ "You: " if t.last_direction == "out" }}{{ t.last_snippet }}</span>
+        </span>
+        <span class="thread-when">{{ t.last_at|ago if t.last_at else "" }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</main>
+{% endblock %}

@@ -1,5 +1,26 @@
 # Decisions
 
+## 2026-11-30 — Messages: one hub, channels on the Mac, Gmail first (#174)
+
+The maintainer wants their Gmail, WhatsApp and LinkedIn conversations with
+recruiters and referrers in the app, readable and sendable from it (picked:
+"read + send from the app").
+
+- One hub for every channel: `msg_handles` (each person's email, WhatsApp
+  number or LinkedIn slug), `msg_threads`, `msg_messages`, and `msg_outbox`.
+  The feed server only stores; the connectors run on the Mac in the Ask loop
+  (`QuestionSync.messages`). Each pass sends what's queued; every 5 minutes it
+  fetches new messages for every handle on the channel.
+- Only conversations with people in the app are read: Gmail is queried by
+  their addresses, nothing else is fetched.
+- Gmail uses the official API: the reader's own OAuth client (Desktop app),
+  a loopback + PKCE sign-in (`daily-agent messages connect gmail`), the
+  refresh token in `.env`, and only `gmail.readonly` and `gmail.send`.
+- The assistant can **draft** (`draft_message`) but never sends. A draft
+  waits on the person's page for the reader's Send, and Undo discards it.
+- WhatsApp (WhatsApp Web on the Mac) and LinkedIn (the logged-in browser on
+  the Mac) come next, as connectors on the same hub.
+
 ## 2026-11-30 — An in-app assistant that changes the job search, with Undo (#173)
 
 The maintainer asked for an AI agent in the app that can do anything: add a

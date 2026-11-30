@@ -104,6 +104,11 @@ questions_app = typer.Typer(
     help="Questions asked under feed items, answered by Claude.",
 )
 app.add_typer(questions_app, name="questions")
+messages_app = typer.Typer(
+    help="Messages with the people in your job search: Gmail, WhatsApp, LinkedIn.",
+    no_args_is_help=True,
+)
+app.add_typer(messages_app, name="messages")
 console = Console()
 
 
@@ -1544,7 +1549,154 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
             questions=settings.interview_questions,
         ),
         assistant=_assistant_sync(settings, chosen),
+        messages=_message_sync(settings),
     )
+
+
+def _message_sync(settings):
+    """Message channels connected on this machine (#174); None if none are."""
+    from .feed.messages import MessageSync
+
+    connectors = []
+    if settings.gmail_refresh_token:
+        from .sources.gmail import Gmail
+
+        connectors.append(
+            Gmail(
+                settings.gmail_client_id,
+                settings.gmail_client_secret,
+                settings.gmail_refresh_token,
+            )
+        )
+    return MessageSync(settings.db, connectors) if connectors else None
+
+
+_GMAIL_GUIDE = """\
+Connect Gmail (one-time, on this Mac):
+
+1. Open https://console.cloud.google.com/ and create (or pick) a project.
+2. APIs & Services → Library → enable the "Gmail API".
+3. APIs & Services → OAuth consent screen: External, add yourself as a test
+   user, then "Publish app" (In production) so the sign-in doesn't expire
+   after 7 days. Google warns the app isn't verified; it's your own app.
+4. Credentials → Create credentials → OAuth client ID → "Desktop app".
+   Copy its Client ID and Client secret here.
+
+The app may read and send mail (gmail.readonly + gmail.send). It only reads
+mail with the people you add in the app, and only sends what you send.
+"""
+
+
+@messages_app.command("connect")
+def messages_connect(
+    channel: str = typer.Argument(..., help="gmail"),
+    env_file: Path = typer.Option(Path(".env"), help="The .env file to save to."),
+) -> None:
+    """Connect a message channel (one-time setup)."""
+    if channel != "gmail":
+        console.print("Only gmail can be connected so far.", style="red")
+        raise typer.Exit(1)
+    import http.server
+    import secrets as _secrets
+    import threading
+    import webbrowser
+    from urllib.parse import parse_qs, urlsplit
+
+    from .sources.gmail import consent_url, exchange_code, pkce_pair
+
+    console.print(_GMAIL_GUIDE, markup=False)
+    client_id = typer.prompt("Client ID").strip()
+    client_secret = typer.prompt("Client secret", hide_input=True).strip()
+    verifier, challenge = pkce_pair()
+    state = _secrets.token_urlsafe(16)
+    got: dict[str, str] = {}
+
+    class Catch(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server's name
+            query = parse_qs(urlsplit(self.path).query)
+            got.update({k: v[0] for k, v in query.items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b"Done. You can close this tab and go back to the terminal."
+            )
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Catch)
+    redirect = f"http://127.0.0.1:{server.server_port}"
+    thread = threading.Thread(target=server.handle_request, daemon=True)
+    thread.start()
+    url = consent_url(client_id, redirect, challenge, state)
+    console.print(
+        f"Opening Google's sign-in page. If it doesn't open:\n{url}", markup=False
+    )
+    webbrowser.open(url)
+    thread.join(timeout=300)
+    server.server_close()
+    if got.get("state") != state or "code" not in got:
+        console.print(
+            f"Sign-in didn't finish ({got.get('error', 'no reply')}).",
+            style="red",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    token = exchange_code(
+        client_id, client_secret, got["code"], redirect_uri=redirect, verifier=verifier
+    )
+    _save_env(
+        env_file,
+        {
+            "DAILY_AGENT_GMAIL_CLIENT_ID": client_id,
+            "DAILY_AGENT_GMAIL_CLIENT_SECRET": client_secret,
+            "DAILY_AGENT_GMAIL_REFRESH_TOKEN": token,
+        },
+    )
+    console.print(
+        f"Gmail connected; saved to {env_file}. Restart the feed server "
+        "(launchctl kickstart -k gui/$UID/com.daily-agent.web) to start syncing.",
+        markup=False,
+    )
+
+
+@messages_app.command("sync")
+def messages_sync() -> None:
+    """Send queued messages and fetch new ones now."""
+    settings = get_settings()
+    sync = _message_sync(settings)
+    if sync is None:
+        console.print("No message channel is connected here.", markup=False)
+        raise typer.Exit(1)
+    sync.every = timedelta(0)
+    report = asyncio.run(sync.run_once())
+    console.print(
+        f"{report.written} new or sent message(s)"
+        + (f", {report.failed} failed" if report.failed else "")
+        + ".",
+        markup=False,
+    )
+    for error in report.errors:
+        console.print(f"  {error}", markup=False)
+
+
+@messages_app.command("status")
+def messages_status() -> None:
+    """Which channels are connected, and when they last synced."""
+    from .feed.messages import CHANNELS, MessageStore
+
+    store = MessageStore(get_settings().db)
+    for channel, name in CHANNELS.items():
+        state = store.sync_state(channel)
+        if state is None:
+            console.print(f"{name}: not connected", markup=False)
+        else:
+            console.print(
+                f"{name}: {state.account or '?'} · last sync {state.synced_at or 'never'}"
+                + (f" · error: {state.error}" if state.error else ""),
+                markup=False,
+            )
 
 
 def _assistant_sync(settings, model: str):

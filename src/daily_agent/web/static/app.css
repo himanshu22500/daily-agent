@@ -1872,3 +1872,29 @@ html.reading .bottom-nav { display: none; }
 }
 html.reading .ai-fab { display: none; }
 @media (min-width: 900px) { .ai-fab { display: none; } }
+
+/* --- Messages (#174) -------------------------------------------------------- */
+.side-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--love); color: #fff; font-size: 0.72rem; font-weight: 700; }
+.msg-list { display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px; padding: 0; list-style: none; }
+.msg { display: flex; flex-direction: column; gap: 2px; max-width: 88%; }
+.msg-in { align-self: flex-start; }
+.msg-out { align-self: flex-end; align-items: flex-end; margin-left: auto; }
+.msg-meta { color: var(--muted); font-size: 0.75rem; }
+.msg-text { padding: 9px 13px; border-radius: 16px; background: var(--chip); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-out .msg-text { background: var(--bubble); color: var(--bubble-text); }
+.msg-pending { margin: 0 0 10px; }
+.msg-pending.is-queued .msg-text, .msg-pending.is-sending .msg-text { opacity: 0.7; }
+.msg-pending.is-failed .msg-meta { color: var(--love); }
+.msg-draft { width: 100%; }
+.msg-draft textarea, .msg-compose textarea, .msg-compose select, .msg-compose input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; }
+.msg-compose { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.msg-compose-row { display: flex; gap: 8px; }
+.msg-compose-row select { flex: none; width: auto; }
+.thread-list { margin: 0; padding: 0; list-style: none; }
+.thread-row { display: flex; align-items: center; gap: 12px; padding: 10px 6px; border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.thread-row:hover { background: var(--chip); }
+.thread-row.is-unread .co-name { font-weight: 800; }
+.thread-row.is-unread .co-next { color: var(--text); }
+.thread-when { flex: none; color: var(--muted); font-size: 0.8rem; }
+.chan.is-on { color: var(--right); }
+.chan.is-error { color: var(--love); }

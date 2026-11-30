@@ -14,6 +14,65 @@
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {{ follow_up(p, today, "/people/" ~ p.id) }}
 {% if p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
+<section class="panel msg-panel" id="messages">
+  <h2>Messages</h2>
+  {% if conversation %}
+  <ol class="msg-list">
+    {% for m in conversation %}
+    <li class="msg msg-{{ m.direction }}">
+      <span class="msg-meta">{{ channel_names[m.channel] }} · {{ m.at|ago_long }}</span>
+      <div class="msg-text">{{ m.text }}</div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty-note">{% if handles %}No messages found with {{ p.name }} yet. They show up here once your Mac syncs.{% else %}Add how you reach {{ p.name }} below; conversations on those channels show up here.{% endif %}</p>
+  {% endif %}
+  {% for o in outbox %}
+  <div class="msg msg-out msg-pending is-{{ o.state }}">
+    <span class="msg-meta">{{ o.channel_label }} · {{ {"draft": "Draft from the assistant", "queued": "Sending from your Mac…", "sending": "Sending…", "failed": "Couldn't send: " ~ o.error}[o.state] }}</span>
+    {% if o.state in ("draft", "failed") %}
+    <form method="post" action="/people/{{ p.id }}" class="msg-draft">
+      <input type="hidden" name="outbox" value="{{ o.id }}">
+      <textarea name="text" rows="4" maxlength="20000">{{ o.text }}</textarea>
+      <div class="form-bar">
+        <button type="submit" name="do" value="draft-send" class="btn-primary">Send</button>
+        <button type="submit" name="do" value="discard" class="act act-quiet" formnovalidate>Discard</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="msg-text">{{ o.text }}</div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <span id="messages-end"></span>
+  {% if msg_error %}<p class="form-error" role="alert">{{ msg_error }}</p>{% endif %}
+  {% if handles %}
+  <form method="post" action="/people/{{ p.id }}" class="msg-compose">
+    <input type="hidden" name="do" value="send">
+    <div class="msg-compose-row">
+      <select name="channel" aria-label="Send with">
+        {% for channel, handle in handles.items() %}<option value="{{ channel }}"{% if msg_form.get('channel') == channel %} selected{% endif %}>{{ channel_names[channel] }}</option>{% endfor %}
+      </select>
+      {% if 'gmail' in handles %}<input name="subject" value="{{ msg_form.get('subject', '') }}" maxlength="200" placeholder="Subject (new email only)">{% endif %}
+    </div>
+    <textarea name="text" rows="3" maxlength="20000" required placeholder="Write to {{ p.name }}…">{{ msg_form.get('text', '') }}</textarea>
+    <div class="form-bar"><button type="submit" class="btn-primary">Send</button><span class="dim small">Sent from your Mac</span></div>
+  </form>
+  {% endif %}
+  <details class="add-box"{% if not handles %} open{% endif %}>
+    <summary>How to reach {{ p.name }}</summary>
+    <form method="post" action="/people/{{ p.id }}" class="job-form">
+      <input type="hidden" name="do" value="handles">
+      <div class="fields">
+        <label class="field"><span>Email</span><input name="gmail" value="{{ handles.get('gmail', '') }}" inputmode="email" autocapitalize="off" spellcheck="false"></label>
+        <label class="field"><span>WhatsApp number</span><input name="whatsapp" value="{{ handles.get('whatsapp', '') }}" inputmode="tel" placeholder="+91 98765 43210"></label>
+        <label class="field"><span>LinkedIn profile</span><input name="linkedin" value="{{ handles.get('linkedin', '') }}" autocapitalize="off" spellcheck="false" placeholder="linkedin.com/in/…"></label>
+      </div>
+      <div class="form-bar"><button type="submit" class="btn-primary">Save</button></div>
+    </form>
+  </details>
+</section>
 {% if p.notes %}<section class="panel"><h2>Notes</h2><div class="co-notes">{{ p.notes }}</div></section>{% endif %}
 <section class="panel">
   <details class="add-box"{% if error %} open{% endif %}>

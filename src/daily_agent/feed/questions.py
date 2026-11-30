@@ -350,6 +350,7 @@ class QuestionSync:
         clock: Callable[[], datetime] = now_utc,
         interviews: InterviewSync | None = None,
         assistant: AssistantSync | None = None,
+        messages=None,
     ) -> None:
         self.store = QuestionStore(db_path)
         self.feed = WebFeed(db_path)
@@ -362,6 +363,7 @@ class QuestionSync:
         self.clock = clock
         self.interviews = interviews
         self.assistant = assistant  # the in-app assistant (#173), same loop
+        self.messages = messages  # message channels on this Mac (#174)
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -385,6 +387,11 @@ class QuestionSync:
             report.failed += said.failed
             report.remaining += said.remaining
             report.errors.extend(said.errors)
+        if self.messages is not None:
+            moved = await self.messages.run_once()
+            report.written += moved.written
+            report.failed += moved.failed
+            report.errors.extend(moved.errors)
         return report
 
     def request_for(self, question: Question) -> AskRequest | None:

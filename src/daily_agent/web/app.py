@@ -36,6 +36,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from ..feed.messages import CHANNELS, MessageError, MessageStore
 from ..feed.assistant import AssistantError, AssistantStore, undo
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
 from ..feed.slides import SlideStore
@@ -263,6 +264,7 @@ def create_app(
     practice = CodePractice(db_path)
     runs = asyncio.Semaphore(MAX_PARALLEL_RUNS)
     jobs = JobSearch(db_path)
+    mail = MessageStore(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -840,6 +842,9 @@ def create_app(
         round_kinds=ROUND_KINDS,
         outcome_names=OUTCOMES,
         company_of=jobs.company,
+        channel_names=CHANNELS,
+        unread_threads=mail.unread,
+        person_of=jobs.person,
     )
 
     def _jobs_page(request, name: str, context: dict, status: int = 200):
@@ -973,17 +978,19 @@ def create_app(
         if found is None:
             return PlainTextResponse("No such person.", status_code=404)
         if request.method == "GET":
-            return _jobs_page(
-                request,
-                "person.html",
-                {"p": found, "companies": jobs.companies(), "error": "", "form": None},
-            )
+            await run_in_threadpool(mail.mark_read, person_id)
+            return _person_page(request, found)
         if not _same_origin(request):
             return PlainTextResponse("Cross-site request refused.", status_code=403)
         form = await _form(request, MAX_JOB_FORM)
         do = form.get("do", "save")
         back = _safe_next(form.get("next"))
         try:
+            if do in ("handles", "send", "draft-send", "discard"):
+                anchor = await run_in_threadpool(_message_action, person_id, do, form)
+                if do in ("send", "draft-send"):
+                    ask_wake.set()  # the Mac's own server sends right away
+                return RedirectResponse(f"/people/{person_id}{anchor}", status_code=303)
             if do == "save":
                 await run_in_threadpool(jobs.save_person, form, person_id)
             elif do == "done":
@@ -996,23 +1003,75 @@ def create_app(
                 await run_in_threadpool(jobs.snooze, person_id, today(), days)
             elif do == "delete":
                 await run_in_threadpool(jobs.delete_person, person_id)
+                await run_in_threadpool(mail.forget_person, person_id)
                 return RedirectResponse("/people", status_code=303)
             else:
                 return PlainTextResponse("Unknown action.", status_code=400)
-        except JobError as exc:
-            return _jobs_page(
-                request,
-                "person.html",
-                {
-                    "p": found,
-                    "companies": jobs.companies(),
-                    "error": str(exc),
-                    "form": form,
-                },
-                400,
+        except MessageError as exc:
+            return _person_page(
+                request, found, msg_error=str(exc), msg_form=form, status=exc.status
             )
+        except JobError as exc:
+            return _person_page(request, found, error=str(exc), form=form, status=400)
         return RedirectResponse(
             back if back != "/" else f"/people/{person_id}", status_code=303
+        )
+
+    def _person_page(
+        request, found, *, error="", form=None, msg_error="", msg_form=None, status=200
+    ):
+        return _jobs_page(
+            request,
+            "person.html",
+            {
+                "p": found,
+                "companies": jobs.companies(),
+                "error": error,
+                "form": form,
+                "handles": mail.handles(found.id),
+                "conversation": mail.messages(found.id),
+                "outbox": mail.outbox(found.id),
+                "msg_error": msg_error,
+                "msg_form": msg_form or {},
+            },
+            status,
+        )
+
+    def _message_action(person_id: str, do: str, form: dict) -> str:
+        """Handles, a reply to send, or a draft (#174); returns the anchor."""
+        now = datetime.now(timezone.utc)
+        if do == "handles":
+            mail.set_handles(person_id, {c: form.get(c, "") for c in CHANNELS})
+            return "#messages"
+        if do == "send":
+            mail.queue(
+                person_id,
+                form.get("channel", ""),
+                form.get("text", ""),
+                subject=form.get("subject", ""),
+                now=now,
+            )
+            return "#messages-end"
+        outbox_id = form.get("outbox", "")
+        found = mail.outgoing(outbox_id)
+        if found is None or found.person_id != person_id:
+            raise MessageError("No such message.", status=404)
+        if do == "draft-send":
+            mail.edit_draft(outbox_id, send=True, text=form.get("text"))
+        else:
+            mail.discard(outbox_id)
+        return "#messages-end"
+
+    def messages_page(request: Request) -> Response:
+        """Every conversation with someone in the job search (#174)."""
+        threads = mail.threads()
+        return _jobs_page(
+            request,
+            "messages.html",
+            {
+                "threads": threads,
+                "states": {c: mail.sync_state(c) for c in CHANNELS},
+            },
         )
 
     # --- the assistant (#173) ------------------------------------------- #
@@ -1058,7 +1117,7 @@ def create_app(
             return PlainTextResponse("Which change?", status_code=400)
         try:
             await run_in_threadpool(
-                undo, assistant, jobs, request.path_params["turn"], index
+                undo, assistant, jobs, request.path_params["turn"], index, mail
             )
         except AssistantError as exc:
             return PlainTextResponse(str(exc), status_code=exc.status)
@@ -1403,6 +1462,7 @@ def create_app(
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
+            Route("/messages", messages_page),
             Route("/new-count", new_count),
             Route("/version", version),
             Route("/sw.js", service_worker),

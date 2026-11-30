@@ -18,6 +18,18 @@
     {% endfor %}
   </section>
   {% endif %}
+  {% set replies = unread_threads() %}
+  {% if replies %}
+  <section class="rail-box">
+    <h3><a href="/messages">Replies</a></h3>
+    {% for th in replies[:5] %}{% set who = person_of(th.person_id) %}
+    <a class="rail-item" href="/people/{{ th.person_id }}#messages-end">
+      <span class="ri-main"><strong>{{ who.name if who else "Someone" }}</strong> · {{ th.last_snippet }}</span>
+      <span class="ri-when">{{ th.channel_label }}</span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% if t.follow_ups or t.next_steps %}
   <section class="rail-box">
     <h3>Follow up</h3>
