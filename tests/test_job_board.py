@@ -480,7 +480,7 @@ def test_the_company_page_shows_its_timeline(client, db):
     assert (
         'class="tl-item tl-stage is-undone"' in page and "Applied → Screening" in page
     )
-    assert "From Gmail" in page and 'href="https://mail.google.com/x"' in page
+    assert "From email ↗" in page and 'href="https://mail.google.com/x"' in page
     assert "undone" in page
     legacy(jobs, "old", "Old")
     assert "Nothing logged yet" in client.get("/companies/old").text

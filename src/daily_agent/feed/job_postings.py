@@ -848,6 +848,51 @@ class JobPostings:
             jobs.delete_company(company.id)
         return self.get(posting_id)
 
+    def link_applied(
+        self, posting_id: str, company_id: str, *, now: datetime | None = None
+    ) -> str | None:
+        """An application found elsewhere (an email confirming it, #196):
+        ``applied`` and linked to the existing ``company_id``. Returns the
+        state it was in, or ``None`` if it was already applied."""
+        posting = self.get(posting_id)
+        if posting is None or posting.state == APPLIED:
+            return None
+        with session_scope(self._engine) as session:
+            got = session.execute(
+                update(PostingRow)
+                .where(PostingRow.id == posting_id)
+                .where(PostingRow.state == posting.state)
+                .values(
+                    state=APPLIED,
+                    company_id=company_id,
+                    claimed_at=None,
+                    updated_at=_iso(_now(now)),
+                )
+                .returning(PostingRow.id)
+            ).first()
+        return posting.state if got else None
+
+    def unlink_applied(
+        self,
+        posting_id: str,
+        company_id: str,
+        state: str,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Undo ``link_applied``: back to ``state``, while it's still applied
+        to ``company_id``."""
+        if state not in STATES:
+            raise PostingError("Unknown state.")
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(PostingRow)
+                .where(PostingRow.id == posting_id)
+                .where(PostingRow.state == APPLIED)
+                .where(PostingRow.company_id == company_id)
+                .values(state=state, company_id="", updated_at=_iso(_now(now)))
+            )
+
     # --- sources ------------------------------------------------------------------- #
     def source_state(self, name: str) -> SourceState | None:
         """How the source's checks went (``None`` if it was never checked)."""

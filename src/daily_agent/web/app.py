@@ -57,6 +57,8 @@ from ..feed.today import build_today
 from ..feed.covers import CoverStore, cover_slug
 from ..feed.job_board import STALE_DAYS, build_board, follow_up_request
 from ..feed.job_board import card as application_card
+from ..feed.job_mail import JobMailStore
+from ..feed.job_mail import undo as undo_mail
 from ..feed.job_search import (
     ACTIVE,
     APPLIED,
@@ -322,6 +324,7 @@ def create_app(
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
+    job_mail = JobMailStore(db_path)  # applications updated from email (#196)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -579,6 +582,7 @@ def create_app(
             zone=zone,
             wait_days=follow_up_after_days,
             stale_days=stale_application_days,
+            job_mail=job_mail,
         )
 
     templates.env.globals.update(today_summary=today_summary, nudge_text=nudge_request)
@@ -1523,6 +1527,21 @@ def create_app(
             return _assistant_page(request)
         return RedirectResponse("/assistant#latest", status_code=303)
 
+    async def job_mail_undo(request: Request) -> Response:
+        """Undo what one email changed (#196); back to ``next``."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request)
+        try:
+            await run_in_threadpool(
+                undo_mail, job_mail, jobs, postings, request.path_params["id"]
+            )
+        except KeyError:
+            return PlainTextResponse("No such email.", status_code=404)
+        except JobError as exc:
+            return PlainTextResponse(str(exc), status_code=409)
+        return RedirectResponse(_safe_next(form.get("next")), status_code=303)
+
     async def assistant_undo(request: Request) -> Response:
         """Undo one change (POST ``change`` = its index in the turn)."""
         if not _same_origin(request):
@@ -1875,6 +1894,7 @@ def create_app(
             Route("/today", today_page),
             Route("/assistant", assistant_page, methods=["GET", "POST"]),
             Route("/assistant/{turn}/undo", assistant_undo, methods=["POST"]),
+            Route("/job-mail/{id}/undo", job_mail_undo, methods=["POST"]),
             Route("/companies", companies, methods=["GET", "POST"]),
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/jobs", jobs_inbox, methods=["GET", "POST"]),

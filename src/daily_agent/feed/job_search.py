@@ -467,10 +467,13 @@ class JobSearch:
         company_id: str = "",
         *,
         by: str = YOU,
+        detail: str = "",
+        ref: str = "",
         now: datetime | None = None,
     ) -> Company:
         """Create a company (no ``company_id``) or update one from a form.
-        Adding it, or a change of stage, goes in its log as done ``by``."""
+        Adding it, or a change of stage, goes in its log as done ``by`` (with
+        ``detail`` and ``ref``, e.g. the email behind it)."""
         stage = form.get("stage") or APPLIED
         if stage not in STAGES:
             raise JobError("Unknown stage.")
@@ -499,7 +502,16 @@ class JobSearch:
             if row is None:
                 row = CompanyRow(id=_new_id(), created_at=at, **values)
                 session.add(row)
-                _log(session, row.id, CREATED, to_stage=stage, by=by, at=at)
+                _log(
+                    session,
+                    row.id,
+                    CREATED,
+                    to_stage=stage,
+                    detail=detail,
+                    ref=ref,
+                    by=by,
+                    at=at,
+                )
             else:
                 was = row.stage
                 for name, value in values.items():
@@ -512,6 +524,8 @@ class JobSearch:
                         STAGE,
                         from_stage=was,
                         to_stage=stage,
+                        detail=detail,
+                        ref=ref,
                         by=by,
                         at=at,
                     )
@@ -651,6 +665,23 @@ class JobSearch:
             session.add(company)
             session.add(row)
             return _event(row)
+
+    def mark_undone(self, event_ids: list[int], *, now: datetime | None = None) -> None:
+        """Mark logged notes and rounds as taken back (the Undo of a change
+        made from an email, #196), so they no longer count as activity.
+        Stage moves go through ``undo_event``."""
+        if not event_ids:
+            return
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(EventRow)
+                .where(EventRow.id.in_(list(event_ids)))
+                .where(EventRow.kind.not_in((CREATED, STAGE)))
+                .where(EventRow.undone_at == "")
+            ).all()
+            for row in rows:
+                row.undone_at = _now_iso(now)
+                session.add(row)
 
     # --- rounds ---------------------------------------------------------------- #
     def rounds(self, company_id: str) -> list[Round]:
