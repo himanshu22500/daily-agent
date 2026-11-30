@@ -28,6 +28,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -47,6 +48,8 @@ HEALTH_SECONDS = 90.0
 HEALTH_POLL_SECONDS = 2.0
 LOCAL_URL = "http://127.0.0.1:8765"
 MAC_WEB_LABEL = "com.daily-agent.web"
+# The WhatsApp daemon (#174), restarted when a deploy changes whatsapp/.
+MAC_WHATSAPP_LABEL = "com.daily-agent.whatsapp"
 GITHUB_API = "https://api.github.com"
 # Outcomes of a pass that change nothing and aren't worth a log line.
 QUIET = ("up-to-date", "paused", "busy")
@@ -189,6 +192,7 @@ class AutoDeploy:
         self.sleep = sleep
         self.clock = clock
         self.health_seconds = health_seconds
+        self.launch_agents = Path.home() / "Library" / "LaunchAgents"
 
     # --- the pause switch ---------------------------------------------------- #
     @property
@@ -345,6 +349,7 @@ class AutoDeploy:
         return str(out)
 
     def _deploy(self, sha: str) -> None:
+        before = self._git("rev-parse", "HEAD")
         self._git("reset", "-q", "--hard", sha)
         if self.role == SERVER:
             # The script from the commit itself, pinned to it (never a newer main).
@@ -352,6 +357,38 @@ class AutoDeploy:
             return
         self._sh([self.uv, "sync", "-q", "--frozen"])
         self._sh(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{MAC_WEB_LABEL}"])
+        self._refresh_whatsapp(before, sha)
+
+    def _refresh_whatsapp(self, before: str, sha: str) -> None:
+        """Restart the WhatsApp daemon when the deploy changed it (installing
+        its packages first if they changed). Never fails the deploy."""
+        if not (self.launch_agents / f"{MAC_WHATSAPP_LABEL}.plist").exists():
+            return
+        try:
+            changed = self._git(
+                "diff", "--name-only", before, sha, "--", "whatsapp"
+            ).split()
+            if not changed:
+                return
+            if any(
+                name.endswith(("package.json", "package-lock.json")) for name in changed
+            ):
+                npm = shutil.which("npm")
+                if npm:
+                    self._sh(
+                        [npm, "install", "--omit=dev", "--no-audit", "--no-fund"],
+                        cwd=self.app_dir / "whatsapp",
+                    )
+            self._sh(
+                [
+                    "launchctl",
+                    "kickstart",
+                    "-k",
+                    f"gui/{os.getuid()}/{MAC_WHATSAPP_LABEL}",
+                ]
+            )
+        except DeployError as exc:
+            print(f"(WhatsApp daemon not restarted: {exc})", flush=True)
 
     def _wait_for(self, sha: str) -> None:
         deadline = time.monotonic() + self.health_seconds
@@ -396,11 +433,17 @@ class AutoDeploy:
     def _git(self, *args: str) -> str:
         return self._sh(["git", *args])
 
-    def _sh(self, args: list[str], *, env: dict[str, str] | None = None) -> str:
+    def _sh(
+        self,
+        args: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        cwd: Path | None = None,
+    ) -> str:
         try:
             done = self.run(
                 args,
-                cwd=self.app_dir,
+                cwd=cwd or self.app_dir,
                 env={**os.environ, **(env or {})},
                 capture_output=True,
                 text=True,
