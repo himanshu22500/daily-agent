@@ -21,6 +21,11 @@ mid-send is not retried, so a message never goes out twice.
 when it wakes, until the evening hour. The answers go out only after a drill
 did. Quiet hours hold both.
 
+**The job search (#169).** The morning message starts with the day's job
+search: interview rounds today and tomorrow, people to follow up with (due or
+overdue) and companies whose next step is due. On a day with nothing to drill
+it still goes out if there's something there.
+
 No model calls: it only picks and formats cards already in the feed.
 """
 
@@ -42,6 +47,7 @@ from sqlmodel import Field, SQLModel, select
 from ..db import conflict_insert, create_tables, make_engine, session_scope
 from ..sources.practice_pack import MUST_DO
 from .headlines import fallback_headline, plain
+from .job_search import JobSearch
 from .insights_store import InsightRow
 from .pacer import Pacer
 from .prep_grades import GradeStore
@@ -238,12 +244,46 @@ def hour_label(hour: int) -> str:
     return f"{hour % 12 or 12} {'am' if hour % 24 < 12 else 'pm'}"
 
 
+def agenda_text(jobs: JobSearch, day: date, *, feed_url: str = "") -> str:
+    """The day's job search for the morning message ("" if nothing's due)."""
+    today, lines = day.isoformat(), []
+    for ahead in jobs.rounds_ahead(day, days=1):
+        when = "today" if ahead.round.day == today else "tomorrow"
+        at = f" at {ahead.round.time}" if ahead.round.time else ""
+        lines.append(f"• {ahead.company.name}: {ahead.round.label} {when}{at}")
+    for person in jobs.follow_ups_due(day):
+        company = jobs.company(person.company_id) if person.company_id else None
+        line = f"• Follow up with {person.name}"
+        if company is not None:
+            line += f" ({company.name})"
+        if person.follow_up_note:
+            line += f": {person.follow_up_note}"
+        if person.follow_up_on < today:
+            line += " (overdue)"
+        lines.append(line)
+    for company in jobs.companies_due(day):
+        line = f"• {company.name}: {company.next_step or 'next step due'}"
+        lines.append(line + (" (overdue)" if company.next_on < today else ""))
+    if not lines:
+        return ""
+    link = f"{feed_url.rstrip('/')}/" if feed_url else ""
+    return "\n".join(["Job search today", *lines, link]).rstrip()
+
+
 def morning_text(
-    cards: list[DrillCard], *, day: date, feed_url: str, answer_hour: int
+    cards: list[DrillCard],
+    *,
+    day: date,
+    feed_url: str,
+    answer_hour: int,
+    agenda: str = "",
 ) -> str:
+    if not cards:
+        return f"Morning · {day_label(day)}\n\n{agenda}" if agenda else ""
     what = {1: "One card", 2: "Two cards"}.get(len(cards), f"{len(cards)} cards")
     parts = [
         f"Morning drill · {day_label(day)}",
+        *([agenda] if agenda else []),
         f"{what} to answer in your head; the answers come at "
         f"{hour_label(answer_hour)}.",
     ]
@@ -295,6 +335,7 @@ class PrepDrill:
         self.items = PrepItems(db_path)
         self.grades = GradeStore(db_path)
         self.log = DrillLog(db_path)
+        self.jobs = JobSearch(db_path)
         self.notify = notify
         self.zone = zone
         self.feed_url = feed_url
@@ -353,12 +394,16 @@ class PrepDrill:
         return slot
 
     def message(self, slot: str, cards: list[DrillCard], day: date) -> str:
-        if not cards:
-            return ""
         if slot == MORNING:
             return morning_text(
-                cards, day=day, feed_url=self.feed_url, answer_hour=self.answer_hour
+                cards,
+                day=day,
+                feed_url=self.feed_url,
+                answer_hour=self.answer_hour,
+                agenda=agenda_text(self.jobs, day, feed_url=self.feed_url),
             )
+        if not cards:
+            return ""
         return evening_text(cards, day=day, feed_url=self.feed_url)
 
     # --- cards ----------------------------------------------------------- #
