@@ -1913,3 +1913,6 @@ html.reading .ai-fab { display: none; }
 .chat-row { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; text-align: left; cursor: pointer; }
 .review-row { margin: 0 0 12px; border: 1px solid var(--card-line); }
 .review-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.msg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 6px; }
+.outreach-form { display: flex; align-items: center; gap: 10px; margin: 0; }
+.outreach-form select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }

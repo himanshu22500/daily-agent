@@ -9,7 +9,14 @@
       {% for channel, name in channel_names.items() %}{% set st = states[channel] %}<span class="chan{% if st and not st.error %} is-on{% elif st %} is-error{% endif %}">{{ name }}: {% if st and st.error %}{{ st.error }}{% elif st %}{{ st.account }}{% else %}not connected{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
     </p>
   </div>
-  <p class="today-links"><a href="/messages/import">Import people from a chat →</a></p>
+  <div class="msg-actions">
+    <form method="post" action="/messages/outreach" class="outreach-form">
+      <button type="submit" class="btn-primary">Find my outreach</button>
+      <label class="dim small">in the last <select name="days"><option value="14">2 weeks</option><option value="30" selected>month</option><option value="60">2 months</option><option value="90">3 months</option></select></label>
+    </form>
+    <a class="act" href="/messages/import">Import people from a chat</a>
+  </div>
+  <p class="dim small">Find my outreach reads your recent WhatsApp chats and emails on your Mac; only chats that mention work (a role, referral, interview, CTC…) go to Claude, and you review every suggestion before it's added.</p>
   {% if not threads %}
   <p class="empty-note">Conversations with the people in your job search show up here. Add someone's email, WhatsApp or LinkedIn on their page; a channel is connected once on the Mac (<code>daily-agent messages connect gmail</code>).</p>
   {% endif %}
