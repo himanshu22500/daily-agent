@@ -26,6 +26,7 @@
     <a class="side-brand" href="/"><span class="side-logo" aria-hidden="true">✦</span>Prep</a>
     <nav class="side-nav">
       <a class="side-link{% if section == 'today' %} on{% endif %}" href="/">Today</a>
+      <a class="side-link{% if section == 'assistant' %} on{% endif %}" href="/assistant"><span class="spark" aria-hidden="true">✦</span> Assistant</a>
       <a class="side-link{% if section == 'practice' and not sub %} on{% endif %}" href="{{ feed_url(view='interview') }}">Practice</a>
       <a class="side-sub{% if section == 'practice' and sub == 'dsa' %} on{% endif %}" href="{{ feed_url(view='interview', track='dsa') }}">DSA</a>
       <a class="side-sub{% if section == 'practice' and sub == 'design' %} on{% endif %}" href="{{ feed_url(view='interview', track='design') }}">System design</a>
@@ -48,6 +49,7 @@
   {% if rail is not defined or rail %}
   <aside class="rail" aria-label="Today">{% include "_today_panel.html" %}</aside>
   {% endif %}
+  {% if section != "assistant" %}<a class="ai-fab" href="/assistant" aria-label="Assistant">✦</a>{% endif %}
   <nav class="bottom-nav" aria-label="Sections">
     <a class="bn{% if section == 'today' %} on{% endif %}" href="/"><span class="bn-icon" aria-hidden="true">◎</span>Today</a>
     <a class="bn{% if section in ('practice', 'progress') %} on{% endif %}" href="{{ feed_url(view='interview') }}"><span class="bn-icon" aria-hidden="true">✦</span>Practice</a>

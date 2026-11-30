@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% set section = "assistant" %}
+{% block title %}Assistant{% endblock %}
+{% block content %}
+<main class="jobs ai-page">
+  <div class="jobs-head">
+    <h1>Assistant</h1>
+    <p class="jobs-sub">Runs on your Mac with Claude · replies in a few seconds when it's awake</p>
+  </div>
+  {% include "_assistant_thread.html" %}
+  {% set compact = false %}
+  {% include "_assistant_composer.html" %}
+</main>
+{% endblock %}

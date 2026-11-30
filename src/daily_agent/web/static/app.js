@@ -505,6 +505,75 @@
   });
   codeReady(); // a standalone reader page
 
+  // --- The assistant (#173) ----------------------------------------------------------
+  // On the Assistant page a message or an Undo posts in place and the thread
+  // is swapped; while a reply is pending the thread is polled. Elsewhere (the
+  // Today panel, the Today page) the form posts normally and lands there.
+  let aiTimer = null;
+  function aiSwap(html) {
+    const thread = document.querySelector("[data-ai-thread]");
+    if (!thread) return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const fresh = tpl.content.querySelector("[data-ai-thread]");
+    if (!fresh) return;
+    thread.replaceWith(fresh);
+    aiPoll();
+  }
+  function aiPoll() {
+    clearTimeout(aiTimer);
+    if (!document.querySelector("[data-ai-thread][data-ai-poll]")) return;
+    aiTimer = setTimeout(async () => {
+      try {
+        const res = await fetch("/assistant?partial=1", { headers: { "X-Requested-With": "fetch" } });
+        if (res.ok) aiSwap(await res.text());
+        else aiPoll();
+      } catch {
+        aiPoll();
+      }
+    }, 4000);
+  }
+  document.addEventListener("submit", async (event) => {
+    const form = event.target;
+    const onPage = document.querySelector("[data-ai-thread]");
+    if (!onPage || !form.matches("form[data-ai-form], form[data-ai-undo]")) return;
+    event.preventDefault();
+    if (form.dataset.busy) return;
+    form.dataset.busy = "1";
+    const buttons = [...form.querySelectorAll("button")];
+    buttons.forEach((b) => (b.disabled = true));
+    try {
+      const res = await fetch(form.action, {
+        method: "POST",
+        body: new URLSearchParams(new FormData(form)),
+        headers: { "X-Requested-With": "fetch" },
+      });
+      if (![200, 400, 429].includes(res.status)) throw new Error(String(res.status));
+      aiSwap(await res.text());
+      const box = form.querySelector("[data-ai-box]");
+      if (box && res.ok) box.value = "";
+      const latest = document.getElementById("latest");
+      if (latest) latest.scrollIntoView({ block: "end", behavior: "smooth" });
+    } catch {
+      toast("Couldn't send that. Try again.");
+    } finally {
+      delete form.dataset.busy;
+      buttons.forEach((b) => (b.disabled = false));
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    const box = event.target;
+    if (box.matches && box.matches("[data-ai-box]") && event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      box.form.requestSubmit(box.form.querySelector(".ai-send"));
+    }
+  });
+  if (document.querySelector("[data-ai-thread]")) {
+    aiPoll();
+    const latest = document.getElementById("latest");
+    if (latest && location.hash !== "") latest.scrollIntoView({ block: "end" });
+  }
+
   // --- Clicks: menus, share, copy, text size, open/close reader ---------------------
   function closeMenus(except) {
     document.querySelectorAll("details.menu[open]").forEach((menu) => {

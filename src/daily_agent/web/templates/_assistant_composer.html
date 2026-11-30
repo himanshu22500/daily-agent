@@ -1,0 +1,5 @@
+{# Tell the assistant (#173). `compact` for the Today panel. #}
+<form class="ai-composer{% if compact %} is-compact{% endif %}" method="post" action="/assistant" data-ai-form>
+  <textarea name="text" rows="{{ 2 if compact else 3 }}" maxlength="2000" required placeholder="{{ 'Tell the assistant…' if compact else 'e.g. Blinkit moved me to the HM round Friday 3pm; Ankit referred me, remind me to thank him' }}" aria-label="Message the assistant" data-ai-box>{{ text if text is defined else "" }}</textarea>
+  <button type="submit" class="btn-primary ai-send">Send</button>
+</form>

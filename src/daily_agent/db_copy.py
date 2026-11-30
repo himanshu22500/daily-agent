@@ -24,6 +24,7 @@ from .db import make_engine
 
 # Every module that defines a store table. Importing them registers the tables.
 STORE_MODULES = (
+    "assistant",
     "channel_registry",
     "code_practice",
     "covers",

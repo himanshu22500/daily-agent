@@ -12,6 +12,8 @@
     <p class="jobs-sub">{{ iso|day }}{% if t.days_left is not none %} · <strong>{{ t.days_left }} day{{ "s" if t.days_left != 1 }}</strong> to your interview{% endif %}{% if t.to_do %} · {{ t.to_do }} thing{{ "s" if t.to_do != 1 }} to do{% endif %}</p>
   </header>
 
+  {% set compact = false %}
+  <div class="today-ai">{% include "_assistant_composer.html" %}</div>
   <div class="today-grid">
     <section class="panel today-practice">
       <h2>Practice</h2>

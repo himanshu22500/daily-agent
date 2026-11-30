@@ -2,6 +2,11 @@
 {% set t = today_summary() %}
 <div class="rail-inner">
   <p class="rail-title"><a href="/">Today</a> <span class="dim">· {{ t.today.isoformat()|day }}{% if t.days_left is not none %} · {{ t.days_left }} day{{ "s" if t.days_left != 1 }} to go{% endif %}</span></p>
+  <section class="rail-box">
+    <h3><a href="/assistant">Assistant</a></h3>
+    {% set compact = true %}
+    {% include "_assistant_composer.html" %}
+  </section>
   {% if t.rounds %}
   <section class="rail-box">
     <h3>Coming up</h3>
