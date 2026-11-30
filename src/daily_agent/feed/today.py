@@ -6,6 +6,8 @@ every page on a wide screen:
 - interview rounds coming up (the next 14 days), soonest first;
 - people to follow up with (due today or overdue) and companies whose next
   step is due;
+- silent applications: no reply for ``stale_days`` since applying (#193),
+  with the people you know there;
 - practice: today's DSA problem (and whether its code passes), today's system
   design card, and how many cards per track are waiting;
 - the pipeline at a glance (companies per live stage) and the days left to
@@ -15,12 +17,13 @@ every page on a wide screen:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timezone
 
 from .code_practice import Attempt, CodePractice
 from .design_daily import SOURCE_ID as DESIGN_SOURCE
 from .dsa_daily import DAILY_SOURCE as DSA_SOURCE
 from .follow_ups import Waiting, waiting_on_reply
+from .job_board import STALE_DAYS, Card, silent_applications
 from .messages import MessageStore
 from .job_search import ACTIVE, STAGES, Company, JobSearch, Person, RoundAhead
 from .web_feed import WebFeed
@@ -48,6 +51,7 @@ class TodaySummary:
     pipeline: list[tuple[str, str, int]] = field(default_factory=list)
     days_left: int | None = None  # to the interview date
     waiting: list[Waiting] = field(default_factory=list)  # no reply yet (#179)
+    silent: list[Card] = field(default_factory=list)  # applications (#193)
 
     @property
     def to_do(self) -> int:
@@ -73,6 +77,7 @@ def build_today(
     mail: MessageStore | None = None,
     zone=None,
     wait_days: int = 4,
+    stale_days: int = STALE_DAYS,
 ) -> TodaySummary:
     companies = jobs.companies()
     summary = TodaySummary(
@@ -93,6 +98,9 @@ def build_today(
         days_left=(interview_on - today).days
         if interview_on and interview_on >= today
         else None,
+        silent=silent_applications(
+            jobs, today, zone=zone or timezone.utc, stale_days=stale_days
+        ),
     )
     if mail is not None and zone is not None:
         summary.waiting = waiting_on_reply(

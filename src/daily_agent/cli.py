@@ -739,6 +739,7 @@ def web(
             work_insights=settings.work_insights,
             home=settings.web_home,
             follow_up_after_days=settings.follow_up_after_days,
+            stale_application_days=settings.stale_application_days,
             # Interview prep drill and progress page (#136).
             drill=_prep_drill(settings),
             local_tz=settings.timezone,
