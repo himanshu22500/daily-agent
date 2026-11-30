@@ -146,9 +146,11 @@ def build_edition(
     """Order the keys for one feed edition. Hidden insights must be excluded."""
     fresh, backlog, revisits = [], [], []
     for c in candidates:
+        if c.due_at is not None and c.due_at > now:
+            continue  # scheduled for later (a grade can do that before a view)
         if not c.seen:
             (fresh if c.published_at >= now - FRESH_WINDOW else backlog).append(c)
-        elif c.due_at is not None and c.due_at <= now:
+        elif c.due_at is not None:
             revisits.append(c)
 
     def by_score(c: Candidate) -> float:
@@ -169,7 +171,9 @@ def build_edition(
 
 def _showable(c: Candidate, now: datetime) -> bool:
     """Unseen, or seen and due again: what an edition may include."""
-    return not c.seen or (c.due_at is not None and c.due_at <= now)
+    if c.due_at is not None and c.due_at > now:
+        return False
+    return not c.seen or c.due_at is not None
 
 
 def best_work(

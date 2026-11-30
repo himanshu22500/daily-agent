@@ -359,3 +359,15 @@ def test_the_newest_cards_get_tests_first(db):
         now=NOW + timedelta(days=1),
     )
     assert [k for k, _, _ in CodePractice(db).missing()] == [newer, KEY, OTHER]
+
+
+def test_a_run_offers_the_grade_right_there(client):
+    passed = client.post(_run_url(KEY), data={"code": SOLUTION}, headers=FETCH).text
+    assert 'class="run-grade"' in passed
+    assert 'value="got" class="grade-btn g-got is-suggested"' in passed
+    failed = client.post(
+        _run_url(KEY),
+        data={"code": "def top_k_skus(o, k):\n    return []\n"},
+        headers=FETCH,
+    ).text
+    assert 'value="missed" class="grade-btn g-missed is-suggested"' in failed

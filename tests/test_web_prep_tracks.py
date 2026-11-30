@@ -175,6 +175,7 @@ def _chips(page: str) -> list[str]:
     return [
         html.unescape(c.strip())
         for c in re.findall(r'<a class="chip[^"]*"[^>]*>([^<]+)<', page)
+        if c.strip() not in ("Browse all", "Due ✕")  # the deck toggle
     ]
 
 
