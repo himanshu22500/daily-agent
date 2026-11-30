@@ -312,7 +312,13 @@ class Gmail:
                     found.append(item)
         return found
 
-    async def send(self, out: Outgoing, *, reply_to: Message | None) -> Sent:
+    async def send(
+        self,
+        out: Outgoing,
+        *,
+        reply_to: Message | None,
+        attachment: tuple[str, bytes] | None = None,
+    ) -> Sent:
         me = await self.account()
         mail = EmailMessage()
         mail["From"] = me
@@ -324,6 +330,11 @@ class Gmail:
             mail["In-Reply-To"] = reply_to.ref
             mail["References"] = reply_to.ref
         mail.set_content(out.text)
+        if attachment is not None:
+            filename, data = attachment
+            mail.add_attachment(
+                data, maintype="application", subtype="pdf", filename=filename
+            )
         raw = base64.urlsafe_b64encode(mail.as_bytes()).decode()
         body: dict[str, str] = {"raw": raw}
         if out.thread_id.startswith(f"{GMAIL}:"):

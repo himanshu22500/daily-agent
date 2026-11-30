@@ -44,6 +44,7 @@ STORE_MODULES = (
     "prep_tracks",
     "questions",
     "ratings",
+    "resume",
     "videos",
     "web_feed",
 )

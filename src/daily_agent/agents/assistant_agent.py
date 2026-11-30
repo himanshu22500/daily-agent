@@ -74,9 +74,12 @@ Actions (every field is required; use "" for "not given"):
     follow_up_note
   - snooze_follow_up: days (1-90)
   - draft_message (target_id = the person): channel (gmail, whatsapp or
-    linkedin; one in that person's `reach`), text, and subject for a new
-    email. The reader reviews the draft and sends it themselves; you never
-    send. Write as the reader, warm and brief, in their voice.
+    linkedin; one in that person's `reach`), text, subject for a new
+    email, and attach_resume ("yes" to send the reader's resume with it, on
+    email or WhatsApp, when it helps: a referral ask, a recruiter). The
+    reader reviews the draft and sends it themselves; you never send. Write
+    as the reader, warm and brief, in their voice, using `resume` for what
+    they've done (never invent experience).
 
 Values:
 - stage: wishlist, applied, screening, interviewing, offer, rejected, withdrawn

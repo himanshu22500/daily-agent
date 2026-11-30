@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% set section = "resume" %}
+{% block title %}My resume{% endblock %}
+{% block content %}
+<main class="jobs">
+  <div class="jobs-head">
+    <h1>My resume</h1>
+    <p class="jobs-sub">The newest one is used for outreach: the assistant reads it, and drafts can attach it on email or WhatsApp.</p>
+  </div>
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+  {% set current = versions[0] if versions else none %}
+  {% if current %}
+  <section class="panel resume-current">
+    <h2>Current</h2>
+    <p class="resume-file"><a href="/resume/{{ current.id }}.pdf" target="_blank" rel="noopener">📄 {{ current.filename }}</a> <span class="dim">· {{ current.size_label }} · uploaded {{ current.uploaded_at|ago_long }}</span></p>
+    {% if current.text %}
+    <details class="add-box"><summary>The text the assistant reads</summary><pre class="resume-text">{{ current.text }}</pre></details>
+    {% else %}
+    <p class="form-error">No text could be read from this PDF (a scan?), so drafts can't use it; the file can still be attached.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+  <form method="post" action="/resume" enctype="multipart/form-data" class="panel resume-upload">
+    <h2>{{ "Upload a new version" if current else "Upload your resume" }}</h2>
+    <input type="file" name="file" accept="application/pdf,.pdf" required>
+    <div class="form-bar"><button type="submit" class="btn-primary">Upload</button><span class="dim small">PDF, up to 5 MB</span></div>
+  </form>
+  {% if versions|length > 1 %}
+  <section class="panel">
+    <h2>Earlier versions</h2>
+    {% for r in versions[1:] %}
+    <div class="person-row resume-old">
+      <a href="/resume/{{ r.id }}.pdf" target="_blank" rel="noopener">{{ r.filename }}</a> <span class="dim">· {{ r.uploaded_at|ago_long }}</span>
+      <form method="post" action="/resume" enctype="multipart/form-data" class="inline-form" onsubmit="return confirm('Delete this version?')"><input type="hidden" name="delete" value="{{ r.id }}"><button type="submit" class="act act-danger">Delete</button></form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</main>
+{% endblock %}

@@ -1,0 +1,248 @@
+"""My resume, and attaching it to outreach (#186). Offline: a hand-made PDF,
+fake connectors, httpx.MockTransport for Gmail and the WhatsApp daemon."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from datetime import datetime, timezone
+from email import message_from_bytes
+
+import httpx
+import pytest
+from starlette.testclient import TestClient
+
+from daily_agent.agents.assistant_agent import Action
+from daily_agent.db_copy import STORE_MODULES
+from daily_agent.feed.assistant import Applier, job_state
+from daily_agent.feed.job_search import JobSearch
+from daily_agent.feed.messages import (
+    DRAFT,
+    GMAIL,
+    LINKEDIN,
+    QUEUED,
+    WHATSAPP,
+    MessageError,
+    MessageStore,
+    MessageSync,
+    Outgoing,
+    Sent,
+)
+from daily_agent.feed.resume import ResumeError, Resumes, clean_filename
+from daily_agent.sources.gmail import Gmail
+from daily_agent.sources.whatsapp import WhatsApp
+from daily_agent.web.app import create_app
+
+NOW = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
+
+
+def make_pdf(text: str) -> bytes:
+    """A one-page PDF with ``text`` in Helvetica (enough for pypdf)."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        xref,
+    )
+    return bytes(out)
+
+
+PDF = make_pdf("Himanshu Mishra Backend Engineer Node.js Postgres")
+
+
+@pytest.fixture
+def db(tmp_path) -> str:
+    return str(tmp_path / "cv.db")
+
+
+def test_a_resume_uploads_with_its_text_and_versions(db):
+    resumes = Resumes(db)
+    assert resumes.current() is None
+    old = resumes.upload("old cv.pdf", PDF, now=NOW.replace(day=1, month=11))
+    new = resumes.upload(
+        "Himanshu_Resume_2026", make_pdf("Senior Backend Engineer"), now=NOW
+    )
+    assert "Himanshu Mishra Backend Engineer" in old.text
+    assert resumes.current().id == new.id and new.filename == "Himanshu_Resume_2026.pdf"
+    assert [r.id for r in resumes.all()] == [new.id, old.id]
+    filename, data = resumes.file(old.id)
+    assert filename == "old cv.pdf" and data == PDF
+    resumes.delete(new.id)
+    assert resumes.current().id == old.id
+    assert "resume" in STORE_MODULES
+
+
+@pytest.mark.parametrize(
+    "data, error",
+    [
+        (b"", "Pick a PDF first."),
+        (b"hello", "Upload your resume as a PDF."),
+        (b"%PDF" + b"x" * (5 * 1024 * 1024), "over 5 MB"),
+        (b"%PDF-1.4 broken", "couldn't be read"),
+    ],
+)
+def test_bad_files_are_refused(db, data, error):
+    with pytest.raises(ResumeError, match=error):
+        Resumes(db).upload("x.pdf", data)
+
+
+def test_filenames_are_cleaned():
+    assert clean_filename("../../etc/pass wd") == "pass wd.pdf"
+    assert clean_filename('a"b<c>.pdf') == "abc.pdf"
+
+
+def test_the_resume_page(db):
+    client = TestClient(create_app(db), follow_redirects=False)
+    assert "Upload your resume" in client.get("/resume").text
+    res = client.post("/resume", files={"file": ("cv.pdf", PDF, "application/pdf")})
+    assert res.status_code == 303
+    page = client.get("/resume").text
+    assert "cv.pdf" in page and "Himanshu Mishra Backend Engineer" in page
+    (r,) = Resumes(db).all()
+    pdf = client.get(f"/resume/{r.id}.pdf")
+    assert pdf.content == PDF and pdf.headers["content-type"] == "application/pdf"
+    bad = client.post("/resume", files={"file": ("cv.txt", b"text", "text/plain")})
+    assert bad.status_code == 400 and "as a PDF" in bad.text
+    client.post("/resume", files={"file": ("cv2.pdf", PDF, "application/pdf")})
+    assert "Earlier versions" in client.get("/resume").text
+    client.post("/resume", data={"delete": r.id})
+    assert len(Resumes(db).all()) == 1
+    assert client.get("/resume/nope.pdf").status_code == 404
+    cross = client.post(
+        "/resume", data={"delete": "x"}, headers={"Origin": "https://evil.example"}
+    )
+    assert cross.status_code == 403
+
+
+def test_a_reply_can_carry_the_resume_to_the_connector(db):
+    mail, resumes = MessageStore(db), Resumes(db)
+    cv = resumes.upload("cv.pdf", PDF)
+    mail.set_handles("p1", {"gmail": "ankit@x.com", "linkedin": "ankit"})
+    out = mail.queue(
+        "p1",
+        GMAIL,
+        "Please find my resume.",
+        subject="Referral",
+        now=NOW,
+        resume_id=cv.id,
+    )
+    assert mail.attachment(out.id) == cv.id
+    with pytest.raises(MessageError, match="LinkedIn"):
+        mail.queue("p1", LINKEDIN, "hi", now=NOW, resume_id=cv.id)
+    got = []
+
+    class Channel:
+        channel = GMAIL
+
+        async def account(self):
+            return "me@x.com"
+
+        async def fetch(self, handles, *, since):
+            return []
+
+        async def send(self, out, *, reply_to, attachment=None):
+            got.append(attachment)
+            return Sent("t1", "m1", NOW)
+
+    asyncio.run(MessageSync(db, [Channel()]).run_once())
+    assert got == [("cv.pdf", PDF)]
+    second = mail.queue("p1", GMAIL, "again", subject="x", now=NOW, resume_id=cv.id)
+    resumes.delete(cv.id)
+    asyncio.run(MessageSync(db, [Channel()]).run_once())
+    assert mail.outgoing(second.id).error == "the attached resume was deleted"
+
+
+def test_gmail_and_whatsapp_send_the_pdf():
+    sent = []
+
+    def gmail(request):
+        if "oauth2" in str(request.url):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 3600})
+        if request.url.path.endswith("/profile"):
+            return httpx.Response(200, json={"emailAddress": "me@x.com"})
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "s", "threadId": "t"})
+
+    out = Outgoing(
+        "o1",
+        "p1",
+        GMAIL,
+        "ankit@x.com",
+        "",
+        "Referral",
+        "Resume attached.",
+        QUEUED,
+        NOW,
+    )
+    asyncio.run(
+        Gmail("c", "s", "r", transport=httpx.MockTransport(gmail)).send(
+            out, reply_to=None, attachment=("cv.pdf", PDF)
+        )
+    )
+    mail = message_from_bytes(base64.urlsafe_b64decode(sent[0]["raw"]))
+    parts = [p for p in mail.walk() if p.get_filename()]
+    assert (
+        parts[0].get_filename() == "cv.pdf" and parts[0].get_payload(decode=True) == PDF
+    )
+
+    def daemon(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"id": "x", "chat": "9198", "timestamp": 1764567600}
+        )
+
+    wa_out = Outgoing(
+        "o2", "p1", WHATSAPP, "9198", "", "", "Resume attached", QUEUED, NOW
+    )
+    asyncio.run(
+        WhatsApp("tok", transport=httpx.MockTransport(daemon)).send(
+            wa_out, reply_to=None, attachment=("cv.pdf", PDF)
+        )
+    )
+    doc = sent[-1]["document"]
+    assert (
+        doc["filename"] == "cv.pdf"
+        and base64.b64decode(doc["data"]) == PDF
+        and sent[-1]["text"] == "Resume attached"
+    )
+
+
+def test_the_assistant_reads_the_resume_and_can_attach_it(db):
+    jobs, mail, resumes = JobSearch(db), MessageStore(db), Resumes(db)
+    cv = resumes.upload("cv.pdf", PDF)
+    ankit = jobs.save_person({"name": "Ankit"})
+    mail.set_handles(ankit.id, {"gmail": "ankit@x.com"})
+    assert "Backend Engineer" in job_state(jobs, mail, cv.text)["resume"]
+    applier = Applier(jobs, NOW.date(), mail)
+    applier.apply(
+        [
+            Action(
+                "draft_message",
+                ankit.id,
+                fields={
+                    "channel": "gmail",
+                    "subject": "Referral",
+                    "text": "Hi Ankit",
+                    "attach_resume": "yes",
+                },
+            )
+        ]
+    )
+    (draft,) = mail.outbox(ankit.id)
+    assert draft.state == DRAFT and mail.attachment(draft.id) == cv.id
+    page = TestClient(create_app(db)).get(f"/people/{ankit.id}").text
+    assert "📎 resume" in page and "Attach my resume (cv.pdf" in page

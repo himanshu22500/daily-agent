@@ -17,6 +17,7 @@ dependencies = [
     "jinja2>=3.1",
     "youtube-transcript-api>=1.2",
     "psycopg[binary]>=3.2",
+    "pypdf>=4.2",
 ]
 
 [project.optional-dependencies]

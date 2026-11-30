@@ -23,7 +23,7 @@
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 
 const LOGIN = process.argv.includes('--login');
@@ -31,7 +31,7 @@ const PORT = Number(process.env.DAILY_AGENT_WHATSAPP_PORT || 8790);
 const TOKEN = process.env.DAILY_AGENT_WHATSAPP_TOKEN || '';
 const DATA = process.env.DAILY_AGENT_WHATSAPP_DATA ||
   path.join(os.homedir(), '.local', 'state', 'daily-agent', 'whatsapp');
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 8 * 1024 * 1024; // a resume PDF, base64 (#186)
 const ACK_WAIT_MS = 20000;
 
 if (!LOGIN && !TOKEN) {
@@ -176,9 +176,16 @@ function waitForAck(msg) {
   });
 }
 
-async function send({ to, text }) {
+async function send({ to, text, document }) {
   if (!to || !text) throw new Error('need to and text');
-  const msg = await client.sendMessage(chatId(to), String(text));
+  // With a document (the resume, #186) the text goes as its caption.
+  const msg = document
+    ? await client.sendMessage(
+        chatId(to),
+        new MessageMedia(document.mimetype || 'application/pdf', document.data, document.filename || 'resume.pdf'),
+        { caption: String(text), sendMediaAsDocument: true },
+      )
+    : await client.sendMessage(chatId(to), String(text));
   const ack = await waitForAck(msg);
   if (ack < 1) throw new Error('WhatsApp did not accept the message (no server ack)');
   return { id: msg.id._serialized, chat: String(to).replace(/\D/g, ''), timestamp: msg.timestamp };
