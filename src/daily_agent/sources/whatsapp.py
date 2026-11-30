@@ -13,6 +13,7 @@ the launchd job.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
@@ -113,8 +114,22 @@ class WhatsApp:
             )
         return found
 
-    async def send(self, out: Outgoing, *, reply_to: Message | None) -> Sent:
-        done = await self._call("POST", "/send", {"to": out.to, "text": out.text})
+    async def send(
+        self,
+        out: Outgoing,
+        *,
+        reply_to: Message | None,
+        attachment: tuple[str, bytes] | None = None,
+    ) -> Sent:
+        body: dict = {"to": out.to, "text": out.text}
+        if attachment is not None:
+            filename, data = attachment
+            body["document"] = {
+                "filename": filename,
+                "mimetype": "application/pdf",
+                "data": base64.b64encode(data).decode(),
+            }
+        done = await self._call("POST", "/send", body)
         return Sent(
             thread_external_id=done["chat"],
             external_id=done["id"],

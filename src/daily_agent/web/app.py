@@ -37,6 +37,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from ..feed.contact_import import add_people
+from ..feed.resume import ResumeError, Resumes
 from ..feed.messages import (
     CHANNELS,
     FIND_OUTREACH,
@@ -277,6 +278,7 @@ def create_app(
     jobs = JobSearch(db_path)
     mail = MessageStore(db_path)
     chat_jobs = JobQueue(db_path)
+    resumes = Resumes(db_path)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -858,6 +860,7 @@ def create_app(
         outcome_names=OUTCOMES,
         company_of=jobs.company,
         channel_names=CHANNELS,
+        current_resume=resumes.current,
         unread_threads=mail.unread,
         person_of=jobs.person,
     )
@@ -1046,6 +1049,9 @@ def create_app(
                 "handles": mail.handles(found.id),
                 "conversation": mail.messages(found.id),
                 "outbox": mail.outbox(found.id),
+                "outbox_files": {
+                    o.id: mail.attachment(o.id) for o in mail.outbox(found.id)
+                },
                 "msg_error": msg_error,
                 "msg_form": msg_form or {},
             },
@@ -1059,12 +1065,14 @@ def create_app(
             mail.set_handles(person_id, {c: form.get(c, "") for c in CHANNELS})
             return "#messages"
         if do == "send":
+            current = resumes.current() if form.get("attach") == "1" else None
             mail.queue(
                 person_id,
                 form.get("channel", ""),
                 form.get("text", ""),
                 subject=form.get("subject", ""),
                 now=now,
+                resume_id=current.id if current else "",
             )
             return "#messages-end"
         outbox_id = form.get("outbox", "")
@@ -1183,6 +1191,51 @@ def create_app(
             request,
             "import_review.html",
             {"job": job, "added": added, "problems": problems},
+        )
+
+    # --- my resume (#186) ---------------------------------------------- #
+    async def resume_page(request: Request) -> Response:
+        """The resume: GET shows it; POST uploads a PDF (multipart ``file``)
+        or deletes a version (``delete=<id>``)."""
+        error = ""
+        status = 200
+        if request.method == "POST":
+            if not _same_origin(request):
+                return PlainTextResponse("Cross-site request refused.", status_code=403)
+            if int(request.headers.get("content-length") or 0) > 6 * 1024 * 1024:
+                return PlainTextResponse("That file is over 5 MB.", status_code=413)
+            form = await request.form()
+            try:
+                if form.get("delete"):
+                    await run_in_threadpool(resumes.delete, str(form["delete"]))
+                else:
+                    upload = form.get("file")
+                    if upload is None or not hasattr(upload, "read"):
+                        raise ResumeError("Pick a PDF first.")
+                    data = await upload.read()
+                    await run_in_threadpool(resumes.upload, upload.filename or "", data)
+                return RedirectResponse("/resume", status_code=303)
+            except ResumeError as exc:
+                error, status = str(exc), 400
+        return _jobs_page(
+            request,
+            "resume.html",
+            {"versions": resumes.all(), "error": error},
+            status,
+        )
+
+    def resume_file(request: Request) -> Response:
+        found = resumes.file(request.path_params["id"])
+        if found is None:
+            return PlainTextResponse("No such resume.", status_code=404)
+        filename, data = found
+        return Response(
+            data,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Cache-Control": "private, max-age=3600",
+            },
         )
 
     # --- the assistant (#173) ------------------------------------------- #
@@ -1574,6 +1627,8 @@ def create_app(
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),
             Route("/messages", messages_page),
+            Route("/resume", resume_page, methods=["GET", "POST"]),
+            Route("/resume/{id}.pdf", resume_file),
             Route("/messages/import", import_page, methods=["GET", "POST"]),
             Route("/messages/outreach", outreach, methods=["POST"]),
             Route("/messages/import/{job}", import_review, methods=["GET", "POST"]),

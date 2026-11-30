@@ -28,6 +28,7 @@ from sqlmodel import Field, SQLModel, func, select
 from ..agents.assistant_agent import Action, AgentReply, AgentRequest
 from ..db import create_tables, make_engine, session_scope
 from .messages import CHANNELS, DRAFT, MessageError, MessageStore
+from .resume import Resumes
 from .job_search import (
     OUTCOMES,
     ROUND_KINDS,
@@ -402,6 +403,8 @@ class Applier:
             if person is None or self.mail is None:
                 raise KeyError(a.target_id)
             channel = a.fields.get("channel", "")
+            attach = a.fields.get("attach_resume", "").lower() in ("yes", "true")
+            current = Resumes(self.mail.db_path).current() if attach else None
             draft = self.mail.queue(
                 person.id,
                 channel,
@@ -409,6 +412,7 @@ class Applier:
                 subject=a.fields.get("subject", ""),
                 now=datetime.now().astimezone(),
                 state=DRAFT,
+                resume_id=current.id if current else "",
             )
             self.changes.append(
                 Change(
@@ -469,8 +473,14 @@ def undo(
 # --- the Mac's side ----------------------------------------------------------------- #
 
 
-def job_state(jobs: JobSearch, mail: MessageStore | None = None) -> dict:
-    """The whole job search as Claude sees it (with each person's channels)."""
+RESUME_CHARS = 8000
+
+
+def job_state(
+    jobs: JobSearch, mail: MessageStore | None = None, resume_text: str = ""
+) -> dict:
+    """The whole job search as Claude sees it (with each person's channels
+    and the reader's resume)."""
     people = jobs.people()
     return {
         "companies": [
@@ -490,6 +500,7 @@ def job_state(jobs: JobSearch, mail: MessageStore | None = None) -> dict:
             }
             for p in people
         ],
+        **({"resume": resume_text[:RESUME_CHARS]} if resume_text else {}),
         "vocabulary": {
             "stages": list(STAGES),
             "round_kinds": list(ROUND_KINDS),
@@ -512,6 +523,7 @@ class AssistantSync:
         clock: Callable[[], datetime] = now_utc,
     ) -> None:
         self.store = AssistantStore(db_path)
+        self.db_path = db_path
         self.jobs = JobSearch(db_path)
         self.mail = MessageStore(db_path)
         self.agent = agent
@@ -535,7 +547,11 @@ class AssistantSync:
         request = AgentRequest(
             message=row.text,
             today=self.today().isoformat(),
-            state=job_state(self.jobs, self.mail),
+            state=job_state(
+                self.jobs,
+                self.mail,
+                (current.text if (current := Resumes(self.db_path).current()) else ""),
+            ),
             conversation=[(t.text, t.reply) for t in earlier[-HISTORY:]],
         )
         try:

@@ -110,6 +110,15 @@ class OutboxRow(SQLModel, table=True):
     error: str = ""
 
 
+class AttachmentRow(SQLModel, table=True):
+    """A file going out with a message: the reader's resume (#186)."""
+
+    __tablename__ = "msg_attachments"
+
+    outbox_id: str = Field(primary_key=True)
+    resume_id: str
+
+
 class SyncStateRow(SQLModel, table=True):
     __tablename__ = "msg_sync_state"
 
@@ -297,6 +306,7 @@ def snippet(text: str, limit: int = 160) -> str:
 
 class MessageStore:
     def __init__(self, db_path: str | Path) -> None:
+        self.db_path = str(db_path)
         self._engine = make_engine(str(db_path))
         create_tables(
             self._engine,
@@ -306,6 +316,7 @@ class MessageStore:
             OutboxRow,
             SyncStateRow,
             HandleFetchedRow,
+            AttachmentRow,
         )
 
     # handles
@@ -526,6 +537,7 @@ class MessageStore:
         now: datetime,
         subject: str = "",
         state: str = QUEUED,
+        resume_id: str = "",
     ) -> Outgoing:
         """A reply to send from the Mac (or, with ``state=DRAFT``, to review)."""
         body = str(text or "").replace("\r\n", "\n").strip()
@@ -565,9 +577,19 @@ class MessageStore:
             state=state,
             created_at=iso(now),
         )
+        if resume_id and channel == LINKEDIN:
+            raise MessageError("LinkedIn messages can't carry the resume.")
         with session_scope(self._engine) as session:
             session.add(row)
+            if resume_id:
+                session.add(AttachmentRow(outbox_id=row.id, resume_id=resume_id))
         return _outgoing(row)
+
+    def attachment(self, outbox_id: str) -> str:
+        """The resume going out with a message ("" if none)."""
+        with session_scope(self._engine) as session:
+            row = session.get(AttachmentRow, outbox_id)
+        return row.resume_id if row else ""
 
     def outbox(self, person_id: str | None = None) -> list[Outgoing]:
         """Drafts and messages not sent yet (or that failed)."""
@@ -792,8 +814,20 @@ class MessageSync:
                 reply_to = (
                     self.store.last_message(out.thread_id) if out.thread_id else None
                 )
+                extra = {}
+                resume_id = self.store.attachment(out.id)
+                if resume_id:
+                    from .resume import Resumes
+
+                    found = Resumes(self.db_path).file(resume_id)
+                    if found is None:
+                        self.store.send_failed(
+                            out.id, "the attached resume was deleted"
+                        )
+                        continue
+                    extra["attachment"] = found
                 try:
-                    done = await connector.send(out, reply_to=reply_to)
+                    done = await connector.send(out, reply_to=reply_to, **extra)
                 except Exception as exc:  # noqa: BLE001 - retried
                     self.store.send_failed(out.id, first_line(exc))
                     report.errors.append(f"{channel} send: {first_line(exc)}")

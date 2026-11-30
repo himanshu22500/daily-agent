@@ -1916,3 +1916,12 @@ html.reading .ai-fab { display: none; }
 .msg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 6px; }
 .outreach-form { display: flex; align-items: center; gap: 10px; margin: 0; }
 .outreach-form select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+
+/* My resume (#186) */
+.resume-file a { color: var(--new); font-weight: 600; text-decoration: none; }
+.resume-text { max-height: 360px; margin: 0 16px 16px; padding: 10px; overflow: auto; border-radius: 10px; background: var(--code); font: 0.82rem/1.5 var(--mono); white-space: pre-wrap; }
+.resume-upload input[type=file] { display: block; margin: 4px 0; }
+.resume-old { display: flex; align-items: center; gap: 8px; }
+.resume-old a { color: var(--text); }
+.inline-form { margin: 0 0 0 auto; }
+.attach-cv { display: flex; align-items: center; gap: 6px; }
