@@ -34,10 +34,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlmodel import Field, SQLModel, select
 
-from ..db import create_tables, make_engine, session_scope
+from ..db import column_names, create_tables, make_engine, session_scope
 
 # Stages, in pipeline order. The first five are the live pipeline.
 WISHLIST, APPLIED, SCREENING, INTERVIEWING, OFFER = (
@@ -84,6 +84,14 @@ OUTCOMES: dict[str, str] = {
     PASSED: "Passed",
     FAILED: "Didn't pass",
     CANCELLED: "Cancelled",
+}
+
+# Why someone is inactive (#212).
+CLOSE_REASONS: dict[str, str] = {
+    "rejected": "Rejected",
+    "no_reply": "No reply",
+    "not_interested": "Not interested",
+    "": "Inactive",
 }
 
 MAX_SHORT, MAX_NOTES = 200, 10_000
@@ -147,6 +155,10 @@ class PersonRow(SQLModel, table=True):
     follow_up_on: str = ""  # YYYY-MM-DD, local; "" = nothing to follow up
     follow_up_note: str = ""
     last_contacted_on: str = ""
+    # Inactive (#212): a rejection, or no longer worth chasing. Kept, but out
+    # of follow-ups, "waiting on a reply" and the main list.
+    closed_on: str = ""  # YYYY-MM-DD; "" = active
+    closed_reason: str = ""  # one of CLOSE_REASONS
     created_at: str
     updated_at: str
 
@@ -229,6 +241,16 @@ class Person:
     follow_up_on: str
     follow_up_note: str
     last_contacted_on: str
+    closed_on: str = ""
+    closed_reason: str = ""
+
+    @property
+    def active(self) -> bool:
+        return not self.closed_on
+
+    @property
+    def closed_label(self) -> str:
+        return CLOSE_REASONS.get(self.closed_reason, "Inactive")
 
     @property
     def contact_href(self) -> str:
@@ -446,6 +468,8 @@ def _person(row: PersonRow) -> Person:
         row.follow_up_on,
         row.follow_up_note,
         row.last_contacted_on,
+        row.closed_on or "",
+        row.closed_reason or "",
     )
 
 
@@ -460,6 +484,18 @@ class JobSearch:
         self.db_path = str(db_path)
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, CompanyRow, RoundRow, PersonRow, EventRow)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the inactive columns (#212) to a ``job_people`` table made
+        before them. Defaults keep inserts from older code working."""
+        with session_scope(self._engine) as session:
+            cols = column_names(session, "job_people")
+            for col in ("closed_on", "closed_reason"):
+                if col not in cols:
+                    session.execute(
+                        text(f"ALTER TABLE job_people ADD COLUMN {col} TEXT DEFAULT ''")
+                    )
 
     # --- companies ----------------------------------------------------------- #
     def companies(self) -> list[Company]:
@@ -768,7 +804,8 @@ class JobSearch:
 
     # --- people ----------------------------------------------------------------- #
     def people(self, company_id: str | None = None) -> list[Person]:
-        """People with a follow-up first (soonest first), then by name."""
+        """Active people with a follow-up first (soonest first), then by
+        name; inactive people last."""
         with session_scope(self._engine) as session:
             query = select(PersonRow)
             if company_id is not None:
@@ -776,7 +813,12 @@ class JobSearch:
             rows = session.exec(query).all()
         return sorted(
             map(_person, rows),
-            key=lambda p: (not p.follow_up_on, p.follow_up_on, p.name.lower()),
+            key=lambda p: (
+                not p.active,
+                not p.follow_up_on,
+                p.follow_up_on,
+                p.name.lower(),
+            ),
         )
 
     def person(self, person_id: str) -> Person | None:
@@ -812,6 +854,24 @@ class JobSearch:
             session.add(row)
             session.flush()
             return _person(row)
+
+    def close_person(
+        self, person_id: str, today: date, reason: str = "", *, now=None
+    ) -> None:
+        """Mark someone inactive (a rejection, say): their follow-up goes."""
+        if reason and reason not in CLOSE_REASONS:
+            raise JobError("Unknown reason.")
+        self._update_person(
+            person_id,
+            closed_on=today.isoformat(),
+            closed_reason=reason,
+            follow_up_on="",
+            follow_up_note="",
+            now=now,
+        )
+
+    def reopen_person(self, person_id: str, *, now=None) -> None:
+        self._update_person(person_id, closed_on="", closed_reason="", now=now)
 
     def follow_up_done(self, person_id: str, today: date, *, now=None) -> None:
         """Followed up: record the contact, clear the follow-up."""
@@ -869,6 +929,7 @@ class JobSearch:
                 select(PersonRow)
                 .where(PersonRow.follow_up_on != "")
                 .where(PersonRow.follow_up_on <= today.isoformat())
+                .where((PersonRow.closed_on == "") | (PersonRow.closed_on.is_(None)))
                 .order_by(PersonRow.follow_up_on, PersonRow.name)
             ).all()
         return list(map(_person, rows))

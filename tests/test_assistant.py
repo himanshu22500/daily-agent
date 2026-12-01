@@ -285,3 +285,21 @@ def test_undo_from_the_page(db):
         == 400
     )
     assert client.post("/assistant/nope/undo", data={"change": "0"}).status_code == 404
+
+
+def test_the_assistant_marks_a_rejection_inactive_and_undoes_it(db):
+    jobs, store = JobSearch(db), AssistantStore(db)
+    tanisha = jobs.save_person({"name": "Tanisha", "follow_up_on": "2026-12-03"})
+    applier = Applier(jobs, TODAY)
+    applier.apply([Action("close_person", tanisha.id, fields={"reason": "rejected"})])
+    closed = jobs.person(tanisha.id)
+    assert not closed.active and closed.closed_label == "Rejected"
+    assert closed.follow_up_on == ""
+    assert applier.changes[0].label == "Tanisha: inactive (Rejected)"
+    turn = store.say("Tanisha sent a rejection", now=NOW)
+    store.record(turn.id, "ok", applier.changes, now=NOW)
+    undo(store, jobs, turn.id, 0)
+    back = jobs.person(tanisha.id)
+    assert back.active and back.follow_up_on == "2026-12-03"
+    applier.apply([Action("close_person", tanisha.id, fields={"reason": "bored"})])
+    assert applier.problems == ["close person: Unknown reason."]

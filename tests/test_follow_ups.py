@@ -176,3 +176,12 @@ def test_a_silence_older_than_a_month_isnt_waiting(setup):
         now=NOON,
     )
     assert waiting_on_reply(jobs, mail, zone=IST, today=TODAY) == []
+
+
+def test_inactive_people_arent_waiting(setup):
+    _, jobs, mail = setup
+    priya = _person(jobs, mail, edited=at(1))
+    mail.add([msg(OUT, 3)], now=NOON)
+    assert len(waiting_on_reply(jobs, mail, zone=IST, today=TODAY)) == 1
+    jobs.close_person(priya.id, TODAY, "rejected")
+    assert waiting_on_reply(jobs, mail, zone=IST, today=TODAY) == []

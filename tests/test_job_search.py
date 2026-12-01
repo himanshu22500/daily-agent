@@ -297,3 +297,72 @@ def test_a_saved_phone_is_called_not_duplicated(client):
     people = client.get("/people").text
     assert people.count('href="tel:+919876543210"') == 1
     assert "Contact</a>" not in people  # nothing to message them on yet
+
+
+def test_closing_a_person_drops_their_follow_up_and_sorts_them_last(jobs):
+    tanisha = jobs.save_person({"name": "Tanisha", "follow_up_on": "2026-11-30"})
+    jobs.save_person({"name": "Zed"})
+    assert [p.name for p in jobs.follow_ups_due(TODAY)] == ["Tanisha"]
+    jobs.close_person(tanisha.id, TODAY, "rejected")
+    assert jobs.follow_ups_due(TODAY) == []
+    assert [p.name for p in jobs.people()] == ["Zed", "Tanisha"]
+    closed = jobs.person(tanisha.id)
+    assert (closed.closed_on, closed.closed_label) == ("2026-12-01", "Rejected")
+    jobs.save_person({**closed.__dict__, "notes": "nice"}, tanisha.id)
+    assert not jobs.person(tanisha.id).active  # an edit keeps them inactive
+    jobs.reopen_person(tanisha.id)
+    assert jobs.person(tanisha.id).active
+
+
+def test_an_old_people_table_gets_the_inactive_columns(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE job_people (id TEXT PRIMARY KEY, name TEXT NOT NULL,"
+        " title TEXT, company_id TEXT, contact TEXT, notes TEXT,"
+        " follow_up_on TEXT, follow_up_note TEXT, last_contacted_on TEXT,"
+        " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    con.execute(
+        "INSERT INTO job_people VALUES ('p1', 'Old', '', '', '', '', '', '', '',"
+        " '2026-01-01', '2026-01-01')"
+    )
+    con.commit()
+    con.close()
+    jobs = JobSearch(str(path))
+    assert jobs.person("p1").active
+    jobs.close_person("p1", TODAY)
+    assert jobs.person("p1").closed_label == "Inactive"
+
+
+def test_people_can_be_searched_and_marked_inactive(client):
+    blinkit = client.post("/companies", data={"name": "Blinkit"}).headers["location"]
+    client.post(
+        "/people",
+        data={
+            "name": "Tanisha Khandelwal",
+            "title": "HR",
+            "company_id": blinkit.rsplit("/", 1)[1],
+        },
+    )
+    client.post("/people", data={"name": "Ankit"})
+    found = client.get("/people?q=blinkit").text  # by company
+    assert "Tanisha Khandelwal" in found and ">Ankit<" not in found
+    assert "Tanisha" in client.get("/people?q=tanisha%20hr").text
+    assert "No people match" in client.get("/people?q=zomato").text
+
+    tanisha = re.search(r'href="(/people/[^"]+)">Tanisha', found).group(1)
+    page = client.get(tanisha).text
+    assert "Mark inactive" in page
+    res = client.post(tanisha, data={"do": "close", "reason": "rejected"})
+    assert res.status_code == 303
+    assert "Rejected</strong> · inactive since" in client.get(tanisha).text
+    active = client.get("/people").text
+    assert "Tanisha" not in active and 'Inactive <span class="count">1' in active
+    assert "Tanisha" in client.get("/people?show=inactive").text
+    assert client.post(tanisha, data={"do": "close", "reason": "x"}).status_code == 400
+    client.post(tanisha, data={"do": "reopen"})
+    assert "Tanisha" in client.get("/people").text
+    assert ">Ankit<" in client.get("/people").text

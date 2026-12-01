@@ -64,6 +64,7 @@ from ..feed.job_mail import undo as undo_mail
 from ..feed.job_search import (
     ACTIVE,
     APPLIED,
+    CLOSE_REASONS,
     NOTE,
     OUTCOMES,
     ROUND_KINDS,
@@ -961,6 +962,7 @@ def create_app(
         outcome_names=OUTCOMES,
         company_of=jobs.company,
         channel_names=CHANNELS,
+        close_reasons=CLOSE_REASONS,
         reach_link=_reach_link,
         call_link=_call_link,
         show_phone=show_phone,
@@ -1116,11 +1118,21 @@ def create_app(
         return RedirectResponse(f"/companies/{company_id}{anchor}", status_code=303)
 
     def _people_page(request, *, error="", form=None, status=200):
+        query = " ".join(request.query_params.get("q", "").split())[:100]
+        inactive = request.query_params.get("show") == "inactive"
+        everyone = jobs.people()
+        if query:
+            everyone = [p for p in everyone if _person_matches(p, query)]
+        shown = [p for p in everyone if p.active != inactive]
         return _jobs_page(
             request,
             "people.html",
             {
-                "people": jobs.people(),
+                "people": shown,
+                "query": query,
+                "inactive": inactive,
+                "active_count": sum(p.active for p in everyone),
+                "inactive_count": sum(not p.active for p in everyone),
                 "handles_of": mail.all_handles(),
                 "companies": jobs.companies(),
                 "error": error,
@@ -1128,6 +1140,21 @@ def create_app(
             },
             status,
         )
+
+    def _person_matches(person, query: str) -> bool:
+        """Every word of ``query`` is in their name, role, company, contact
+        or notes (any case)."""
+        company = jobs.company(person.company_id) if person.company_id else None
+        haystack = " ".join(
+            (
+                person.name,
+                person.title,
+                company.name if company else "",
+                person.contact,
+                person.notes,
+            )
+        ).lower()
+        return all(word in haystack for word in query.lower().split())
 
     async def people(request: Request) -> Response:
         """Everyone to keep in touch with (GET), or a new person (POST)."""
@@ -1174,6 +1201,12 @@ def create_app(
                 return RedirectResponse(f"/people/{person_id}{anchor}", status_code=303)
             if do == "save":
                 await run_in_threadpool(jobs.save_person, form, person_id)
+            elif do == "close":
+                await run_in_threadpool(
+                    jobs.close_person, person_id, today(), form.get("reason", "")
+                )
+            elif do == "reopen":
+                await run_in_threadpool(jobs.reopen_person, person_id)
             elif do == "done":
                 await run_in_threadpool(jobs.follow_up_done, person_id, today())
             elif do == "snooze":
