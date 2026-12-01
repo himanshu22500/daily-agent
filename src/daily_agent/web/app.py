@@ -213,13 +213,23 @@ def _day(value: str) -> str:
     return label if day.year == date.today().year else f"{label} {day.year}"
 
 
-def _reach_link(person, handles: dict[str, str] | None) -> str:
-    """How to reach someone from their card: the contact they were saved
-    with, else a WhatsApp chat, an email or a LinkedIn profile from the
-    handles their messages sync on."""
-    if person.contact_href:
+def _call_link(person, handles: dict[str, str] | None) -> str:
+    """A ``tel:`` link for someone with a number: the phone they were saved
+    with, else their WhatsApp number (every WhatsApp contact has a phone)."""
+    if person.contact_href.startswith("tel:"):
         return person.contact_href
+    number = (handles or {}).get("whatsapp", "")
+    return "tel:+" + number if number else ""
+
+
+def _reach_link(person, handles: dict[str, str] | None) -> str:
+    """How to message someone from their card: the contact they were saved
+    with, else a WhatsApp chat, an email or a LinkedIn profile from the
+    handles their messages sync on. A bare phone is left to the Call button
+    unless there's nothing else."""
     handles = handles or {}
+    if person.contact_href and not person.contact_href.startswith("tel:"):
+        return person.contact_href
     for channel in ("whatsapp", "gmail", "linkedin"):
         link = handle_link(channel, handles.get(channel, ""))
         if link:
@@ -952,6 +962,7 @@ def create_app(
         company_of=jobs.company,
         channel_names=CHANNELS,
         reach_link=_reach_link,
+        call_link=_call_link,
         show_phone=show_phone,
         current_resume=resumes.current,
         unread_threads=mail.unread,

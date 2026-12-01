@@ -10,6 +10,8 @@
   <h1>{{ p.name }}</h1>
   <p class="jobs-sub">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</p>
 </div>
+{% set call = call_link(p, handles) %}
+{% if call and not p.contact_href.startswith('tel:') %}<p class="co-facts"><a href="{{ call }}">Call {{ show_phone(call[5:]) }}</a></p>{% endif %}
 {% if p.contact %}<p class="co-facts">{% if p.contact_href %}<a href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">{{ show_phone(p.contact_href[4:]) if p.contact_href.startswith('tel:+') else p.contact }}</a>{% else %}{{ p.contact }}{% endif %}</p>{% endif %}
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {{ follow_up(p, today, "/people/" ~ p.id) }}
