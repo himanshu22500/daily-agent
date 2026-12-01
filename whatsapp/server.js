@@ -215,25 +215,35 @@ async function readChat({ chat, limit = 100 }) {
 }
 
 // sendMessage resolves once the message is queued locally; wait until
-// WhatsApp's servers have it (ack >= 1) so a reply is never lost.
-function waitForAck(msg) {
-  return new Promise((resolve) => {
-    const id = msg.id._serialized;
-    let best = msg.ack || 0;
-    const onAck = (m, ack) => {
-      if (m.id._serialized !== id) return;
-      best = Math.max(best, ack);
-      if (best >= 1) finish();
-    };
-    const timer = setTimeout(finish, ACK_WAIT_MS);
-    function finish() {
-      clearTimeout(timer);
-      client.removeListener('message_ack', onAck);
-      resolve(best);
-    }
-    client.on('message_ack', onAck);
-    if (best >= 1) finish();
-  });
+// WhatsApp's servers have it (ack >= 1), or WhatsApp says it failed (-1).
+//
+// This polls the message instead of listening for 'message_ack': when
+// whatsapp-web.js never fires 'ready' (the "connected state" start above),
+// it never attaches its event listeners either, so no ack event ever came
+// and every send "failed" after 20 s -- though it had gone out. The outbox
+// then sent it again, three times in all (2026-12-01).
+const ACK_POLL_MS = 1000;
+
+async function currentAck(id) {
+  try {
+    const m = await client.getMessageById(id);
+    return m ? m.ack : null;
+  } catch (e) {
+    if (isDeadPage(e)) throw e;
+    return null;
+  }
+}
+
+async function waitForAck(msg) {
+  const id = msg.id._serialized;
+  let ack = msg.ack || 0;
+  const deadline = Date.now() + ACK_WAIT_MS;
+  while (ack >= 0 && ack < 1 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, ACK_POLL_MS));
+    const now = await currentAck(id);
+    if (now !== null && now !== undefined) ack = now;
+  }
+  return ack;
 }
 
 async function send({ to, text, document }) {
@@ -247,8 +257,13 @@ async function send({ to, text, document }) {
       )
     : await client.sendMessage(chatId(to), String(text));
   const ack = await waitForAck(msg);
-  if (ack < 1) throw new Error('WhatsApp did not accept the message (no server ack)');
-  return { id: msg.id._serialized, chat: String(to).replace(/\D/g, ''), timestamp: msg.timestamp };
+  // Only a definite failure is an error: the outbox retries errors, and a
+  // retry of a message that did go out sends it twice.
+  if (ack < 0) throw new Error('WhatsApp rejected the message');
+  // Still pending (the clock icon): it sits in WhatsApp Web's own queue and
+  // goes out when the connection allows. Sending it again would duplicate it.
+  if (ack < 1) console.error(stamp(), '/send', msg.id._serialized, 'not acked yet; left in WhatsApp\'s queue');
+  return { id: msg.id._serialized, chat: String(to).replace(/\D/g, ''), timestamp: msg.timestamp, pending: ack < 1 };
 }
 
 function reply(res, status, body) {
