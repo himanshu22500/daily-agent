@@ -315,23 +315,27 @@ def test_closing_a_person_drops_their_follow_up_and_sorts_them_last(jobs):
 
 
 def test_an_old_people_table_gets_the_inactive_columns(tmp_path):
-    import sqlite3
+    from sqlalchemy import text
 
-    path = tmp_path / "old.db"
-    con = sqlite3.connect(path)
-    con.execute(
-        "CREATE TABLE job_people (id TEXT PRIMARY KEY, name TEXT NOT NULL,"
-        " title TEXT, company_id TEXT, contact TEXT, notes TEXT,"
-        " follow_up_on TEXT, follow_up_note TEXT, last_contacted_on TEXT,"
-        " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
-    )
-    con.execute(
-        "INSERT INTO job_people VALUES ('p1', 'Old', '', '', '', '', '', '', '',"
-        " '2026-01-01', '2026-01-01')"
-    )
-    con.commit()
-    con.close()
-    jobs = JobSearch(str(path))
+    from daily_agent.db import make_engine
+
+    path = str(tmp_path / "old.db")
+    with make_engine(path).begin() as conn:  # SQLite here, Postgres in CI
+        conn.execute(
+            text(
+                "CREATE TABLE job_people (id TEXT PRIMARY KEY, name TEXT NOT NULL,"
+                " title TEXT, company_id TEXT, contact TEXT, notes TEXT,"
+                " follow_up_on TEXT, follow_up_note TEXT, last_contacted_on TEXT,"
+                " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO job_people VALUES ('p1', 'Old', '', '', '', '', '',"
+                " '', '', '2026-01-01', '2026-01-01')"
+            )
+        )
+    jobs = JobSearch(path)
     assert jobs.person("p1").active
     jobs.close_person("p1", TODAY)
     assert jobs.person("p1").closed_label == "Inactive"
