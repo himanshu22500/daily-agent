@@ -108,7 +108,9 @@ def test_the_daemon_restarts_itself_when_the_whatsapp_page_is_gone():
     from a request or from a once-a-minute watchdog."""
     server = (Path(__file__).parents[1] / "whatsapp" / "server.js").read_text()
     assert "detached Frame" in server and "Execution context was destroyed" in server
-    assert "if (isDeadPage(e)) {" in server and "restartForDeadPage(e.message);" in server
+    assert (
+        "if (isDeadPage(e)) {" in server and "restartForDeadPage(e.message);" in server
+    )
     assert "process.exit(3)" in server
     assert "client.getState()" in server and "WATCHDOG_MS" in server
     assert "if (!ready || restarting) return reply(res, 503" in server
