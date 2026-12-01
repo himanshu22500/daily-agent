@@ -30,6 +30,8 @@
         <span class="co-next">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</span>
       </div>
       {% set reach = reach_link(p, handles_of.get(p.id)) %}
+      {% set call = call_link(p, handles_of.get(p.id)) %}
+      {% if call %}<a class="act" href="{{ call }}">Call</a>{% endif %}
       {% if reach %}<a class="act" href="{{ reach }}" target="_blank" rel="noopener noreferrer">Contact</a>{% endif %}
     </div>
     {{ follow_up(p, today, "/people") }}

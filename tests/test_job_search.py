@@ -280,3 +280,20 @@ def test_people_with_only_a_synced_handle_get_a_contact_button(client):
     assert 'value="+91 98765 43210"' in client.get(url).text
     client.post(url, data={"do": "handles", "whatsapp": "+91 98765 43210"})
     assert 'href="https://wa.me/919876543210"' in client.get("/people").text
+
+
+def test_whatsapp_contacts_can_be_called(client):
+    url = client.post("/people", data={"name": "Manav"}).headers["location"]
+    assert 'href="tel:' not in client.get("/people").text
+    client.post(url, data={"do": "handles", "whatsapp": "98765 43210"})
+    people = client.get("/people").text
+    assert 'href="tel:+919876543210"' in people  # Call
+    assert 'href="https://wa.me/919876543210"' in people  # and message
+    assert 'href="tel:+919876543210">Call +91 98765 43210' in client.get(url).text
+
+
+def test_a_saved_phone_is_called_not_duplicated(client):
+    client.post("/people", data={"name": "Chirag", "contact": "919876543210"})
+    people = client.get("/people").text
+    assert people.count('href="tel:+919876543210"') == 1
+    assert "Contact</a>" not in people  # nothing to message them on yet
