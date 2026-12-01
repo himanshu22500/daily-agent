@@ -99,3 +99,16 @@ def test_a_first_fetch_asks_the_phone_for_older_messages():
     assert "client.syncHistory(" in server
     assert "if (!since) await askForHistory(" in server
     assert "await askForHistory([c]);" in server
+
+
+def test_the_daemon_restarts_itself_when_the_whatsapp_page_is_gone():
+    """A reloaded or dropped WhatsApp Web page left every call failing with
+    "Attempted to use detached Frame" and no 'disconnected' event, so the
+    daemon stayed broken. It now exits (launchd restarts it) on such errors,
+    from a request or from a once-a-minute watchdog."""
+    server = (Path(__file__).parents[1] / "whatsapp" / "server.js").read_text()
+    assert "detached Frame" in server and "Execution context was destroyed" in server
+    assert "if (isDeadPage(e)) {" in server and "restartForDeadPage(e.message);" in server
+    assert "process.exit(3)" in server
+    assert "client.getState()" in server and "WATCHDOG_MS" in server
+    assert "if (!ready || restarting) return reply(res, 503" in server

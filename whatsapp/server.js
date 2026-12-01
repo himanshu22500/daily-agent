@@ -86,6 +86,42 @@ client.on('disconnected', (reason) => {
   process.exit(2); // launchd starts it again
 });
 
+// WhatsApp Web runs in a headless Chrome page. When that page reloads itself
+// (a WhatsApp Web update) or Chrome drops it (the Mac slept), whatsapp-web.js
+// keeps pointing at the old page and every call fails with "Attempted to use
+// detached Frame" -- and no 'disconnected' event fires, so the daemon stayed
+// broken until restarted by hand. Seeing one of these errors means the page
+// is gone for good: exit and let launchd start a fresh one.
+const DEAD_PAGE = /detached Frame|Execution context was destroyed|Target closed|Session closed|Protocol error.*(closed|detached)|page has been closed/i;
+const isDeadPage = (e) => DEAD_PAGE.test(String((e && e.message) || e));
+let restarting = false;
+function restartForDeadPage(why) {
+  if (restarting) return;
+  restarting = true;
+  ready = false;
+  console.error(stamp(), 'WhatsApp Web page is gone, restarting:', why);
+  // Let the reply in flight go out first.
+  setTimeout(() => process.exit(3), 500); // launchd starts it again
+}
+
+// Catch a dead page before a request does: check every minute.
+const WATCHDOG_MS = 60000;
+const WATCHDOG_TIMEOUT_MS = 30000;
+if (!LOGIN) {
+  setInterval(async () => {
+    if (!ready || restarting) return;
+    try {
+      await Promise.race([
+        client.getState(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('getState timed out')), WATCHDOG_TIMEOUT_MS)),
+      ]);
+    } catch (e) {
+      if (isDeadPage(e)) restartForDeadPage(e.message);
+      else console.error(stamp(), 'watchdog', e && e.message);
+    }
+  }, WATCHDOG_MS).unref();
+}
+
 const chatId = (number) => `${String(number).replace(/\D/g, '')}@c.us`;
 
 // A linked device often holds only a chat's last message; WhatsApp Web's "get
@@ -245,7 +281,7 @@ if (!LOGIN) {
       if (req.headers.authorization !== `Bearer ${TOKEN}`) return reply(res, 401, { error: 'unauthorized' });
       try {
         if (req.method === 'GET' && req.url === '/status') return reply(res, 200, { ready, me });
-        if (!ready) return reply(res, 503, { error: 'WhatsApp is still starting or logged out' });
+        if (!ready || restarting) return reply(res, 503, { error: 'WhatsApp is still starting or logged out' });
         if (req.method === 'POST' && req.url === '/fetch') return reply(res, 200, await fetchMessages(await readJson(req)));
         if (req.method === 'POST' && req.url === '/send') return reply(res, 200, await send(await readJson(req)));
         if (req.method === 'POST' && req.url === '/chats') return reply(res, 200, await listChats(await readJson(req)));
@@ -253,6 +289,10 @@ if (!LOGIN) {
         return reply(res, 404, { error: 'not found' });
       } catch (e) {
         console.error(stamp(), req.url, e && e.message);
+        if (isDeadPage(e)) {
+          restartForDeadPage(e.message);
+          return reply(res, 503, { error: 'WhatsApp was reconnecting; try again in half a minute' });
+        }
         return reply(res, 500, { error: String((e && e.message) || e) });
       }
     })
