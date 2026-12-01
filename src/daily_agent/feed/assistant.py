@@ -438,6 +438,19 @@ class Applier:
                     f"Researching {company.name} on the web (a minute or two; see its page)",
                 )
             )
+        elif a.op in ("close_person", "reopen_person"):
+            before = jobs.person(a.target_id)
+            if before is None:
+                raise KeyError(a.target_id)
+            snap = jobs.snapshot("person", before.id)
+            if a.op == "close_person":
+                jobs.close_person(before.id, self.today, a.fields.get("reason", ""))
+                after = jobs.person(before.id)
+                label = f"{before.name}: inactive ({after.closed_label})"
+            else:
+                jobs.reopen_person(before.id)
+                label = f"{before.name}: active again"
+            self.changes.append(Change("person", before.id, label, snap))
         elif a.op in ("follow_up_done", "snooze_follow_up"):
             before = jobs.person(a.target_id)
             if before is None:

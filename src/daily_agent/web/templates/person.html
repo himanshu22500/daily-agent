@@ -14,6 +14,24 @@
 {% if call and not p.contact_href.startswith('tel:') %}<p class="co-facts"><a href="{{ call }}">Call {{ show_phone(call[5:]) }}</a></p>{% endif %}
 {% if p.contact %}<p class="co-facts">{% if p.contact_href %}<a href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">{{ show_phone(p.contact_href[4:]) if p.contact_href.startswith('tel:+') else p.contact }}</a>{% else %}{{ p.contact }}{% endif %}</p>{% endif %}
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if p.active %}
+<details class="add-box close-person">
+  <summary>Mark inactive</summary>
+  <form method="post" action="/people/{{ p.id }}" class="close-form">
+    <input type="hidden" name="do" value="close">
+    <p class="dim small">Keeps {{ p.name }} and your messages, but drops them from follow-ups, “Waiting on a reply” and the People list.</p>
+    <div class="close-reasons">
+      {% for key, name in close_reasons.items() if key %}<button type="submit" class="act" name="reason" value="{{ key }}">{{ name }}</button>{% endfor %}
+      <button type="submit" class="act act-quiet" name="reason" value="">No reason</button>
+    </div>
+  </form>
+</details>
+{% else %}
+<div class="inactive-note">
+  <p><strong>{{ p.closed_label }}</strong> · inactive since {{ p.closed_on|day }}</p>
+  <form method="post" action="/people/{{ p.id }}"><input type="hidden" name="do" value="reopen"><button type="submit" class="act">Make active again</button></form>
+</div>
+{% endif %}
 {{ follow_up(p, today, "/people/" ~ p.id) }}
 {% if p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
 <section class="panel msg-panel" id="messages">

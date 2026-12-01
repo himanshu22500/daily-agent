@@ -1,5 +1,17 @@
 # Decisions
 
+## 2026-12-01 — People can be inactive, and searched
+
+Someone who sent a rejection (or went quiet for good) is marked **inactive**
+with a reason (Rejected, No reply, Not interested) instead of being deleted:
+their messages and notes stay, but they leave follow-ups, "Waiting on a reply"
+and the main People list (an Inactive tab holds them). Their follow-up is
+cleared; "Make active again" undoes it. The assistant can do the same
+(`close_person` / `reopen_person`) and prefers it to deleting. Stored as two
+added columns on `job_people` (`closed_on`, `closed_reason`, default ''), so
+older code keeps working during a deploy. People is searchable by name, role,
+company, contact and notes.
+
 ## 2026-11-30 — Apply for approved jobs on Greenhouse, Lever and Ashby forms, from the Mac (#197)
 
 The *apply* step of the job-hunt autopilot, for jobs whose apply kind is

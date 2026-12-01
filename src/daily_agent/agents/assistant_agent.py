@@ -35,6 +35,8 @@ OPS = (
     "delete_person",
     "follow_up_done",
     "snooze_follow_up",
+    "close_person",
+    "reopen_person",
     "draft_message",
     "research_company",
 )
@@ -60,7 +62,8 @@ Reply with:
 Actions (every field is required; use "" for "not given"):
 - op: one of add_company, update_company, delete_company, add_round,
   update_round, delete_round, add_person, update_person, delete_person,
-  follow_up_done, snooze_follow_up, draft_message, research_company.
+  follow_up_done, snooze_follow_up, close_person, reopen_person,
+  draft_message, research_company.
 - target_id: the id of the existing company, round or person the op changes
   ("" for add_*).
 - company_id: for add_round and add_person, the company's id. To use a
@@ -74,6 +77,10 @@ Actions (every field is required; use "" for "not given"):
   - person: name, title, company_id, contact, notes, follow_up_on,
     follow_up_note
   - snooze_follow_up: days (1-90)
+  - close_person (target_id = the person): mark them inactive, e.g. they
+    sent a rejection or went quiet for good. reason: rejected, no_reply,
+    not_interested, or "". Their follow-up is cleared. reopen_person
+    makes them active again. People with `closed_on` are inactive.
   - draft_message (target_id = the person): channel (gmail, whatsapp or
     linkedin; one in that person's `reach`), text, subject for a new
     email, and attach_resume ("yes" to send the reader's resume with it, on
@@ -104,7 +111,8 @@ Rules:
   (which company?), ask in `reply` instead of guessing.
 - Moving a company forward (a round is scheduled) usually means stage
   interviewing; an offer means stage offer; a rejection means rejected and the
-  next step cleared.
+  next step cleared. When a person sent that rejection, close_person them
+  with reason rejected (prefer this to deleting them).
 - When a round is scheduled with someone the reader should thank or chase,
   or they say they're waiting to hear back, set a sensible follow-up on that
   person (e.g. the day after the round) unless they say otherwise.

@@ -86,7 +86,9 @@ def waiting_on_reply(
         since = act.last_out.astimezone(zone).date()
         days = (today - since).days
         person = jobs.person(person_id)
-        if person is None or not after_days <= days <= WAIT_MAX_DAYS:
+        if person is None or not person.active:
+            continue
+        if not after_days <= days <= WAIT_MAX_DAYS:
             continue
         found.append(Waiting(person, since, days, act.out_channel))
     return sorted(found, key=lambda w: (-w.days, w.person.name.lower()))

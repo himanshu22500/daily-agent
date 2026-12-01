@@ -19,10 +19,22 @@
     <div class="form-bar"><button type="submit" class="btn-primary">Add person</button></div>
   </form>
 </details>
+<div class="people-tools">
+  <form method="get" action="/people" class="import-search" role="search">
+    {% if inactive %}<input type="hidden" name="show" value="inactive">{% endif %}
+    <input type="search" name="q" value="{{ query }}" placeholder="Search people, roles, companies" aria-label="Search people" autocapitalize="off" spellcheck="false">
+  </form>
+  <nav class="people-tabs" aria-label="Show">
+    {% set qs = ("&q=" ~ quote(query)) if query else "" %}
+    <a class="pipe-chip{% if not inactive %} on{% endif %}" href="/people{{ ('?q=' ~ quote(query)) if query else '' }}"{% if not inactive %} aria-current="true"{% endif %}>Active <span class="count">{{ active_count }}</span></a>
+    <a class="pipe-chip{% if inactive %} on{% endif %}" href="/people?show=inactive{{ qs }}"{% if inactive %} aria-current="true"{% endif %}>Inactive <span class="count">{{ inactive_count }}</span></a>
+  </nav>
+</div>
+{% if not people %}<p class="empty-note">{% if query %}No {{ "inactive " if inactive }}people match “{{ query }}”.{% elif inactive %}No one is inactive. Mark someone inactive from their page once they've rejected you or gone quiet.{% else %}No one here yet.{% endif %}</p>{% endif %}
 <ul class="people-list">
   {% for p in people %}
   {% set co = company_of(p.company_id) if p.company_id else none %}
-  <li class="person-card">
+  <li class="person-card{% if not p.active %} is-inactive{% endif %}">
     <div class="person-head">
       <span class="co-icon" style="--sh:{{ source_hue(p.name) }}" aria-hidden="true">{{ source_initial(p.name) }}</span>
       <div class="co-main">
@@ -34,6 +46,7 @@
       {% if call %}<a class="act" href="{{ call }}">Call</a>{% endif %}
       {% if reach %}<a class="act" href="{{ reach }}" target="_blank" rel="noopener noreferrer">Contact</a>{% endif %}
     </div>
+    {% if not p.active %}<p class="dim small">{{ p.closed_label }} · {{ p.closed_on|day }}</p>{% endif %}
     {{ follow_up(p, today, "/people") }}
     {% if not p.follow_up_on and p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
   </li>
