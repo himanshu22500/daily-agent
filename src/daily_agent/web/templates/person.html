@@ -10,7 +10,7 @@
   <h1>{{ p.name }}</h1>
   <p class="jobs-sub">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</p>
 </div>
-{% if p.contact %}<p class="co-facts">{% if p.contact_href %}<a href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">{{ p.contact }}</a>{% else %}{{ p.contact }}{% endif %}</p>{% endif %}
+{% if p.contact %}<p class="co-facts">{% if p.contact_href %}<a href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">{{ show_phone(p.contact_href[4:]) if p.contact_href.startswith('tel:+') else p.contact }}</a>{% else %}{{ p.contact }}{% endif %}</p>{% endif %}
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {{ follow_up(p, today, "/people/" ~ p.id) }}
 {% if p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}
@@ -90,7 +90,7 @@
       <input type="hidden" name="do" value="handles">
       <div class="fields">
         <label class="field"><span>Email</span><input name="gmail" value="{{ handles.get('gmail', '') }}" inputmode="email" autocapitalize="off" spellcheck="false"></label>
-        <label class="field"><span>WhatsApp number</span><input name="whatsapp" value="{{ handles.get('whatsapp', '') }}" inputmode="tel" placeholder="+91 98765 43210"></label>
+        <label class="field"><span>WhatsApp number</span><input name="whatsapp" value="{{ show_phone(handles.get('whatsapp', '')) }}" inputmode="tel" placeholder="+91 98765 43210"></label>
         <label class="field"><span>LinkedIn profile</span><input name="linkedin" value="{{ handles.get('linkedin', '') }}" autocapitalize="off" spellcheck="false" placeholder="linkedin.com/in/…"></label>
       </div>
       <div class="form-bar"><button type="submit" class="btn-primary">Save</button></div>

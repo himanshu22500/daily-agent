@@ -169,6 +169,10 @@ def test_companies_due_are_live_ones_past_their_next_step(jobs):
         ("ankit@blinkit.com", "mailto:ankit@blinkit.com"),
         ("https://linkedin.com/in/ankit", "https://linkedin.com/in/ankit"),
         ("+91 98765 43210", "tel:+919876543210"),
+        ("919876543210", "tel:+919876543210"),
+        ("98765 43210", "tel:+919876543210"),
+        ("098765 43210", "tel:+919876543210"),
+        ("+1 (415) 555-0123", "tel:+14155550123"),
         ("met at a meetup", ""),
     ],
 )
@@ -265,3 +269,14 @@ def test_bad_forms_and_cross_site_posts_are_refused(client):
     )
     assert cross.status_code == 403
     assert client.get("/people/nope").status_code == 404
+
+
+def test_people_with_only_a_synced_handle_get_a_contact_button(client):
+    url = client.post("/people", data={"name": "Manav"}).headers["location"]
+    assert "Contact</a>" not in client.get("/people").text
+    client.post(url, data={"do": "handles", "whatsapp": "919876543210"})
+    assert 'href="https://wa.me/919876543210"' in client.get("/people").text
+    # the number shows with its "+", and saves back unchanged
+    assert 'value="+91 98765 43210"' in client.get(url).text
+    client.post(url, data={"do": "handles", "whatsapp": "+91 98765 43210"})
+    assert 'href="https://wa.me/919876543210"' in client.get("/people").text

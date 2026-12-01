@@ -48,6 +48,8 @@ from ..feed.messages import (
     JobQueue,
     MessageError,
     MessageStore,
+    handle_link,
+    show_phone,
 )
 from ..feed.assistant import AssistantError, AssistantStore, undo
 from ..feed.code_practice import MAX_CODE_CHARS, CodeError, CodePractice, run_code
@@ -209,6 +211,20 @@ def _day(value: str) -> str:
         return str(value)
     label = f"{day:%a}, {day.day} {day:%b}"
     return label if day.year == date.today().year else f"{label} {day.year}"
+
+
+def _reach_link(person, handles: dict[str, str] | None) -> str:
+    """How to reach someone from their card: the contact they were saved
+    with, else a WhatsApp chat, an email or a LinkedIn profile from the
+    handles their messages sync on."""
+    if person.contact_href:
+        return person.contact_href
+    handles = handles or {}
+    for channel in ("whatsapp", "gmail", "linkedin"):
+        link = handle_link(channel, handles.get(channel, ""))
+        if link:
+            return link
+    return ""
 
 
 def _same_origin(request: Request) -> bool:
@@ -935,6 +951,8 @@ def create_app(
         outcome_names=OUTCOMES,
         company_of=jobs.company,
         channel_names=CHANNELS,
+        reach_link=_reach_link,
+        show_phone=show_phone,
         current_resume=resumes.current,
         unread_threads=mail.unread,
         person_of=jobs.person,
@@ -1092,6 +1110,7 @@ def create_app(
             "people.html",
             {
                 "people": jobs.people(),
+                "handles_of": mail.all_handles(),
                 "companies": jobs.companies(),
                 "error": error,
                 "form": form or {},

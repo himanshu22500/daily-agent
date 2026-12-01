@@ -27,7 +27,7 @@
       <label class="review-keep"><input type="checkbox" name="keep_{{ i }}" value="1" checked> <strong>{{ c.name }}</strong>{% if c.known_as %} <span class="dim">· already in your list as {{ c.known_as }}, adds what's new</span>{% endif %}{% if c.status %} <span class="dim">· {{ c.status }}</span>{% endif %}</label>
       <div class="fields">
         <label class="field"><span>Name</span><input name="name_{{ i }}" value="{{ c.name }}"></label>
-        <label class="field"><span>WhatsApp / phone</span><input name="phone_{{ i }}" value="{{ c.phone }}" inputmode="tel"></label>
+        <label class="field"><span>WhatsApp / phone</span><input name="phone_{{ i }}" value="{{ show_phone(c.phone) }}" inputmode="tel"></label>
         <label class="field"><span>Email</span><input name="email_{{ i }}" value="{{ c.email }}" inputmode="email"></label>
         <label class="field"><span>LinkedIn</span><input name="linkedin_{{ i }}" value="{{ c.linkedin }}"></label>
         <label class="field"><span>Company</span><input name="company_{{ i }}" value="{{ c.company }}"></label>
