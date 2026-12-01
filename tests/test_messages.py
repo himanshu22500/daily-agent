@@ -542,3 +542,38 @@ def test_unread_threads_sit_on_top_with_a_dot(db):
     page = client.get("/messages").text
     assert "unread-dot" not in page and "Everything else" not in page
     assert "Can you do Friday?" in page and "Following up" in page
+
+
+@pytest.mark.parametrize(
+    "stored, shown",
+    [
+        ("919876543210", "+91 98765 43210"),
+        ("14155550123", "+14155550123"),
+        ("", ""),
+    ],
+)
+def test_stored_phones_show_with_a_plus_and_country_code(stored, shown):
+    from daily_agent.feed.messages import show_phone
+
+    assert show_phone(stored) == shown
+    if stored:  # what's shown saves back as the same handle
+        assert clean_handle(WHATSAPP, shown) == stored
+
+
+def test_handles_become_links():
+    from daily_agent.feed.messages import handle_link
+
+    assert handle_link(WHATSAPP, "919876543210") == "https://wa.me/919876543210"
+    assert handle_link(GMAIL, "a@b.co") == "mailto:a@b.co"
+    assert handle_link("linkedin", "ankit-s") == "https://www.linkedin.com/in/ankit-s/"
+    assert handle_link(WHATSAPP, "") == ""
+
+
+def test_all_handles_are_grouped_by_person(db):
+    store = MessageStore(db)
+    store.set_handles("p1", {WHATSAPP: "9876543210", GMAIL: "a@b.co"})
+    store.set_handles("p2", {"linkedin": "ankit-s"})
+    assert store.all_handles() == {
+        "p1": {WHATSAPP: "919876543210", GMAIL: "a@b.co"},
+        "p2": {"linkedin": "ankit-s"},
+    }

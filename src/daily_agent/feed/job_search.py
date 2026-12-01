@@ -28,6 +28,7 @@ reader, so nothing here is per-user.
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -237,10 +238,22 @@ class Person:
             return c
         if "@" in c and " " not in c:
             return "mailto:" + c
-        digits = c.replace(" ", "").replace("-", "")
-        if digits.lstrip("+").isdigit() and len(digits) >= 7:
-            return "tel:" + digits
-        return ""
+        digits = re.sub(r"[\s\-().]", "", c)
+        plus = digits.startswith("+")
+        digits = digits.lstrip("+")
+        if not digits.isdigit() or len(digits) < 7:
+            return ""
+        # Dial with the country code: a bare 10-digit number is Indian, and
+        # "91XXXXXXXXXX" (how numbers come out of imports) needs its "+",
+        # or the phone dials 91… as a local number.
+        if not plus:
+            if len(digits) == 11 and digits.startswith("0"):
+                digits = "91" + digits[1:]
+            if len(digits) == 10:
+                digits = "91" + digits
+            elif not (len(digits) == 12 and digits.startswith("91")):
+                return "tel:" + digits
+        return "tel:+" + digits
 
 
 @dataclass(frozen=True)

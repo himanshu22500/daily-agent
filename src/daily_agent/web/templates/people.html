@@ -29,7 +29,8 @@
         <a class="co-name" href="/people/{{ p.id }}">{{ p.name }}</a>
         <span class="co-next">{{ p.title }}{% if p.title and co %} · {% endif %}{% if co %}<a href="/companies/{{ co.id }}">{{ co.name }}</a>{% endif %}</span>
       </div>
-      {% if p.contact_href %}<a class="act" href="{{ p.contact_href }}" target="_blank" rel="noopener noreferrer">Contact</a>{% endif %}
+      {% set reach = reach_link(p, handles_of.get(p.id)) %}
+      {% if reach %}<a class="act" href="{{ reach }}" target="_blank" rel="noopener noreferrer">Contact</a>{% endif %}
     </div>
     {{ follow_up(p, today, "/people") }}
     {% if not p.follow_up_on and p.last_contacted_on %}<p class="dim small">Last contacted {{ p.last_contacted_on|day }}</p>{% endif %}

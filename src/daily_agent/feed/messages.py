@@ -170,6 +170,31 @@ def clean_handle(channel: str, value: str) -> str:
     raise MessageError("Unknown channel.")
 
 
+def show_phone(value: str) -> str:
+    """A stored phone (``919876543210``) as people write it:
+    ``+91 98765 43210``; other countries as ``+<digits>``."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    if not digits:
+        return ""
+    if len(digits) == 12 and digits.startswith("91"):
+        return f"+91 {digits[2:7]} {digits[7:]}"
+    return "+" + digits
+
+
+def handle_link(channel: str, handle: str) -> str:
+    """A link that reaches a stored handle: a WhatsApp chat, an email, a
+    LinkedIn profile."""
+    if not handle:
+        return ""
+    if channel == WHATSAPP:
+        return "https://wa.me/" + re.sub(r"\D", "", handle)
+    if channel == GMAIL:
+        return "mailto:" + handle
+    if channel == LINKEDIN:
+        return f"https://www.linkedin.com/in/{handle}/"
+    return ""
+
+
 @dataclass(frozen=True)
 class Thread:
     id: str
@@ -327,6 +352,15 @@ class MessageStore:
                 select(HandleRow).where(HandleRow.person_id == person_id)
             ).all()
         return {row.channel: row.handle for row in rows}
+
+    def all_handles(self) -> dict[str, dict[str, str]]:
+        """``{person_id: {channel: handle}}`` for everyone, in one query."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(select(HandleRow)).all()
+        found: dict[str, dict[str, str]] = {}
+        for row in rows:
+            found.setdefault(row.person_id, {})[row.channel] = row.handle
+        return found
 
     def set_handles(self, person_id: str, values: dict[str, str]) -> dict[str, str]:
         """Replace a person's handles (blank removes one). A handle belongs to
