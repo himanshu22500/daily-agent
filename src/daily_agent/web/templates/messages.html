@@ -17,11 +17,7 @@
     <a class="act" href="/messages/import">Import people from a chat</a>
   </div>
   <p class="dim small">Find my outreach reads your recent WhatsApp chats and emails on your Mac; only chats that mention work (a role, referral, interview, CTC…) go to Claude, and you review every suggestion before it's added.</p>
-  {% if not threads %}
-  <p class="empty-note">Conversations with the people in your job search show up here. Add someone's email, WhatsApp or LinkedIn on their page; a channel is connected once on the Mac (<code>daily-agent messages connect gmail</code>).</p>
-  {% endif %}
-  <ul class="thread-list">
-    {% for t in threads %}
+  {% macro thread_row(t) %}
     {% set who = person_of(t.person_id) %}
     <li>
       <a class="thread-row{% if t.unread %} is-unread{% endif %}" href="/people/{{ t.person_id }}#messages-end">
@@ -31,9 +27,22 @@
           <span class="co-next">{{ "You: " if t.last_direction == "out" }}{{ t.last_snippet }}</span>
         </span>
         <span class="thread-when">{{ t.last_at|ago if t.last_at else "" }}</span>
+        {% if t.unread %}<span class="unread-dot" role="img" aria-label="Unread reply" title="Unread reply"></span>{% endif %}
       </a>
     </li>
-    {% endfor %}
+  {% endmacro %}
+  {% if not threads and not unread %}
+  <p class="empty-note">Conversations with the people in your job search show up here. Add someone's email, WhatsApp or LinkedIn on their page; a channel is connected once on the Mac (<code>daily-agent messages connect gmail</code>).</p>
+  {% endif %}
+  {% if unread %}
+  <h2 class="thread-head">Unread <span class="dim">· {{ unread|length }}</span></h2>
+  <ul class="thread-list is-unread-list">
+    {% for t in unread %}{{ thread_row(t) }}{% endfor %}
+  </ul>
+  {% if threads %}<h2 class="thread-head">Everything else</h2>{% endif %}
+  {% endif %}
+  <ul class="thread-list">
+    {% for t in threads %}{{ thread_row(t) }}{% endfor %}
   </ul>
 </main>
 {% endblock %}
