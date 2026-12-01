@@ -1517,11 +1517,16 @@ def create_app(
 
     def messages_page(request: Request) -> Response:
         """Every conversation with someone in the job search (#174)."""
-        threads = mail.threads()
+        # Unread replies sit on top so the sidebar badge points at
+        # something you can see; the rest follow, latest first.
+        unread = mail.unread()
+        seen = {t.id for t in unread}
+        threads = [t for t in mail.threads() if t.id not in seen]
         return _jobs_page(
             request,
             "messages.html",
             {
+                "unread": unread,
                 "threads": threads,
                 "states": {c: mail.sync_state(c) for c in CHANNELS},
             },

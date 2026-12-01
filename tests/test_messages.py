@@ -510,3 +510,35 @@ def test_the_assistant_drafts_and_undo_discards(db):
     turns.record(turn.id, "Drafted.", applier.changes, now=NOW)
     undo(turns, jobs, turn.id, 0, store)
     assert store.outbox(ankit.id) == []
+
+
+def test_unread_threads_sit_on_top_with_a_dot(db):
+    jobs, store = JobSearch(db), MessageStore(db)
+    ankit = jobs.save_person({"name": "Ankit"})
+    priya = jobs.save_person({"name": "Priya"})
+    store.set_handles(ankit.id, {"gmail": "ankit@x.com"})
+    store.set_handles(priya.id, {"gmail": "priya@x.com"})
+    # Ankit's reply is older than the note you sent Priya, so by date alone it
+    # would sit below hers and the sidebar badge would point at nothing visible.
+    store.add([_in("Can you do Friday?", at=NOW - timedelta(days=10))], now=NOW)
+    store.add(
+        [
+            _in(
+                "Following up",
+                ext="m2",
+                thread="t2",
+                handle="priya@x.com",
+                direction=OUT,
+            )
+        ],
+        now=NOW,
+    )
+    client = TestClient(create_app(db))
+    page = client.get("/messages").text
+    assert "Unread <span" in page and page.count('class="unread-dot"') == 1
+    assert page.index("Can you do Friday?") < page.index("Everything else")
+    assert page.index("Everything else") < page.index("Following up")
+    client.get(f"/people/{ankit.id}")  # reading it clears the section
+    page = client.get("/messages").text
+    assert "unread-dot" not in page and "Everything else" not in page
+    assert "Can you do Friday?" in page and "Following up" in page

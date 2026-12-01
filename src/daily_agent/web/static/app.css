@@ -1896,6 +1896,9 @@ html.reading .ai-fab { display: none; }
 .thread-row.is-unread .co-name { font-weight: 800; }
 .thread-row.is-unread .co-next { color: var(--text); }
 .thread-when { flex: none; color: var(--muted); font-size: 0.8rem; }
+.unread-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--love); }
+.thread-head { margin: 18px 0 4px; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.thread-head .dim { letter-spacing: 0; }
 .chan.is-on { color: var(--right); }
 .chan.is-error { color: var(--love); }
 
