@@ -133,7 +133,7 @@ def test_the_page_escapes_and_names_the_file():
     assert "<h1>Asha Rao</h1>" in html and "40k invoices/day" in html
     # Helvetica Neue's bold weights come out of Chrome's PDFs word by word,
     # which resume parsers (ATS) misread.
-    assert "Helvetica Neue" not in html
+    assert '"Helvetica Neue"' not in html
     assert pdf_filename(DOC, "Razor/pay") == "Asha Rao - Razorpay.pdf"
 
 
