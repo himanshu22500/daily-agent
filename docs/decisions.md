@@ -1,5 +1,42 @@
 # Decisions
 
+## 2026-12-04 — Naukri and Instahyre jobs come from the reader's logged-in session (#236)
+
+LinkedIn job emails brought about two jobs a month, so /jobs stayed nearly
+empty. The reader asked to read Naukri and Instahyre from their own logged-in
+session every 2–3 hours instead of from alert emails.
+
+- **A separate Chrome profile on the Mac only**
+  (`~/.local/state/daily-agent/jobs-browser`, not the reader's everyday
+  Chrome). `daily-agent jobs login` opens it visibly once. The reader logs in
+  and closes it. Only that profile's cookies are kept; no password is stored.
+  The sources are wired only where that profile exists, so the server never
+  runs them.
+- **Each site's own JSON, read through its own pages.** Plain HTTP fails:
+  Naukri's search API answers 406 "recaptcha required". Headless Chrome is
+  refused too, by Naukri's Akamai and Instahyre's Cloudflare, because its
+  user agent says `HeadlessChrome`. The installed Chrome with its ordinary
+  user agent works.
+  - Naukri lists come from the Recommended jobs tabs (`recom-jobs` per
+    `clusterId`, requested inside the page). A job's full post needs a token
+    that Naukri's own page makes, so the reader opens the job's page.
+  - Instahyre lists come from the reader's matched jobs. Full posts come
+    from `employer_public_jobs/<id>`.
+- **Paced and capped.** Every check runs on the existing pre-filter, then
+  reads at most 8 new full posts per site, 3–6 s apart, every 3 h. This is
+  about what a person checking the site would do. Jobs over the cap wait
+  for the next check.
+- **Read-only.** The reader never applies, saves or follows anything. Applying
+  on these sites, if it's ever wanted, needs the per-job approval gate first.
+- **It stops at the first sign of trouble.** A sign-out (login page, 401) or
+  a refusal (Access Denied, Cloudflare's check, CAPTCHA, 403/406/429) ends
+  the check at once, with no retries.
+  - /jobs then shows "Signed out of Naukri…", and the next check waits a day.
+  - `jobs login` checks straight away once the reader is back in.
+- The accepted risk: both sites' terms forbid automated access. Reading at
+  this pace from the reader's own session and home IP keeps the risk low but
+  not zero. The stop rule is how a warning gets heeded.
+
 ## 2026-12-04 — The Mac settles each approved job's resume (#233)
 
 Tailoring by hand meant ticking edits, building, waiting and checking for

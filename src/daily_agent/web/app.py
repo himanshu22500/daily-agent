@@ -119,6 +119,7 @@ from ..feed.story_queue import now_utc, sync_forever
 from ..feed.videos import VideoStore, VideoSync
 from ..feed.web_feed import FOR_YOU, INTERVIEW, PREP_TYPES, VIEWS, WebFeed
 from ..sources.instagram import InstagramAuthError, InstagramError, is_instagram_link
+from ..sources.job_portals import PORTALS, stopped
 from ..sources.youtube import BadSourceLink, YouTubeError
 from .render import (
     ago,
@@ -1361,6 +1362,8 @@ def create_app(
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
+                # Naukri / Instahyre checks that stopped (#236): what to do.
+                "portal_stops": _portal_stops(),
                 "error": error,
                 "form": form or {},
                 # Watched careers boards (#194).
@@ -1372,6 +1375,14 @@ def create_app(
             },
             status,
         )
+
+    def _portal_stops() -> list[str]:
+        """Why a job site's checks stopped (signed out, refused), per site."""
+        return [
+            state.last_error
+            for state in postings.source_states()
+            if state.name in PORTALS and stopped(state.name, state.last_error)
+        ]
 
     def _linkedin_hint() -> str:
         """The LinkedIn job alerts setup hint (#195): "connect" while Gmail
