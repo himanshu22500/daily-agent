@@ -19,7 +19,7 @@ from .claude_code import ClaudeCodeError, is_claude_code, run_claude
 
 TIMEOUT_SECONDS = 300.0
 RESUME_CHARS = 5000  # per resume
-MAX_RESUMES = 5
+MAX_RESUMES = 8  # base resumes first, then ones tailored to a job (#220)
 BANK_CHARS = 6000
 DESCRIPTION_CHARS = 6000
 

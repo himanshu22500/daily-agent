@@ -55,6 +55,9 @@ class ResumeRow(SQLModel, table=True):
     # ("" if never). Added to older tables by ``Resumes._migrate``.
     name: str = ""
     default_at: str = ""
+    # #220: the job posting a tailored resume was built for ("" = a base
+    # resume the reader uploaded).
+    made_for: str = ""
 
 
 class BankRow(SQLModel, table=True):
@@ -76,6 +79,7 @@ class Resume:
     uploaded_at: datetime
     name: str = ""
     is_default: bool = False
+    made_for: str = ""  # the posting a tailored resume was built for (#220)
 
     @property
     def label(self) -> str:
@@ -101,6 +105,7 @@ def _resume(row: ResumeRow, *, is_default: bool = False) -> Resume:
         moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc),
         name=row.name or "",
         is_default=is_default,
+        made_for=row.made_for or "",
     )
 
 
@@ -136,11 +141,12 @@ class Resumes:
         self._migrate()
 
     def _migrate(self) -> None:
-        """Add ``name`` and ``default_at`` (#215) to a ``resumes`` table made
-        before them; the defaults keep older code's inserts working."""
+        """Add ``name``, ``default_at`` (#215) and ``made_for`` (#220) to a
+        ``resumes`` table made before them; the defaults keep older code's
+        inserts working."""
         with session_scope(self._engine) as session:
             cols = column_names(session, "resumes")
-            for col in ("name", "default_at"):
+            for col in ("name", "default_at", "made_for"):
                 if col not in cols:
                     session.execute(
                         text(f"ALTER TABLE resumes ADD COLUMN {col} TEXT DEFAULT ''")
@@ -152,6 +158,7 @@ class Resumes:
         data: bytes,
         *,
         name: str = "",
+        made_for: str = "",
         now: datetime | None = None,
     ) -> Resume:
         if not data:
@@ -170,6 +177,7 @@ class Resumes:
             uploaded_at=(now or datetime.now(timezone.utc)).isoformat(),
             name=clean_name(name),
             default_at="",
+            made_for=str(made_for or "")[:300],
         )
         with session_scope(self._engine) as session:
             session.add(row)
@@ -188,6 +196,7 @@ class Resumes:
                     ResumeRow.uploaded_at,
                     ResumeRow.name,
                     ResumeRow.default_at,
+                    ResumeRow.made_for,
                 ).order_by(ResumeRow.uploaded_at.desc(), ResumeRow.id)
             ).all()
         if not rows:
@@ -205,6 +214,7 @@ class Resumes:
                     uploaded_at=r[4],
                     name=r[5] or "",
                     default_at=r[6] or "",
+                    made_for=r[7] or "",
                 ),
                 is_default=r[0] == default_id,
             )

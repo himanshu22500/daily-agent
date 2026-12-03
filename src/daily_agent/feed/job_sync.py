@@ -134,7 +134,11 @@ class JobSync:
         """Claim and score up to ``limit`` new postings."""
         report = SyncReport()
         profile = self.profiles.get()
-        everyone = self.resumes.all()  # the default first
+        # The default first, then the reader's base resumes, then ones
+        # tailored to a job (#220), newest first within each.
+        everyone = sorted(
+            self.resumes.all(), key=lambda r: (not r.is_default, bool(r.made_for))
+        )
         resumes = tuple(ResumeText(r.id, r.label, r.text) for r in everyone)
         experience = self.resumes.bank()
         default_id = everyone[0].id if everyone else ""

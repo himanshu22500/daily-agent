@@ -1,0 +1,420 @@
+"""Build a tailored resume from approved edits, preview it, save it (#220).
+
+On a job's tailoring page (#216), the reader ticks the edits they want
+(editing any line, e.g. to fill in a number), keeps or drops the headline,
+and ticks gaps they've since closed. **Build** stores that as the job's
+draft (``resume_drafts``, one per posting) in state ``build``.
+
+The Mac's Ask loop (``DraftSync``) does the work:
+
+- ``build`` → Claude writes the whole resume (``agents/resume_writer.py``)
+  → ``ready``. The page previews it (``resume_doc.html``).
+- **Change something** stores notes and queues ``build`` again; Claude
+  revises the current version.
+- **Save** stores a name and queues ``save``. The Mac prints the same page
+  to PDF in Chrome, adds it to My resumes (``made_for`` = the posting) and
+  makes it this job's resume → ``saved``. Later jobs can be matched to it
+  too (#215).
+
+A failed step is retried up to ``MAX_ATTEMPTS`` times. After that it stops,
+with the error shown, at ``ready`` if there's a version to fall back to and
+at ``failed`` if not.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from sqlalchemy import Text, update
+from sqlmodel import Column, Field, SQLModel, select
+
+from ..agents.job_matcher import ResumeText
+from ..agents.resume_writer import WriteRequest
+from ..db import create_tables, make_engine, session_scope
+from .job_postings import JobPostings
+from .job_profile import JobProfile
+from .resume import Resumes, clean_name
+from .story_queue import SyncReport, aware, first_line, iso, now_utc
+
+_LOG = logging.getLogger(__name__)
+
+BUILD, BUILDING, READY = "build", "building", "ready"
+SAVE, SAVING, SAVED, FAILED = "save", "saving", "saved", "failed"
+_RUNNING = {BUILDING: BUILD, SAVING: SAVE}  # running state -> its queued state
+_QUEUED = {BUILD: BUILDING, SAVE: SAVING}
+CLAIM_TTL = timedelta(minutes=20)
+MAX_ATTEMPTS = 3
+MAX_NOTES = 2000
+MAX_LINE = 400
+
+TEMPLATES = Path(__file__).resolve().parent.parent / "web" / "templates"
+
+
+class DraftError(ValueError):
+    """A step the draft's state doesn't allow; the message is shown."""
+
+
+class DraftRow(SQLModel, table=True):
+    __tablename__ = "resume_drafts"
+
+    posting_id: str = Field(primary_key=True)
+    base_resume_id: str
+    approved: str = Field(default="{}", sa_column=Column(Text, nullable=False))
+    notes: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    doc: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    name: str = ""
+    state: str = Field(default=BUILD, index=True)
+    saved_resume_id: str = ""
+    version: int = 0
+    requested_at: str
+    claimed_at: str | None = None
+    updated_at: str
+    attempts: int = 0
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class Draft:
+    posting_id: str
+    base_resume_id: str
+    approved: dict
+    notes: str
+    doc: dict | None
+    name: str
+    state: str
+    saved_resume_id: str
+    version: int
+    updated_at: datetime
+    error: str
+
+    @property
+    def working(self) -> bool:
+        return self.state in (BUILD, BUILDING, SAVE, SAVING)
+
+    @property
+    def saving(self) -> bool:
+        return self.state in (SAVE, SAVING)
+
+
+def _draft(row: DraftRow) -> Draft:
+    return Draft(
+        posting_id=row.posting_id,
+        base_resume_id=row.base_resume_id,
+        approved=json.loads(row.approved or "{}"),
+        notes=row.notes,
+        doc=json.loads(row.doc) if row.doc else None,
+        name=row.name,
+        state=row.state,
+        saved_resume_id=row.saved_resume_id,
+        version=row.version,
+        updated_at=aware(row.updated_at),
+        error=row.error,
+    )
+
+
+def _line(value: object) -> str:
+    return " ".join(str(value or "").split())[:MAX_LINE]
+
+
+def approved_from_form(plan, form: dict) -> dict:
+    """The changes the reader approved on the tailoring page: ``edit-<i>``
+    ticks an edit and ``after-<i>`` is its (edited) new line; ``headline_on``
+    and ``headline``; ``gap-<i>`` ticks a closed gap and ``gap_line-<i>`` its
+    line; ``order-<i>`` ticks an order note."""
+    edits = []
+    for i, e in enumerate(plan.edits):
+        if form.get(f"edit-{i}") != "1":
+            continue
+        after = _line(form.get(f"after-{i}", e.after)) if e.kind != "remove" else ""
+        if e.kind != "remove" and not after:
+            continue
+        edits.append(
+            {"kind": e.kind, "section": e.section, "before": e.before, "after": after}
+        )
+    headline = (
+        " ".join(str(form.get("headline", plan.headline) or "").split())[:600]
+        if form.get("headline_on") == "1"
+        else ""
+    )
+    gap_lines = [
+        _line(form.get(f"gap_line-{i}", g.then_write))
+        for i, g in enumerate(plan.gaps)
+        if form.get(f"gap-{i}") == "1"
+    ]
+    order = [o for i, o in enumerate(plan.order) if form.get(f"order-{i}") == "1"]
+    return {
+        "edits": edits,
+        "headline": headline,
+        "gap_lines": [g for g in gap_lines if g],
+        "order": order,
+    }
+
+
+@lru_cache(maxsize=1)
+def _env() -> Environment:
+    return Environment(
+        loader=FileSystemLoader(str(TEMPLATES)),
+        autoescape=select_autoescape(["html"]),
+    )
+
+
+def render_html(doc: dict) -> str:
+    """The resume page: the preview and what's printed to PDF."""
+    return _env().get_template("resume_doc.html").render(doc=doc)
+
+
+def pdf_filename(doc: dict, company: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9 ._-]+", "", f"{doc.get('name', '')} - {company}")
+    return (" ".join(stem.split())[:80] or "Resume") + ".pdf"
+
+
+class DraftStore:
+    def __init__(self, db_path: str | Path) -> None:
+        self._engine = make_engine(str(db_path))
+        create_tables(self._engine, DraftRow)
+
+    def get(self, posting_id: str) -> Draft | None:
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+        return _draft(row) if row else None
+
+    def build(
+        self, posting_id: str, base_resume_id: str, approved: dict, *, now: datetime
+    ) -> None:
+        """Start a fresh draft from these approved changes."""
+        if not approved.get("edits") and not approved.get("headline"):
+            raise DraftError("Tick at least one edit (or the headline) first.")
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+            if row is not None and row.state in (BUILDING, SAVING):
+                raise DraftError("Your Mac is still on the last one; try again soon.")
+            row = row or DraftRow(
+                posting_id=posting_id,
+                base_resume_id=base_resume_id,
+                requested_at=iso(now),
+                updated_at=iso(now),
+            )
+            row.base_resume_id = base_resume_id
+            row.approved = json.dumps(approved, ensure_ascii=False)
+            row.notes, row.doc, row.saved_resume_id = "", "", ""
+            self._queue(row, BUILD, now)
+            session.add(row)
+
+    def revise(self, posting_id: str, notes: str, *, now: datetime) -> None:
+        notes = str(notes or "").strip()[:MAX_NOTES]
+        if not notes:
+            raise DraftError("Say what to change.")
+        with session_scope(self._engine) as session:
+            row = self._row(session, posting_id)
+            if row.state not in (READY, SAVED) or not row.doc:
+                raise DraftError("Wait for this version first.")
+            row.notes, row.saved_resume_id = notes, ""
+            self._queue(row, BUILD, now)
+            session.add(row)
+
+    def save(self, posting_id: str, name: str, *, now: datetime) -> None:
+        with session_scope(self._engine) as session:
+            row = self._row(session, posting_id)
+            if row.state != READY or not row.doc:
+                raise DraftError("There's no finished version to save.")
+            row.name = clean_name(name) or row.name
+            self._queue(row, SAVE, now)
+            session.add(row)
+
+    def discard(self, posting_id: str) -> None:
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+            if row is not None and row.state not in (BUILDING, SAVING):
+                session.delete(row)
+
+    @staticmethod
+    def _row(session, posting_id: str) -> DraftRow:
+        row = session.get(DraftRow, posting_id)
+        if row is None:
+            raise KeyError(posting_id)
+        return row
+
+    @staticmethod
+    def _queue(row: DraftRow, state: str, now: datetime) -> None:
+        row.state, row.claimed_at, row.attempts, row.error = state, None, 0, ""
+        row.requested_at = row.updated_at = iso(now)
+
+    def claim(self, *, now: datetime, limit: int = 2) -> list[tuple[str, str]]:
+        """Claim up to ``limit`` queued steps: ``(posting_id, build|save)``."""
+        stale = iso(now - CLAIM_TTL)
+        claimable = DraftRow.state.in_(tuple(_QUEUED)) | (
+            DraftRow.state.in_(tuple(_RUNNING)) & (DraftRow.claimed_at < stale)
+        )
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(DraftRow)
+                .where(claimable)
+                .order_by(DraftRow.requested_at)
+                .limit(limit)
+            ).all()
+        won = []
+        for row in rows:
+            phase = row.state if row.state in _QUEUED else _RUNNING[row.state]
+            with session_scope(self._engine) as session:
+                got = session.execute(
+                    update(DraftRow)
+                    .where(DraftRow.posting_id == row.posting_id)
+                    .where(DraftRow.state == row.state)
+                    .where(DraftRow.requested_at == row.requested_at)
+                    .values(
+                        state=_QUEUED[phase],
+                        claimed_at=iso(now),
+                        attempts=DraftRow.attempts + 1,
+                    )
+                    .returning(DraftRow.posting_id)
+                ).first()
+            if got is not None:
+                won.append((row.posting_id, phase))
+        return won
+
+    def built(self, posting_id: str, doc: dict, *, now: datetime) -> None:
+        self._finish(
+            posting_id,
+            BUILDING,
+            state=READY,
+            doc=json.dumps(doc, ensure_ascii=False),
+            version=DraftRow.version + 1,
+            now=now,
+        )
+
+    def saved(self, posting_id: str, resume_id: str, *, now: datetime) -> None:
+        self._finish(
+            posting_id, SAVING, state=SAVED, saved_resume_id=resume_id, now=now
+        )
+
+    def _finish(self, posting_id: str, running: str, *, now: datetime, **values):
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(DraftRow)
+                .where(DraftRow.posting_id == posting_id)
+                .where(DraftRow.state == running)
+                .values(claimed_at=None, error="", updated_at=iso(now), **values)
+            )
+
+    def fail(
+        self, posting_id: str, error: str, *, now: datetime, final: bool = False
+    ) -> None:
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+            if row is None or row.state not in _RUNNING:
+                return
+            if final or row.attempts >= MAX_ATTEMPTS:
+                row.state = READY if row.doc else FAILED
+            else:
+                row.state = _RUNNING[row.state]
+            row.error, row.claimed_at, row.updated_at = error[:300], None, iso(now)
+            session.add(row)
+
+
+Writer = Callable[[WriteRequest], Awaitable[dict]]
+Printer = Callable[[str], Awaitable[bytes]]
+
+
+class DraftSync:
+    """Writes and saves tailored resumes (on the Mac)."""
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        write: Writer,
+        to_pdf: Printer,
+        *,
+        today: Callable[[], date],
+        clock: Callable[[], datetime] = now_utc,
+    ) -> None:
+        self.store = DraftStore(db_path)
+        self.postings = JobPostings(db_path)
+        self.resumes = Resumes(db_path)
+        self.profiles = JobProfile(db_path)
+        self.write = write
+        self.to_pdf = to_pdf
+        self.today = today
+        self.clock = clock
+
+    def request_for(self, draft: Draft, posting) -> WriteRequest | None:
+        base = self.resumes.get(draft.base_resume_id) or self.resumes.current()
+        if base is None:
+            return None
+        profile = self.profiles.get()
+        contact = {
+            "name": profile.full_name,
+            "email": profile.email,
+            "phone": profile.phone,
+            "city": profile.current_city,
+            "linkedin": profile.linkedin_url,
+            "github": profile.github_url,
+        }
+        revising = draft.doc is not None and bool(draft.notes)
+        return WriteRequest(
+            company=posting.company,
+            title=posting.title,
+            base=ResumeText(base.id, base.label, base.text),
+            approved=draft.approved,
+            description=posting.description,
+            experience=self.resumes.bank(),
+            contact={k: v for k, v in contact.items() if v},
+            current=draft.doc if revising else None,
+            notes=draft.notes if revising else "",
+            today=self.today().isoformat(),
+        )
+
+    async def run_once(self, *, limit: int | None = None) -> SyncReport:
+        report = SyncReport()
+        for posting_id, phase in self.store.claim(now=self.clock(), limit=limit or 2):
+            draft = self.store.get(posting_id)
+            posting = self.postings.get(posting_id)
+            if draft is None:
+                continue
+            if posting is None:
+                self.store.fail(
+                    posting_id, "the job was deleted", now=self.clock(), final=True
+                )
+                continue
+            try:
+                if phase == BUILD:
+                    await self._build(draft, posting)
+                else:
+                    await self._save(draft, posting)
+            except Exception as exc:  # noqa: BLE001 - retried, then shown
+                error = first_line(exc)
+                self.store.fail(posting_id, error, now=self.clock())
+                report.failed += 1
+                report.errors.append(f"resume {phase} {posting.company}: {error}")
+                _LOG.warning("Resume draft %s (%s): %s", posting_id, phase, exc)
+                continue
+            report.written += 1
+        return report
+
+    async def _build(self, draft: Draft, posting) -> None:
+        request = self.request_for(draft, posting)
+        if request is None:
+            raise RuntimeError("no resume to start from")
+        doc = await self.write(request)
+        self.store.built(posting.id, doc, now=self.clock())
+
+    async def _save(self, draft: Draft, posting) -> None:
+        pdf = await self.to_pdf(render_html(draft.doc))
+        made = self.resumes.upload(
+            pdf_filename(draft.doc, posting.company),
+            pdf,
+            name=draft.name or f"{posting.company} – {posting.title}",
+            made_for=posting.id,
+            now=self.clock(),
+        )
+        self.postings.set_resume(
+            posting.id, made.id, "Tailored to this job", now=self.clock()
+        )
+        self.store.saved(posting.id, made.id, now=self.clock())
