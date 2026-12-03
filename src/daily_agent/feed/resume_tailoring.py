@@ -31,7 +31,7 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_tailor import Plan, TailorRequest
 from ..db import create_tables, make_engine, session_scope
-from .job_postings import APPROVED, SCORED, JobPostings
+from .job_postings import APPROVED, SCORED, SITE_APPLIED, JobPostings
 from .job_profile import JobProfile
 from .resume import Resumes
 from .story_queue import SyncReport, aware, first_line, iso, now_utc
@@ -258,6 +258,7 @@ class TailorSync:
             p
             for p in self.postings.by_state(SCORED, APPROVED, best_first=True)
             if p.id not in known
+            and p.source not in SITE_APPLIED  # the site sends its own resume (#238)
             and p.score is not None
             and p.score >= self.min_score
             and p.found_at >= recent

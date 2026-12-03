@@ -36,6 +36,9 @@
   {% endfor %}
 </nav>
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if tab == "matches" and site_applying %}
+<p class="dim small site-applying">{{ site_applying }} Instahyre job{{ "" if site_applying == 1 else "s" }} the Mac will apply to on Instahyre (it sends your Instahyre profile's resume); they show under Applied once sent.</p>
+{% endif %}
 {% if tab == "matches" %}
 <details class="add-box"{% if form %} open{% endif %}>
   <summary><span class="add-plus" aria-hidden="true">+</span> Add a job</summary>

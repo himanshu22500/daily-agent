@@ -97,7 +97,8 @@ _READY_FROM = (NEW, SCORED, APPROVED, FAILED)  # finalising a resume approves to
 _REOPEN_FROM = (READY, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
 _EXPIRE_FROM = (NEW, SCORED, APPROVED, READY)
-_FAIL_FROM = (APPROVED, READY, FAILED)
+# Scored: an Instahyre job the Mac couldn't apply to (#238).
+_FAIL_FROM = (SCORED, APPROVED, READY, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
 ATS, EASY_APPLY, EXTERNAL, UNKNOWN = "ats", "easy_apply", "external", "unknown"
@@ -123,6 +124,11 @@ _ATS_HOSTS = (
 
 # --- sources -------------------------------------------------------------------- #
 MANUAL = "manual"
+# Sources whose jobs are applied to on the site itself, which sends the resume
+# on the reader's profile there (#238): no resume to pick or tailor, so they
+# skip Matches, Resume and Ready to apply, and the Mac applies to the good fits
+# itself (sources/instahyre_apply.py).
+SITE_APPLIED = frozenset({"instahyre"})
 SOURCE_NAMES: dict[str, str] = {
     MANUAL: "Added by you",
     "linkedin": "LinkedIn",

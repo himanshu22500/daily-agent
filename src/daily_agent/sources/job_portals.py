@@ -83,6 +83,8 @@ PAUSE = (3.0, 6.0)  # seconds between pages
 DESCRIPTION_CHARS = 12_000
 LOAD_TIMEOUT_MS = 45_000
 CAPTURE_WAIT_MS = 20_000
+CLICK_TIMEOUT_MS = 5_000
+APPEAR_WAIT_MS = 15_000
 
 # --- Naukri --------------------------------------------------------------------- #
 NAUKRI_BASE = "https://www.naukri.com/"
@@ -118,6 +120,15 @@ INSTAHYRE_JOB_API = "https://www.instahyre.com/api/v1/employer_public_jobs/{id}"
 INSTAHYRE_PAGE_SIZE = 30
 INSTAHYRE_MAX_PAGES = 4
 INSTAHYRE_HEADERS = {"accept": "application/json, text/plain, */*"}
+# Applying (#238): a job page's "Apply now" (the same button the reader
+# clicks), and the request it sends.
+INSTAHYRE_APPLY_BUTTON = (
+    'button[ng-click="submitChoice(opp, true)"], '
+    'button[ng-click="submitChoiceNonMatching()"]'
+)
+INSTAHYRE_APPLY_CAPTURE = r"/api/v1/candidate_opportunities/candidate_matching/apply/"
+# Instahyre's OFFER_STATUSES (a job's ``opp_interview_status`` for the reader).
+OFFER_PENDING, OFFER_ACCEPTED, OFFER_DECLINED = 0, 1, 2
 
 # --- why a check stopped -------------------------------------------------------- #
 _BLOCKED_TITLES = re.compile(
@@ -188,6 +199,16 @@ class Browser(Protocol):
         body: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> Fetched: ...
+
+    async def has(self, selector: str) -> bool:
+        """Whether a visible ``selector`` shows up on the page (soon)."""
+        ...
+
+    async def click(self, selector: str, *, capture: str = "") -> list[Fetched] | None:
+        """Click the first visible ``selector`` and return the answers to the
+        requests matching ``capture`` that it caused (``None``: no such
+        element showed up on the page)."""
+        ...
 
 
 BrowserFactory = Callable[[], AbstractAsyncContextManager[Browser]]
@@ -317,6 +338,59 @@ class ChromeBrowser:
         except (TypeError, ValueError):
             parsed = None
         return Fetched(status=int(got["status"]), body=parsed)
+
+    async def _shown(self, selector: str):
+        """The first visible ``selector``, waiting for the page's scripts to
+        draw it; ``None`` if it doesn't show up."""
+        target = self._page.locator(selector).filter(visible=True).first
+        try:
+            await target.wait_for(state="visible", timeout=APPEAR_WAIT_MS)
+        except Exception:  # noqa: BLE001 - a timeout: not there
+            return None
+        return target
+
+    async def has(self, selector: str) -> bool:
+        return await self._shown(selector) is not None
+
+    async def click(self, selector: str, *, capture: str = "") -> list[Fetched] | None:
+        page = self._page
+        target = await self._shown(selector)
+        if target is None:
+            return None
+        wanted = re.compile(capture) if capture else None
+        kept: list = []
+
+        def keep(response) -> None:
+            if wanted is not None and wanted.search(response.url):
+                kept.append(response)
+
+        page.on("response", keep)
+        try:
+            # Instahyre keeps Apply now disabled until the job has loaded; a
+            # click on a disabled button lands on the link around it.
+            waited = 0
+            while not await target.is_enabled() and waited < APPEAR_WAIT_MS:
+                await page.wait_for_timeout(500)
+                waited += 500
+            try:
+                await target.click(timeout=CLICK_TIMEOUT_MS)
+            except Exception:  # noqa: BLE001 - something lies over it: click it directly
+                await target.dispatch_event("click")
+            waited = 0
+            while wanted is not None and not kept and waited < CAPTURE_WAIT_MS:
+                await page.wait_for_timeout(500)
+                waited += 500
+            await page.wait_for_timeout(1500)  # the page settles
+        finally:
+            page.remove_listener("response", keep)
+        answers: list[Fetched] = []
+        for response in kept:
+            try:
+                body = await response.json()
+            except Exception:  # noqa: BLE001 - not JSON: the status still counts
+                body = None
+            answers.append(Fetched(status=response.status, body=body))
+        return answers
 
 
 def chrome(*, headless: bool = True, profile_dir: Path | None = None) -> BrowserFactory:
@@ -885,3 +959,104 @@ async def open_for_login(
                 task.cancel()
             if not closed.is_set():
                 await context.close()  # flushes the cookies to the profile
+
+
+# --- applying on Instahyre (#238) ------------------------------------------------ #
+APPLIED, ALREADY, DECLINED, CLOSED, FAILED, WOULD_APPLY = (
+    "applied",
+    "already",
+    "declined",
+    "closed",
+    "failed",
+    "would_apply",
+)
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """How applying to one job went: ``APPLIED`` (just now), ``ALREADY``
+    (applied on Instahyre before), ``DECLINED`` (the reader said Not interested
+    there), ``CLOSED``, ``FAILED`` (with ``why``), or ``WOULD_APPLY`` (a dry
+    run found the button)."""
+
+    outcome: str
+    why: str = ""
+
+
+def offer_status(body: object) -> int | None:
+    """The reader's status on a job (``employer_public_jobs/<id>``)."""
+    value = body.get("opp_interview_status") if isinstance(body, dict) else None
+    return value if isinstance(value, int) else None
+
+
+async def _job_state(browser: Browser, job_id: str) -> tuple[bool, int | None]:
+    """Whether the job is open, and the reader's status on it."""
+    got = await browser.fetch(
+        INSTAHYRE_JOB_API.format(id=job_id), headers=INSTAHYRE_HEADERS
+    )
+    why = fetch_stop(INSTAHYRE, got)
+    if why:
+        raise PortalStopped(why)
+    body = got.body if isinstance(got.body, dict) else {}
+    if got.status in (404, 410) or body.get("is_active") is False:
+        return False, None
+    if got.status != 200:
+        raise RuntimeError(f"Instahyre answered HTTP {got.status} for job {job_id}")
+    return True, offer_status(body)
+
+
+def _said(answers: list[Fetched]) -> str:
+    for got in reversed(answers):
+        body = got.body if isinstance(got.body, dict) else {}
+        said = _text(body.get("error") or body.get("message") or body.get("detail"))
+        if said:
+            return said
+    return ""
+
+
+async def instahyre_apply(
+    browser: Browser, job_id: str, url: str, *, dry_run: bool = False
+) -> Attempt:
+    """Apply to Instahyre job ``job_id`` the way the reader would: open its
+    page (``url``) and click Apply now, then check Instahyre has it as
+    applied. Raises ``PortalStopped`` when signed out or refused."""
+    if not job_id.isdigit() or not _site_url(INSTAHYRE_BASE, url):
+        return Attempt(FAILED, "Not an Instahyre job link")
+    page = await browser.goto(url)
+    why = page_stop(INSTAHYRE, page)
+    if why:
+        raise PortalStopped(why)
+    is_open, status = await _job_state(browser, job_id)
+    if not is_open:
+        return Attempt(CLOSED, "No longer open on Instahyre")
+    if status == OFFER_ACCEPTED:
+        return Attempt(ALREADY)
+    if status == OFFER_DECLINED:
+        return Attempt(DECLINED, "You said Not interested on Instahyre")
+    if dry_run:
+        if await browser.has(INSTAHYRE_APPLY_BUTTON):
+            return Attempt(WOULD_APPLY)
+        return Attempt(FAILED, "Instahyre showed no Apply now button")
+    answers = await browser.click(
+        INSTAHYRE_APPLY_BUTTON, capture=INSTAHYRE_APPLY_CAPTURE
+    )
+    if answers is None:
+        return Attempt(FAILED, "Instahyre showed no Apply now button")
+    for got in answers:
+        why = fetch_stop(INSTAHYRE, got)
+        if why:
+            raise PortalStopped(why)
+    _open, status = await _job_state(browser, job_id)
+    if status == OFFER_ACCEPTED:
+        return Attempt(APPLIED)
+    if any(200 <= got.status < 300 for got in answers):
+        return Attempt(APPLIED)  # sent; its status may lag
+    if answers:
+        said = _said(answers)
+        return Attempt(
+            FAILED, f"Instahyre didn't take it: {said or f'HTTP {answers[-1].status}'}"
+        )
+    return Attempt(
+        FAILED,
+        "Apply now sent nothing; Instahyre may want something on the page",
+    )
