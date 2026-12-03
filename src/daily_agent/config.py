@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # its JD for each new match at or above job_min_score, this many per Ask
     # pass, best score first. Off: only when asked on the job.
     auto_tailor: bool = True
+    # The folder you build your resume from in LaTeX (.tex variants, .sty,
+    # images), on the Mac. When set, tailored resumes (#220) are written in
+    # it and compiled with tectonic, so they look exactly like yours (#224).
+    resume_latex_dir: str = ""
     tailor_per_run: int = 2
     # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
     # off (also false), dry_run (fill the form and screenshot it, never

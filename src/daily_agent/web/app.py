@@ -1554,6 +1554,35 @@ def create_app(
             ask_wake.set()  # the Mac picks it up on its next pass
         return RedirectResponse(here, status_code=303)
 
+    def job_resume_file(request: Request) -> Response:
+        """The LaTeX draft's PNG preview, compiled PDF or source (#224)."""
+        posting_id, kind = request.path_params["id"], request.path_params["kind"]
+        draft = drafts.get(posting_id)
+        if draft is None or not draft.tex:
+            return PlainTextResponse("No LaTeX draft yet.", status_code=404)
+        if kind == "tex":
+            name = (draft.tex_file or "resume.tex").removesuffix(".tex")
+            return Response(
+                draft.tex,
+                media_type="text/plain; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{name}_tailored.tex"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        data = drafts.blob(posting_id, "preview" if kind == "png" else "pdf")
+        if not data:
+            return PlainTextResponse("Not there yet.", status_code=404)
+        return Response(
+            data,
+            media_type="image/png" if kind == "png" else "application/pdf",
+            headers={
+                "Content-Disposition": "inline",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
+
     def job_resume_doc(request: Request) -> Response:
         """The draft resume as its own page (the preview's iframe)."""
         draft = drafts.get(request.path_params["id"])
@@ -2290,6 +2319,7 @@ def create_app(
             Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
             Route("/jobs/{id}/tailor", job_tailor, methods=["GET", "POST"]),
             Route("/jobs/{id}/resume.html", job_resume_doc),
+            Route("/jobs/{id}/resume.{kind:str}", job_resume_file),
             Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),

@@ -1572,17 +1572,21 @@ def _draft_sync(settings, model: str):
     the Mac. Chrome loads only when a resume is saved."""
     from datetime import datetime as _dt
 
-    from .agents.resume_writer import write_resume
+    from .agents.resume_writer import write_resume, write_tex_body
     from .feed.prep_progress import local_zone
     from .feed.resume_drafts import DraftSync
+    from .sources.latex_resume import LatexKit
     from .sources.resume_pdf import html_to_pdf
 
     zone = local_zone(settings.timezone)
+    latex = LatexKit(settings.resume_latex_dir) if settings.resume_latex_dir else None
     return DraftSync(
         settings.db,
         lambda request: write_resume(model, request),
         html_to_pdf,
         today=lambda: _dt.now(zone).date(),
+        latex=latex,
+        write_tex=lambda request: write_tex_body(model, request),
     )
 
 

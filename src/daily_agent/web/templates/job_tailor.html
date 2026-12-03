@@ -21,7 +21,7 @@
 {% if bank_empty %}
 <p class="dim small">Tip: fill in your <a href="/resume#bank">experience bank</a>. Claude can only pull in work it knows about.</p>
 {% endif %}
-{% if draft and draft.doc %}
+{% if draft and draft.has_version %}
 <p class="small"><a href="#draft">✦ {{ "Saved: " ~ (saved_resume.label if saved_resume else draft.name) if draft.state == "saved" else "Your tailored resume" }} ↓</a></p>
 {% endif %}
 <form method="post" action="/jobs/{{ p.id }}/tailor" class="form-bar tailor-ask">
@@ -103,7 +103,7 @@
 {% endif %}
 
 <div class="form-bar tailor-build">
-  <button type="submit" name="do" value="build" class="btn-primary"{% if draft and draft.state in ("building", "saving") %} disabled{% endif %}>✦ {{ "Build it again" if draft and draft.doc else "Build my resume" }}</button>
+  <button type="submit" name="do" value="build" class="btn-primary"{% if draft and draft.state in ("building", "saving") %} disabled{% endif %}>✦ {{ "Build it again" if draft and draft.has_version else "Build my resume" }}</button>
   <span class="dim small">From {{ planned.label }}, with only what's ticked.</span>
 </div>
 </form>
@@ -114,16 +114,21 @@
 <section class="panel tailor-draft" id="draft">
   <h2>Your tailored resume{% if draft.version > 1 %} <span class="dim small">· version {{ draft.version }}</span>{% endif %}</h2>
   {% if draft.state in ("build", "building") %}
-  <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if draft.doc else "writing" }} it on your Mac{% if draft.notes and draft.doc %} ("{{ draft.notes|truncate(80) }}"){% endif %}.{% if draft.doc %} The last version is below.{% endif %}</p>
+  <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if draft.has_version else "writing" }} it on your Mac{% if draft.notes and draft.has_version %} ("{{ draft.notes|truncate(80) }}"){% endif %}{% if not draft.has_version %}, in your resume's own format when your LaTeX folder is set{% endif %}.{% if draft.has_version %} The last version is below.{% endif %}</p>
   {% elif draft.state in ("save", "saving") %}
   <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is making the PDF and adding it to My resumes.</p>
   {% elif draft.state == "saved" and saved_resume %}
   <p class="job-saved" role="status">Saved as <a href="/resume/{{ saved_resume.id }}.pdf" target="_blank" rel="noopener">📄 {{ saved_resume.label }}</a>. It's this job's resume now, and Claude can pick it for similar jobs.</p>
   {% endif %}
   {% if draft.error %}<p class="form-error small">{{ "Couldn't write it" if draft.state == "failed" else "The last step failed" }}: {{ draft.error }}</p>{% endif %}
-  {% if draft.doc %}
+  {% if draft.has_version %}
+  {% if draft.tex %}
+  <div class="resume-preview is-image">{% if draft.has_preview %}<img src="/jobs/{{ p.id }}/resume.png?v={{ draft.version }}" alt="Preview of the tailored resume">{% else %}<p class="dim small">No preview image; open the PDF.</p>{% endif %}</div>
+  <p class="small"><a href="/jobs/{{ p.id }}/resume.pdf?v={{ draft.version }}" target="_blank" rel="noopener">Open the PDF ↗</a> · <a href="/jobs/{{ p.id }}/resume.tex">Download the LaTeX</a> <span class="dim">· from {{ draft.tex_file }}</span></p>
+  {% else %}
   <div class="resume-preview"><iframe src="/jobs/{{ p.id }}/resume.html?v={{ draft.version }}" title="Preview of the tailored resume" loading="lazy"></iframe></div>
   <p class="small"><a href="/jobs/{{ p.id }}/resume.html?v={{ draft.version }}" target="_blank" rel="noopener">Open full size ↗</a></p>
+  {% endif %}
   {% if draft.state in ("ready", "saved") %}
   <form method="post" action="/jobs/{{ p.id }}/tailor" class="tailor-revise">
     <label class="field field-wide"><span>Change something</span><textarea name="notes" rows="2" maxlength="2000" placeholder="Keep it to one page; drop the college fest; put Skills first…"></textarea></label>
