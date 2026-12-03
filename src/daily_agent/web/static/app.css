@@ -1969,6 +1969,9 @@ html.reading .ai-fab { display: none; }
 .tailor-build { margin: 0 0 16px; flex-wrap: wrap; gap: 10px; }
 .resume-preview { overflow: hidden; border: 1px solid var(--card-line); border-radius: 10px; background: #fff; }
 .resume-preview.is-image img { display: block; width: 100%; height: auto; }
+.resume-peek summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.resume-peek .resume-preview { display: block; max-width: 640px; margin: 10px 0 6px; }
+.resume-peek [hidden] { display: none; }
 .resume-preview iframe { display: block; width: 100%; height: 80vh; border: 0; background: #fff; }
 .tailor-revise, .tailor-save, .tailor-export { margin-top: 12px; }
 .export-path { font-size: 0.85em; overflow-wrap: anywhere; }

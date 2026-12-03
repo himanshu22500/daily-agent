@@ -27,10 +27,19 @@
 <form method="post" action="/jobs/{{ p.id }}/tailor" class="form-bar tailor-ask">
   <label class="dim small" for="tailor-resume">Resume</label>
   <select id="tailor-resume" name="resume">
-    {% for r in resumes %}<option value="{{ r.id }}"{% if r.id == ((t.resume_id if t and t.waiting and t.resume_id else none) or (planned.id if planned else picked.id)) %} selected{% endif %}>{{ r.label }}{% if picked and r.id == picked.id %} (Claude's pick){% endif %}</option>{% endfor %}
+    {% for r in resumes %}<option value="{{ r.id }}" data-label="{{ r.label }}"{% if selected and r.id == selected.id %} selected{% endif %}>{{ r.label }}{% if picked and r.id == picked.id %} (Claude's pick){% endif %}</option>{% endfor %}
   </select>
   <button type="submit" name="do" value="tailor" class="{{ 'act' if t and t.plan else 'btn-primary' }}"{% if t and t.waiting %} disabled{% endif %}>{{ "New plan" if t and t.plan else "Tailor it" }}</button>
 </form>
+{% if selected %}
+{% set is_pick = picked and selected.id == picked.id %}
+<details class="panel resume-peek" data-peek data-pick="{{ picked.id if picked else '' }}" open>
+  <summary><span class="dim small">Preview</span> <strong data-peek-label>{{ selected.label }}</strong> <span class="kw" data-peek-pick{% if not is_pick %} hidden{% endif %}>Claude's pick</span></summary>
+  {% if picked and p.resume_why %}<p class="small" data-peek-pick{% if not is_pick %} hidden{% endif %}><span class="spark" aria-hidden="true">✦</span> Why: {{ p.resume_why }}</p>{% endif %}
+  <a class="resume-preview is-image" href="/resume/{{ selected.id }}.pdf" target="_blank" rel="noopener" data-peek-link><img src="/resume/{{ selected.id }}.png" alt="Page 1 of {{ selected.label }}" data-peek-img></a>
+  <p class="small"><a href="/resume/{{ selected.id }}.pdf" target="_blank" rel="noopener" data-peek-link>Open the PDF ↗</a> <span class="dim">· pick another resume above to preview it</span></p>
+</details>
+{% endif %}
 {% endif %}
 
 {% if t and t.plan %}

@@ -1,5 +1,24 @@
 # Decisions
 
+## 2026-12-03 — Resume previews are images drawn on the server (#230)
+
+The tailoring page previews page 1 of the resume chosen in its dropdown
+(Claude's pick by default, with Claude's reason), so the reader can judge the
+pick before tailoring from it. Phone browsers (the reader's Pixel) don't show a
+PDF inside a page, so `/resume/<id>.png` draws page 1 with PDFium
+(`pypdfium2`: self-contained wheels, permissive licence, no system packages), on
+the feed server itself. It's encoded as PNG with `zlib` (no Pillow), behind a
+lock because PDFium isn't thread-safe, and the last 16 are cached in memory.
+
+## 2026-12-03 — PRs merge themselves once CI passes
+
+The repo now allows auto-merge. Branch protection still requires `tests` and
+`tests (postgres)` on an up-to-date branch, so `gh pr merge --auto --squash`
+merges only after both pass. The maintainer has asked the agent to queue the
+merge that way and not to sit through CI and the deploy, which added about 10
+minutes to every feature. If a PR falls behind `main`, `gh pr update-branch`
+lets it merge.
+
 ## 2026-12-03 — A tailored resume can be saved to the resumes folder on the Mac (#228)
 
 The reader keeps the resumes they apply with in `~/Downloads/resumes`, one
