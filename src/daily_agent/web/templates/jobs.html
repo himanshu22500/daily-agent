@@ -109,9 +109,17 @@
     <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% endif %}
     {% set t = tailored.get(p.id) %}
+    {% set prep = preps.get(p.id) if p.state == "approved" else none %}
+    {% if prep and prep.state == "failed" %}
+    <p class="form-error small">Couldn't settle the resume on your Mac: {{ prep.error }}. Work on it by hand below.</p>
+    {% elif prep and prep.state in ("planning", "built") and prep.why %}
+    <p class="small job-prep"><span class="spark" aria-hidden="true">✦</span> Claude: tailor it. <span class="dim">{{ prep.why }}</span></p>
+    {% endif %}
     {% if resumes_by_id and p.state in ("scored", "approved") %}
     <div class="job-tailor small">
-      {% if d and d.state in ("build", "building") %}
+      {% if prep and prep.deciding %}
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is checking which of your resumes fits this job, and whether to tailor it.</span>
+      {% elif d and d.state in ("build", "building") %}
       <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if d.has_version else "writing" }} your tailored resume.</span>
       {% elif d and d.state in ("save", "saving") %}
       <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is finalising the resume.</span>

@@ -1568,6 +1568,7 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         apply=_apply_sync(settings, chosen),
         job_mail=_job_mail_sync(settings, chosen),
         tailor=_tailor_sync(settings, chosen),
+        resume_prep=_resume_prep(settings, chosen),
         drafts=_draft_sync(settings, chosen),
     )
 
@@ -1597,6 +1598,26 @@ def _draft_sync(settings, model: str):
     )
 
 
+def _resume_prep(settings, model: str):
+    """Approved jobs' resumes settled on the Mac (#233): Claude picks the best
+    resume and sends it as is, or plans and builds a tailored one. None when
+    DAILY_AGENT_AUTO_TAILOR is off."""
+    if not settings.auto_tailor:
+        return None
+    from datetime import datetime as _dt
+
+    from .agents.resume_choice import choose_resume
+    from .feed.prep_progress import local_zone
+    from .feed.resume_prep import ResumePrep
+
+    zone = local_zone(settings.timezone)
+    return ResumePrep(
+        settings.db,
+        lambda request: choose_resume(model, request),
+        today=lambda: _dt.now(zone).date(),
+    )
+
+
 def _tailor_sync(settings, model: str):
     """Resume tailoring plans per job (#216), made in the Ask loop on the Mac."""
     from datetime import datetime as _dt
@@ -1612,7 +1633,7 @@ def _tailor_sync(settings, model: str):
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
         per_run=settings.tailor_per_run,
-        auto=settings.auto_tailor,
+        auto=False,  # approved jobs' plans come from the resume prep (#233)
     )
 
 

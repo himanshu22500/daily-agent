@@ -238,6 +238,28 @@ def approved_from_form(plan, form: dict) -> dict:
     }
 
 
+def approved_from_plan(plan) -> dict:
+    """Every change Claude's plan recommends, as if all were ticked (#233):
+    its edits, headline and order notes. Gaps stay out: they aren't true
+    yet."""
+    edits = [
+        {
+            "kind": e.kind,
+            "section": e.section,
+            "before": e.before,
+            "after": "" if e.kind == "remove" else _line(e.after),
+        }
+        for e in plan.edits
+        if e.kind == "remove" or _line(e.after)
+    ]
+    return {
+        "edits": edits,
+        "headline": " ".join(str(plan.headline or "").split())[:600],
+        "gap_lines": [],
+        "order": list(plan.order),
+    }
+
+
 @lru_cache(maxsize=1)
 def _env() -> Environment:
     return Environment(
