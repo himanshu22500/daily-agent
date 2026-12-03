@@ -159,6 +159,7 @@ class Resumes:
         *,
         name: str = "",
         made_for: str = "",
+        text: str | None = None,  # the resume's text, when known better than the PDF's
         now: datetime | None = None,
     ) -> Resume:
         if not data:
@@ -167,7 +168,7 @@ class Resumes:
             raise ResumeError("That file is over 5 MB.")
         if not data.startswith(b"%PDF"):
             raise ResumeError("Upload your resume as a PDF.")
-        text_ = pdf_text(data)
+        text_ = pdf_text(data) if text is None else text[:MAX_TEXT]
         row = ResumeRow(
             id="r" + secrets.token_hex(5),
             filename=clean_filename(filename),

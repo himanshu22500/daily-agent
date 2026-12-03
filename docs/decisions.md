@@ -1,5 +1,29 @@
 # Decisions
 
+## 2026-12-03 — Tailored resumes are written in the reader's own LaTeX (#224)
+
+When `DAILY_AGENT_RESUME_LATEX_DIR` is set on the Mac, a tailored resume is
+written in the reader's own LaTeX instead of the HTML template (#220).
+
+- The variant (`main.tex`, `main_edra.tex`, …) whose words best match the
+  resume being tailored is used.
+- Claude rewrites only the body. The preamble, macros and style file are
+  kept byte for byte.
+- The body is checked before compiling, because the JD Claude read is
+  untrusted: no `\input`, `\write`, `\def`, `\usepackage` and the like,
+  and only images the original uses.
+- The Mac compiles it with `tectonic` in a scratch copy of the folder, so
+  the reader's folder is never written to. A LaTeX error or a second page
+  goes back to Claude, at most twice.
+- The preview is a PNG of page 1 (macOS `sips`), because Chrome on Android
+  won't show a PDF inline.
+- The saved resume's text comes from the LaTeX, not the PDF: pypdf reads
+  xdvipdfmx PDFs without spaces between words. Real ATS parsers read them
+  fine (checked with PDFKit).
+
+Plans no longer contain `[N]` placeholders (#222). Claude writes realistic
+figures and lists the ones it estimated.
+
 ## 2026-12-03 — Tailored resumes are built in the app, in our own template (#220)
 
 On a job's tailoring page the reader ticks the edits they want, edits any

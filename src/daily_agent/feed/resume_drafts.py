@@ -23,6 +23,7 @@ at ``failed`` if not.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -33,12 +34,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import Text, update
+from sqlalchemy import Text, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..agents.job_matcher import ResumeText
-from ..agents.resume_writer import WriteRequest
-from ..db import create_tables, make_engine, session_scope
+from ..agents.resume_writer import TexRequest, WriteRequest
+from ..db import column_names, create_tables, make_engine, session_scope
 from .job_postings import JobPostings
 from .job_profile import JobProfile
 from .resume import Resumes, clean_name
@@ -79,6 +80,12 @@ class DraftRow(SQLModel, table=True):
     updated_at: str
     attempts: int = 0
     error: str = ""
+    # #224: a version in the reader's own LaTeX: its source, the compiled
+    # PDF and a PNG of page 1 (base64). Added to older tables by _migrate.
+    tex: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    tex_file: str = ""  # the variant it was made from ("main_edra.tex")
+    pdf: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    preview: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
 
 
 @dataclass(frozen=True)
@@ -94,6 +101,15 @@ class Draft:
     version: int
     updated_at: datetime
     error: str
+    tex: str = ""
+    tex_file: str = ""
+    has_pdf: bool = False
+    has_preview: bool = False
+
+    @property
+    def has_version(self) -> bool:
+        """A finished version to preview (HTML ``doc`` or LaTeX ``tex``)."""
+        return self.doc is not None or bool(self.tex)
 
     @property
     def working(self) -> bool:
@@ -117,6 +133,10 @@ def _draft(row: DraftRow) -> Draft:
         version=row.version,
         updated_at=aware(row.updated_at),
         error=row.error,
+        tex=row.tex or "",
+        tex_file=row.tex_file or "",
+        has_pdf=bool(row.pdf),
+        has_preview=bool(row.preview),
     )
 
 
@@ -180,11 +200,34 @@ class DraftStore:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, DraftRow)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the LaTeX columns (#224) to a table made before them."""
+        with session_scope(self._engine) as session:
+            cols = column_names(session, "resume_drafts")
+            for col in ("tex", "tex_file", "pdf", "preview"):
+                if col not in cols:
+                    session.execute(
+                        text(
+                            f"ALTER TABLE resume_drafts ADD COLUMN {col} "
+                            "TEXT NOT NULL DEFAULT ''"
+                        )
+                    )
 
     def get(self, posting_id: str) -> Draft | None:
         with session_scope(self._engine) as session:
             row = session.get(DraftRow, posting_id)
         return _draft(row) if row else None
+
+    def blob(self, posting_id: str, kind: str) -> bytes | None:
+        """The draft's compiled ``pdf`` or ``preview`` PNG (#224)."""
+        if kind not in ("pdf", "preview"):
+            raise ValueError(kind)
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+        value = getattr(row, kind) if row else ""
+        return base64.b64decode(value) if value else None
 
     def build(
         self, posting_id: str, base_resume_id: str, approved: dict, *, now: datetime
@@ -205,6 +248,7 @@ class DraftStore:
             row.base_resume_id = base_resume_id
             row.approved = json.dumps(approved, ensure_ascii=False)
             row.notes, row.doc, row.saved_resume_id = "", "", ""
+            row.tex, row.tex_file, row.pdf, row.preview = "", "", "", ""
             self._queue(row, BUILD, now)
             session.add(row)
 
@@ -214,7 +258,7 @@ class DraftStore:
             raise DraftError("Say what to change.")
         with session_scope(self._engine) as session:
             row = self._row(session, posting_id)
-            if row.state not in (READY, SAVED) or not row.doc:
+            if row.state not in (READY, SAVED) or not (row.doc or row.tex):
                 raise DraftError("Wait for this version first.")
             row.notes, row.saved_resume_id = notes, ""
             self._queue(row, BUILD, now)
@@ -223,7 +267,7 @@ class DraftStore:
     def save(self, posting_id: str, name: str, *, now: datetime) -> None:
         with session_scope(self._engine) as session:
             row = self._row(session, posting_id)
-            if row.state != READY or not row.doc:
+            if row.state != READY or not (row.doc or row.tex):
                 raise DraftError("There's no finished version to save.")
             row.name = clean_name(name) or row.name
             self._queue(row, SAVE, now)
@@ -290,6 +334,29 @@ class DraftStore:
             now=now,
         )
 
+    def built_tex(
+        self,
+        posting_id: str,
+        *,
+        tex: str,
+        tex_file: str,
+        pdf: bytes,
+        preview: bytes,
+        now: datetime,
+    ) -> None:
+        self._finish(
+            posting_id,
+            BUILDING,
+            state=READY,
+            tex=tex,
+            tex_file=tex_file,
+            pdf=base64.b64encode(pdf).decode(),
+            preview=base64.b64encode(preview).decode(),
+            doc="",
+            version=DraftRow.version + 1,
+            now=now,
+        )
+
     def saved(self, posting_id: str, resume_id: str, *, now: datetime) -> None:
         self._finish(
             posting_id, SAVING, state=SAVED, saved_resume_id=resume_id, now=now
@@ -312,7 +379,7 @@ class DraftStore:
             if row is None or row.state not in _RUNNING:
                 return
             if final or row.attempts >= MAX_ATTEMPTS:
-                row.state = READY if row.doc else FAILED
+                row.state = READY if (row.doc or row.tex) else FAILED
             else:
                 row.state = _RUNNING[row.state]
             row.error, row.claimed_at, row.updated_at = error[:300], None, iso(now)
@@ -321,6 +388,8 @@ class DraftStore:
 
 Writer = Callable[[WriteRequest], Awaitable[dict]]
 Printer = Callable[[str], Awaitable[bytes]]
+TexWriter = Callable[[TexRequest], Awaitable[str]]
+MAX_FIXES = 2  # extra Claude calls for a LaTeX error or a second page
 
 
 class DraftSync:
@@ -334,6 +403,8 @@ class DraftSync:
         *,
         today: Callable[[], date],
         clock: Callable[[], datetime] = now_utc,
+        latex=None,  # sources.latex_resume.LatexKit, when configured (#224)
+        write_tex: TexWriter | None = None,
     ) -> None:
         self.store = DraftStore(db_path)
         self.postings = JobPostings(db_path)
@@ -341,6 +412,8 @@ class DraftSync:
         self.profiles = JobProfile(db_path)
         self.write = write
         self.to_pdf = to_pdf
+        self.latex = latex
+        self.write_tex = write_tex
         self.today = today
         self.clock = clock
 
@@ -398,7 +471,68 @@ class DraftSync:
             report.written += 1
         return report
 
+    def _latex_source(self, draft: Draft):
+        """The LaTeX variant to write in, or None to use the HTML template."""
+        if self.latex is None or self.write_tex is None:
+            return None
+        if draft.tex_file:  # a revision stays in the variant it started from
+            found = next(
+                (s for s in self.latex.sources() if s.filename == draft.tex_file), None
+            )
+            if found is not None:
+                return found
+        base = self.resumes.get(draft.base_resume_id) or self.resumes.current()
+        return self.latex.pick(base.text if base else "")
+
+    async def _build_tex(self, draft: Draft, posting, source) -> None:
+        from ..sources.latex_resume import LatexError, Source, page_count
+
+        revising = bool(draft.tex) and bool(draft.notes)
+        current = Source(draft.tex_file, draft.tex).body if revising else ""
+        problem = ""
+        for attempt in range(1 + MAX_FIXES):
+            body = await self.write_tex(
+                TexRequest(
+                    company=posting.company,
+                    title=posting.title,
+                    base_body=source.body,
+                    approved=draft.approved,
+                    description=posting.description,
+                    experience=self.resumes.bank(),
+                    current_body=current,
+                    notes=draft.notes if revising else "",
+                    compile_problem=problem,
+                    today=self.today().isoformat(),
+                )
+            )
+            try:
+                self.latex.check_body(body, source)
+                tex = source.with_body(body)
+                pdf = await self.latex.compile(tex)
+            except LatexError as exc:
+                problem, current = str(exc), body
+                continue
+            pages = page_count(pdf)
+            if pages > 1 and attempt < MAX_FIXES:
+                problem = f"It came out {pages} pages; it must fit on one page."
+                current = body
+                continue
+            self.store.built_tex(
+                posting.id,
+                tex=tex,
+                tex_file=source.filename,
+                pdf=pdf,
+                preview=await self.latex.preview(pdf),
+                now=self.clock(),
+            )
+            return
+        raise RuntimeError(f"the LaTeX wouldn't compile: {problem}")
+
     async def _build(self, draft: Draft, posting) -> None:
+        source = self._latex_source(draft)
+        if source is not None:
+            await self._build_tex(draft, posting, source)
+            return
         request = self.request_for(draft, posting)
         if request is None:
             raise RuntimeError("no resume to start from")
@@ -406,10 +540,23 @@ class DraftSync:
         self.store.built(posting.id, doc, now=self.clock())
 
     async def _save(self, draft: Draft, posting) -> None:
-        pdf = await self.to_pdf(render_html(draft.doc))
+        if draft.tex:  # already compiled from the reader's LaTeX (#224)
+            from ..sources.latex_resume import Source, detex
+
+            pdf = self.store.blob(posting.id, "pdf")
+            if pdf is None:
+                raise RuntimeError("the compiled PDF is missing; build it again")
+            owner = self.profiles.get().full_name or "Resume"
+            filename = pdf_filename({"name": owner}, posting.company)
+            text_ = detex(Source(draft.tex_file, draft.tex).body)
+        else:
+            pdf = await self.to_pdf(render_html(draft.doc))
+            filename = pdf_filename(draft.doc, posting.company)
+            text_ = None
         made = self.resumes.upload(
-            pdf_filename(draft.doc, posting.company),
+            filename,
             pdf,
+            text=text_,
             name=draft.name or f"{posting.company} – {posting.title}",
             made_for=posting.id,
             now=self.clock(),
