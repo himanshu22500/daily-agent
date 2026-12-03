@@ -139,9 +139,11 @@ class Settings(BaseSettings):
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
-    # Resume tailoring (#216): Claude writes a plan to fit the job's resume to
-    # its JD for each new match at or above job_min_score, this many per Ask
-    # pass, best score first. Off: only when asked on the job.
+    # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
+    # your resumes for each approved job and sends it as is, or plans and
+    # builds a tailored one for you to review and finalise. Off: by hand on
+    # the job. (Plans for matches you haven't approved are made only when
+    # asked: "Tailor resume to this JD".)
     auto_tailor: bool = True
     # The folder you build your resume from in LaTeX (.tex variants, .sty,
     # images), on the Mac. When set, tailored resumes (#220) are written in

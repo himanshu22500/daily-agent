@@ -1,5 +1,32 @@
 # Decisions
 
+## 2026-12-04 — The Mac settles each approved job's resume (#233)
+
+Tailoring by hand meant ticking edits, building, waiting and checking for
+every job. And a resume made for one job was never considered for the
+others, which might need no tailoring at all. Now `ResumePrep`, in the Ask
+loop on the Mac, takes each job in Resume:
+
+- **Decide** (`agents/resume_choice.py`, one small Claude call). Pick the best
+  of *all* the resumes for the JD, including ones tailored for other jobs, and
+  choose **as is** or **tailor**. Skills missing from the whole record are gaps,
+  not a reason to tailor.
+- **As is:** the job goes straight to Ready to apply, with Claude's reason.
+- **Tailor:** the pick becomes the job's resume. Its plan is made (or reused)
+  and built with **every edit Claude recommends**, stretches included. Gaps
+  are left out because they aren't true yet. The reader reviews the built
+  resume, revises if needed, and finalises.
+- **New resumes:** each decision remembers which resumes existed. When the set
+  changes, jobs still waiting are decided again. The same pick keeps its
+  draft; a new pick gets a new plan and build; "as is" moves the job on and
+  drops the unused draft.
+- **The reader comes first.** A job they've acted on is never touched again:
+  sent as is by hand, a draft built or revised by hand, finalised, or moved
+  back with "Change the resume".
+- **Plans are no longer made for every match** at or above the minimum score;
+  that's now only on asking. Claude's time goes to jobs the reader approved.
+  `DAILY_AGENT_AUTO_TAILOR=false` turns the whole thing off.
+
 ## 2026-12-04 — Jobs go Matches → Resume → Ready to apply → Applied (#232)
 
 The reader approved jobs, then tailored, built, saved and applied by hand,

@@ -48,6 +48,7 @@ from ..feed.resume_drafts import (
     render_html as render_resume_doc,
 )
 from ..feed.resume_image import PreviewError, first_page_png
+from ..feed.resume_prep import PrepStore as ResumePrepStore
 from ..feed.resume_tailoring import TailorStore
 from ..feed.messages import (
     CHANNELS,
@@ -379,6 +380,7 @@ def create_app(
     resumes = Resumes(db_path)
     tailoring = TailorStore(db_path)
     drafts = DraftStore(db_path)
+    resume_preps = ResumePrepStore(db_path)  # the Mac's resume work (#233)
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
@@ -1355,6 +1357,7 @@ def create_app(
                 # Resume tailoring plans (#216) and tailored drafts (#220).
                 "tailored": tailoring.for_postings(p.id for p in listed),
                 "drafts": drafts.for_postings(p.id for p in listed),
+                "preps": resume_preps.for_postings(p.id for p in listed),
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
