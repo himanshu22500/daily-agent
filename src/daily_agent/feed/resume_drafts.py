@@ -23,6 +23,7 @@ at ``failed`` if not.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -41,6 +42,7 @@ from ..agents.job_matcher import ResumeText
 from ..agents.resume_writer import TexRequest, WriteRequest
 from ..db import column_names, create_tables, make_engine, session_scope
 from .job_postings import JobPostings
+from . import resume_check
 from .job_profile import JobProfile
 from .resume import Resumes, clean_name
 from .story_queue import SyncReport, aware, first_line, iso, now_utc
@@ -485,7 +487,7 @@ class DraftSync:
         return self.latex.pick(base.text if base else "")
 
     async def _build_tex(self, draft: Draft, posting, source) -> None:
-        from ..sources.latex_resume import LatexError, Source, page_count
+        from ..sources.latex_resume import LatexError, Source, detex, hrefs, page_count
 
         revising = bool(draft.tex) and bool(draft.notes)
         current = Source(draft.tex_file, draft.tex).body if revising else ""
@@ -517,6 +519,21 @@ class DraftSync:
                 problem = f"It came out {pages} pages; it must fit on one page."
                 current = body
                 continue
+            # #226: it must read correctly in resume parsers, not just look right.
+            unreadable = resume_check.blocking(
+                await asyncio.to_thread(
+                    resume_check.check, pdf, expected=detex(body), links=hrefs(body)
+                )
+            )
+            if unreadable:
+                problem = (
+                    "The PDF doesn't read correctly in resume parsers: "
+                    + resume_check.summary(unreadable)
+                )
+                current = body
+                if attempt < MAX_FIXES:
+                    continue
+                raise RuntimeError(problem)
             self.store.built_tex(
                 posting.id,
                 tex=tex,

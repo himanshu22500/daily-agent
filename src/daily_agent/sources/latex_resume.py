@@ -17,6 +17,11 @@ their resume from: one or more ``.tex`` variants (``main.tex``,
   ``tectonic`` there, so the reader's folder is never written to.
   ``preview`` renders page 1 to PNG with macOS ``sips``, so phones (where
   Chrome won't show a PDF inline) see it too.
+- Each build is then checked the way resume parsers read it (#226,
+  ``feed/resume_check``); one that doesn't read cleanly goes back to Claude
+  like a second page, and fails rather than being saved. XeTeX needs help to
+  pass: see "Resume PDFs that parsers can read" in docs/decisions.md for
+  what the style file must set (real spaces, no hyphenation).
 """
 
 from __future__ import annotations
@@ -97,6 +102,11 @@ def detex(tex: str) -> str:
     text = re.sub(r"\[(?=[^\]]*\])", " ", text).replace("]", " ")
     text = re.sub(r"[ \t]+", " ", text)
     return re.sub(r"\n\s*\n+", "\n", text).strip()
+
+
+def hrefs(tex: str) -> list[str]:
+    """The link targets of ``\\href{...}`` in ``tex`` (#226)."""
+    return re.findall(r"\\href\{([^}]*)\}", tex)
 
 
 def _words(text: str) -> set[str]:

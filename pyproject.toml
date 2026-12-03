@@ -19,6 +19,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pypdf>=4.2",
     "playwright>=1.65.2",
+    "pdfminer-six>=20240706",
 ]
 
 [project.optional-dependencies]
