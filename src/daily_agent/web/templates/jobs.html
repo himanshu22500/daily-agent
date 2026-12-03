@@ -100,6 +100,10 @@
       {% for c in p.concerns %}<li class="is-against"><span aria-hidden="true">!</span> {{ c }}</li>{% endfor %}
     </ul>
     {% endif %}
+    {% set cv = resumes_by_id.get(p.resume_id) %}
+    {% if cv and p.state in ("scored", "approved", "failed") %}
+    <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
+    {% endif %}
     {% if p.state == "new" %}
     {% if p.unscorable %}<p class="form-error small">Couldn't score it: {{ p.score_error }}</p>
     {% elif p.score_error %}<p class="dim small">Scoring failed ({{ p.score_error }}); it'll be tried again.</p>

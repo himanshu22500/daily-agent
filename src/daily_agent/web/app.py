@@ -1334,6 +1334,8 @@ def create_app(
                 "postings": listed,
                 # Applications the Mac prepares and sends (#197).
                 "packets": applications.latest_for(p.id for p in listed),
+                # The resume Claude picked per job (#215), by id.
+                "resumes_by_id": {r.id: r for r in resumes.all()},
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
@@ -1691,34 +1693,63 @@ def create_app(
             {"job": job, "added": added, "problems": problems},
         )
 
-    # --- my resume (#186) ---------------------------------------------- #
+    # --- my resumes (#186, #215) ---------------------------------------- #
     async def resume_page(request: Request) -> Response:
-        """The resume: GET shows it; POST uploads a PDF (multipart ``file``)
-        or deletes a version (``delete=<id>``)."""
+        """The resumes: GET shows them; POST uploads a PDF (multipart
+        ``file`` and ``name``), or ``do=rename|default|delete`` one
+        (``id``, ``name``), or saves the experience bank (``do=bank``)."""
         error = ""
         status = 200
+        bank_form = None
         if request.method == "POST":
             if not _same_origin(request):
                 return PlainTextResponse("Cross-site request refused.", status_code=403)
             if int(request.headers.get("content-length") or 0) > 6 * 1024 * 1024:
                 return PlainTextResponse("That file is over 5 MB.", status_code=413)
             form = await request.form()
+            do = str(form.get("do") or "")
+            target = str(form.get("id") or form.get("delete") or "")
             try:
-                if form.get("delete"):
-                    await run_in_threadpool(resumes.delete, str(form["delete"]))
+                if do == "bank":
+                    bank_form = str(form.get("bank") or "")
+                    await run_in_threadpool(resumes.save_bank, bank_form)
+                    return RedirectResponse("/resume?saved=bank#bank", status_code=303)
+                if form.get("delete") or do == "delete":
+                    await run_in_threadpool(resumes.delete, target)
+                elif do == "rename":
+                    await run_in_threadpool(
+                        resumes.rename, target, str(form.get("name") or "")
+                    )
+                elif do == "default":
+                    await run_in_threadpool(resumes.make_default, target)
                 else:
                     upload = form.get("file")
                     if upload is None or not hasattr(upload, "read"):
                         raise ResumeError("Pick a PDF first.")
                     data = await upload.read()
-                    await run_in_threadpool(resumes.upload, upload.filename or "", data)
+                    made = await run_in_threadpool(
+                        lambda: resumes.upload(
+                            upload.filename or "",
+                            data,
+                            name=str(form.get("name") or ""),
+                        )
+                    )
+                    if form.get("default") == "1":
+                        await run_in_threadpool(resumes.make_default, made.id)
                 return RedirectResponse("/resume", status_code=303)
+            except KeyError:
+                return PlainTextResponse("No such resume.", status_code=404)
             except ResumeError as exc:
                 error, status = str(exc), 400
         return _jobs_page(
             request,
             "resume.html",
-            {"versions": resumes.all(), "error": error},
+            {
+                "versions": resumes.all(),
+                "bank": resumes.bank() if bank_form is None else bank_form,
+                "saved": request.query_params.get("saved", ""),
+                "error": error,
+            },
             status,
         )
 

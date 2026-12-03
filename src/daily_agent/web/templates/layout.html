@@ -36,7 +36,7 @@
       <a class="side-link{% if section == 'jobs' %} on{% endif %}" href="/jobs">Jobs</a>
       <a class="side-link{% if section == 'companies' %} on{% endif %}" href="/companies">Companies</a>
       <a class="side-link{% if section == 'people' %} on{% endif %}" href="/people">People</a>
-      <a class="side-link{% if section == 'resume' %} on{% endif %}" href="/resume">My resume</a>
+      <a class="side-link{% if section == 'resume' %} on{% endif %}" href="/resume">My resumes</a>
       {% set unread_n = unread_threads()|length %}
       <a class="side-link{% if section == 'messages' %} on{% endif %}" href="/messages">Messages{% if unread_n %} <span class="side-badge">{{ unread_n }}</span>{% endif %}</a>
       <p class="side-head">Reading</p>

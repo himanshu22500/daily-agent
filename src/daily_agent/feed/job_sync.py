@@ -9,8 +9,8 @@ the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
    recorded in ``job_sources``. A source that fails is recorded and skipped;
    it never stops the others or the scoring.
 2. **Score.** Up to ``per_run`` new postings are claimed and Claude scores
-   each against the job profile and the current resume
-   (``agents/job_matcher.py``). Below ``min_score`` a job is skipped (it
+   each against the job profile, every resume and the experience bank
+   (``agents/job_matcher.py``); Claude also picks the resume to send (#215). Below ``min_score`` a job is skipped (it
    stays under Skipped). A company on the profile's skip list is skipped
    without asking Claude. Nothing is scored while there's neither a profile
    nor a resume to score against.
@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
 
-from ..agents.job_matcher import Match, MatchRequest
+from ..agents.job_matcher import Match, MatchRequest, ResumeText
 from .job_postings import JobPostings, JobSource, Posting, PostingError
 from .job_profile import JobProfile, Profile
 from .resume import Resumes
@@ -107,7 +107,13 @@ class JobSync:
         return report
 
     def request_for(
-        self, posting: Posting, profile: Profile, resume: str
+        self,
+        posting: Posting,
+        profile: Profile,
+        resume: str = "",
+        *,
+        resumes: tuple[ResumeText, ...] = (),
+        experience: str = "",
     ) -> MatchRequest:
         """What Claude is given to score ``posting``."""
         return MatchRequest(
@@ -119,6 +125,8 @@ class JobSync:
             url=posting.url,
             profile=profile.for_matcher(),
             resume=resume,
+            resumes=resumes,
+            experience=experience,
             today=self.today().isoformat(),
         )
 
@@ -126,9 +134,11 @@ class JobSync:
         """Claim and score up to ``limit`` new postings."""
         report = SyncReport()
         profile = self.profiles.get()
-        current = self.resumes.current()
-        resume = current.text if current else ""
-        if profile.is_empty and not resume:
+        everyone = self.resumes.all()  # the default first
+        resumes = tuple(ResumeText(r.id, r.label, r.text) for r in everyone)
+        experience = self.resumes.bank()
+        default_id = everyone[0].id if everyone else ""
+        if profile.is_empty and not everyone and not experience:
             return report  # nothing to score against; /jobs asks for a profile
         for posting in self.postings.claim_for_scoring(now=self.clock(), limit=limit):
             if profile.skips(posting.company):
@@ -142,7 +152,11 @@ class JobSync:
                     pass  # the reader moved it meanwhile; their call stands
                 continue
             try:
-                match = await self.score(self.request_for(posting, profile, resume))
+                match = await self.score(
+                    self.request_for(
+                        posting, profile, resumes=resumes, experience=experience
+                    )
+                )
             except Exception as exc:  # noqa: BLE001 - retried after CLAIM_TTL
                 error = first_line(exc)
                 self.postings.score_failed(posting.id, error, now=self.clock())
@@ -158,6 +172,8 @@ class JobSync:
                 match.reasons,
                 match.concerns,
                 verdict=match.verdict,
+                resume_id=match.resume_id or default_id,
+                resume_why=match.resume_why if match.resume_id else "",
                 min_score=self.min_score,
                 now=self.clock(),
             )

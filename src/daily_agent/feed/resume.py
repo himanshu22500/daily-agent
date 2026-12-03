@@ -1,11 +1,20 @@
-"""The reader's resume, kept in the app (#186).
+"""The reader's resumes, kept in the app (#186, #215).
 
-Upload a PDF on the Resume page; the newest is the current one and older
-versions stay (they can be deleted). The file lives in the shared database
-(base64 text, so SQLite and Postgres store it the same way), so the feed
-server shows and serves it and the Mac can attach it to outreach. Its text,
-pulled out with ``pypdf`` at upload, is what the assistant and the outreach
-drafts read.
+Upload PDFs on the Resume page, each with a name ("Backend", "Full-stack"):
+one resume can't hold everything from every job and still fit different
+roles, so the reader keeps several. One is the default (the one they last
+chose with "Make default", else the newest upload); outreach and the
+assistant use it. For a job, Claude's matcher picks the best of them
+(``job_postings.resume_id``) and applying attaches that one.
+
+The **experience bank** (``experience_bank``) is one free-text note of
+everything the reader has worked on, including what fits on no resume. The
+matcher and the resume tailor (#216) read it as part of their record.
+
+Each file lives in the shared database (base64 text, so SQLite and Postgres
+store it the same way), so the feed server shows and serves it and the Mac
+can attach it. Its text, pulled out with ``pypdf`` at upload, is what Claude
+reads.
 """
 
 from __future__ import annotations
@@ -18,13 +27,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Text, delete
+from sqlalchemy import Text, delete, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
-from ..db import create_tables, make_engine, session_scope
+from ..db import column_names, create_tables, make_engine, session_scope
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT = 20_000
+MAX_NAME = 60
+MAX_BANK = 30_000
 
 
 class ResumeError(ValueError):
@@ -40,6 +51,20 @@ class ResumeRow(SQLModel, table=True):
     text: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
     data: str = Field(sa_column=Column(Text, nullable=False))  # base64 PDF
     uploaded_at: str
+    # #215: a name for the variant, and when the reader made it the default
+    # ("" if never). Added to older tables by ``Resumes._migrate``.
+    name: str = ""
+    default_at: str = ""
+
+
+class BankRow(SQLModel, table=True):
+    """The experience bank: one row (``id`` "me")."""
+
+    __tablename__ = "experience_bank"
+
+    id: str = Field(primary_key=True)
+    text: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    updated_at: str
 
 
 @dataclass(frozen=True)
@@ -49,6 +74,13 @@ class Resume:
     size: int
     text: str
     uploaded_at: datetime
+    name: str = ""
+    is_default: bool = False
+
+    @property
+    def label(self) -> str:
+        """Its name, else the file's name without ``.pdf``."""
+        return self.name or re.sub(r"(?i)\.pdf$", "", self.filename)
 
     @property
     def size_label(self) -> str:
@@ -59,7 +91,7 @@ class Resume:
         )
 
 
-def _resume(row: ResumeRow) -> Resume:
+def _resume(row: ResumeRow, *, is_default: bool = False) -> Resume:
     moment = datetime.fromisoformat(row.uploaded_at)
     return Resume(
         row.id,
@@ -67,7 +99,13 @@ def _resume(row: ResumeRow) -> Resume:
         row.size,
         row.text,
         moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc),
+        name=row.name or "",
+        is_default=is_default,
     )
+
+
+def clean_name(name: object) -> str:
+    return " ".join(str(name or "").split())[:MAX_NAME]
 
 
 def pdf_text(data: bytes) -> str:
@@ -94,10 +132,27 @@ def clean_filename(name: str) -> str:
 class Resumes:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
-        create_tables(self._engine, ResumeRow)
+        create_tables(self._engine, ResumeRow, BankRow)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add ``name`` and ``default_at`` (#215) to a ``resumes`` table made
+        before them; the defaults keep older code's inserts working."""
+        with session_scope(self._engine) as session:
+            cols = column_names(session, "resumes")
+            for col in ("name", "default_at"):
+                if col not in cols:
+                    session.execute(
+                        text(f"ALTER TABLE resumes ADD COLUMN {col} TEXT DEFAULT ''")
+                    )
 
     def upload(
-        self, filename: str, data: bytes, *, now: datetime | None = None
+        self,
+        filename: str,
+        data: bytes,
+        *,
+        name: str = "",
+        now: datetime | None = None,
     ) -> Resume:
         if not data:
             raise ResumeError("Pick a PDF first.")
@@ -105,21 +160,24 @@ class Resumes:
             raise ResumeError("That file is over 5 MB.")
         if not data.startswith(b"%PDF"):
             raise ResumeError("Upload your resume as a PDF.")
-        text = pdf_text(data)
+        text_ = pdf_text(data)
         row = ResumeRow(
             id="r" + secrets.token_hex(5),
             filename=clean_filename(filename),
             size=len(data),
-            text=text,
+            text=text_,
             data=base64.b64encode(data).decode(),
             uploaded_at=(now or datetime.now(timezone.utc)).isoformat(),
+            name=clean_name(name),
+            default_at="",
         )
         with session_scope(self._engine) as session:
             session.add(row)
-        return _resume(row)
+        return self.get(row.id) or _resume(row)
 
     def all(self) -> list[Resume]:
-        """Every version, newest first (without the files)."""
+        """Every resume (without the files): the default first, then the
+        newest first."""
         with session_scope(self._engine) as session:
             rows = session.exec(
                 select(
@@ -128,9 +186,15 @@ class Resumes:
                     ResumeRow.size,
                     ResumeRow.text,
                     ResumeRow.uploaded_at,
+                    ResumeRow.name,
+                    ResumeRow.default_at,
                 ).order_by(ResumeRow.uploaded_at.desc(), ResumeRow.id)
             ).all()
-        return [
+        if not rows:
+            return []
+        chosen = max(rows, key=lambda r: r[6] or "")
+        default_id = chosen[0] if chosen[6] else rows[0][0]
+        found = [
             _resume(
                 ResumeRow(
                     id=r[0],
@@ -139,20 +203,73 @@ class Resumes:
                     text=r[3],
                     data="",
                     uploaded_at=r[4],
-                )
+                    name=r[5] or "",
+                    default_at=r[6] or "",
+                ),
+                is_default=r[0] == default_id,
             )
             for r in rows
         ]
+        return sorted(found, key=lambda r: not r.is_default)  # stable
 
     def current(self) -> Resume | None:
+        """The default resume."""
         versions = self.all()
         return versions[0] if versions else None
+
+    def get(self, resume_id: str) -> Resume | None:
+        return next((r for r in self.all() if r.id == resume_id), None)
+
+    def for_job(self, resume_id: str) -> Resume | None:
+        """The resume picked for a job, or the default if there's no pick
+        (or it was deleted since)."""
+        return (self.get(resume_id) if resume_id else None) or self.current()
 
     def file(self, resume_id: str) -> tuple[str, bytes] | None:
         with session_scope(self._engine) as session:
             row = session.get(ResumeRow, resume_id)
         return (row.filename, base64.b64decode(row.data)) if row else None
 
+    def rename(self, resume_id: str, name: str) -> None:
+        self._set(resume_id, name=clean_name(name))
+
+    def make_default(self, resume_id: str, *, now: datetime | None = None) -> None:
+        stamp = (now or datetime.now(timezone.utc)).isoformat()
+        self._set(resume_id, default_at=stamp)
+
+    def _set(self, resume_id: str, **values: str) -> None:
+        with session_scope(self._engine) as session:
+            got = session.execute(
+                update(ResumeRow)
+                .where(ResumeRow.id == resume_id)
+                .values(**values)
+                .returning(ResumeRow.id)
+            ).first()
+        if got is None:
+            raise KeyError(resume_id)
+
     def delete(self, resume_id: str) -> None:
         with session_scope(self._engine) as session:
             session.execute(delete(ResumeRow).where(ResumeRow.id == resume_id))
+
+    # --- the experience bank ------------------------------------------------ #
+    def bank(self) -> str:
+        with session_scope(self._engine) as session:
+            row = session.get(BankRow, "me")
+        return row.text if row else ""
+
+    def save_bank(self, text_: str, *, now: datetime | None = None) -> str:
+        cleaned = re.sub(r"\r\n?", "\n", str(text_ or "")).strip()
+        if len(cleaned) > MAX_BANK:
+            raise ResumeError(
+                f"The experience bank is over {MAX_BANK:,} characters; trim it."
+            )
+        stamp = (now or datetime.now(timezone.utc)).isoformat()
+        with session_scope(self._engine) as session:
+            row = session.get(BankRow, "me")
+            if row is None:
+                session.add(BankRow(id="me", text=cleaned, updated_at=stamp))
+            else:
+                row.text, row.updated_at = cleaned, stamp
+                session.add(row)
+        return cleaned

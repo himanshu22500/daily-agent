@@ -1928,6 +1928,12 @@ html.reading .ai-fab { display: none; }
 .resume-old a { color: var(--text); }
 .inline-form { margin: 0 0 0 auto; }
 .attach-cv { display: flex; align-items: center; gap: 6px; }
+/* Several resumes and the experience bank (#215) */
+.resume-current h2 .tag { margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--code); color: var(--muted); font-size: 0.75rem; font-weight: 600; vertical-align: middle; }
+.resume-actions { flex-wrap: wrap; gap: 8px; }
+.resume-name { min-width: 0; flex: 1 1 160px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.job-resume { margin: 6px 0 2px; }
+.job-resume a { color: var(--new); font-weight: 600; text-decoration: none; }
 
 /* Company research (#187) */
 .research-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
