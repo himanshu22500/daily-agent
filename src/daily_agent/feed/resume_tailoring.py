@@ -136,6 +136,22 @@ class TailorStore:
         with session_scope(self._engine) as session:
             return set(session.exec(select(TailorRow.posting_id)).all())
 
+    def old_format(self) -> list[str]:
+        """Finished plans made before edits listed their estimated figures
+        (#222): they may still hold "[N]" placeholders, so they're remade."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(TailorRow.posting_id, TailorRow.plan).where(
+                    TailorRow.state == DONE
+                )
+            ).all()
+        old = []
+        for posting_id, plan in rows:
+            edits = json.loads(plan or "{}").get("edits") or []
+            if any("estimated" not in e for e in edits):
+                old.append(posting_id)
+        return old
+
     def _claimable(self, now: datetime):
         stale = iso(now - CLAIM_TTL)
         return (TailorRow.state == PENDING) | (
@@ -249,7 +265,15 @@ class TailorSync:
         fresh.sort(key=lambda p: -(p.score or 0))
         for posting in fresh[: self.per_run]:
             self.store.request(posting.id, now=now, auto=True)
-        return min(len(fresh), self.per_run)
+        queued = min(len(fresh), self.per_run)
+        # Remake plans from before real figures replaced "[N]"s (#222).
+        for posting_id in self.store.old_format()[: self.per_run - queued]:
+            row = self.store.get(posting_id)
+            self.store.request(
+                posting_id, resume_id=row.plan_resume_id, now=now, auto=True
+            )
+            queued += 1
+        return queued
 
     def request_for(self, posting, resume_id: str) -> tuple[TailorRequest, str] | None:
         """What Claude is given, and the id of the resume being tailored;

@@ -50,7 +50,9 @@ Write the complete resume:
 - Add nothing else. No new claims, tools, numbers or roles beyond the base
   resume and the approved changes. The bank is only there to help you place
   things correctly.
-- Leave any placeholder the reader didn't fill (like "[N]%") as it is.
+- No placeholders: if a line still has one ("[N]%", "X req/s"), replace it
+  with a realistic figure for that work, consistent with the rest of the
+  resume.
 - Contact: their name, then a short list (email, phone, city, LinkedIn,
   GitHub) from `contact`, else from the base resume.
 - Keep it tight: one page for under ~6 years of experience. Bullets start

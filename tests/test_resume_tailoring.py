@@ -321,3 +321,68 @@ def test_the_job_card_and_the_plan_page(db):
         f"/jobs/{j1}/tailor", headers={"Origin": "https://evil.example"}
     )
     assert cross.status_code == 403
+
+
+# --- real figures instead of placeholders (#222) -------------------------------------- #
+def test_the_prompt_asks_for_real_figures_not_placeholders():
+    assert "NEVER leave a placeholder" in SYSTEM_PROMPT
+    edit_props = SCHEMA["properties"]["edits"]["items"]
+    assert "estimated" in edit_props["required"]
+    assert "estimated" in SCHEMA["properties"]["gaps"]["items"]["required"]
+    from daily_agent.agents.resume_writer import SYSTEM_PROMPT as WRITER
+
+    assert "No placeholders" in WRITER
+
+
+def test_estimated_figures_are_kept_and_shown(db):
+    reply = json.loads(json.dumps(REPLY))
+    reply["edits"][0]["after"] = "Built the invoice service handling 40k invoices/day"
+    reply["edits"][0]["estimated"] = ["40k invoices/day", " "]
+    reply["gaps"][0]["estimated"] = ["5k events/s"]
+    plan = parse_plan(reply)
+    assert plan.edits[0].estimated == ["40k invoices/day"]
+    assert plan.edits[1].estimated == []
+    assert plan.gaps[0].estimated == ["5k events/s"]
+    assert Plan.from_dict(json.loads(json.dumps(plan.to_dict()))) == plan
+
+    backend, full, (j1,) = _setup(db, 85)
+    store = TailorStore(db)
+    store.request(j1, now=NOW)
+    store.claim(now=NOW)
+    store.finish(j1, plan, backend.id, now=NOW)
+    page = TestClient(create_app(db)).get(f"/jobs/{j1}/tailor").text
+    assert "Estimated: 40k invoices/day" in page and "Targets: 5k events/s" in page
+    assert "[N]" not in page.split("tailor-how")[1].split("</p>")[0]
+
+
+def test_old_plans_with_placeholders_are_remade(db):
+    backend, full, (j1, j2) = _setup(db, 85, 80)
+    store = TailorStore(db)
+    for pid in (j1, j2):
+        store.request(pid, now=NOW)
+        store.claim(now=NOW)
+        store.finish(pid, parse_plan(REPLY), full.id, now=NOW)
+    # Make j1's stored plan look like one from before #222.
+    from sqlalchemy import update
+
+    from daily_agent.db import make_engine, session_scope
+    from daily_agent.feed.resume_tailoring import TailorRow
+
+    old = parse_plan(REPLY).to_dict()
+    for e in old["edits"]:
+        e.pop("estimated")
+    with session_scope(make_engine(db)) as session:
+        session.execute(
+            update(TailorRow)
+            .where(TailorRow.posting_id == j1)
+            .values(plan=json.dumps(old))
+        )
+    assert store.old_format() == [j1]
+    seen: list[TailorRequest] = []
+    sync = TailorSync(db, _tailor(seen), today=lambda: TODAY, clock=lambda: NOW)
+    asyncio.run(sync.run_once())
+    assert [r.title for r in seen] == ["Job 1"]
+    assert seen[0].resume.name == "Full-stack"  # the same resume as before
+    assert store.old_format() == []
+    asyncio.run(sync.run_once())
+    assert len(seen) == 1  # remade once, not again
