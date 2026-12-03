@@ -1,5 +1,22 @@
 # Decisions
 
+## 2026-12-03 — Tailoring plans are made automatically for every good match (#216)
+
+Finding a job quickly is the priority, so Claude doesn't wait to be asked.
+Each match at or above the minimum score from the last 21 days gets a plan
+for fitting its resume to the JD. Plans run 2 per Ask pass, best score first,
+and anything the reader asks for goes first (`auto_tailor`, `tailor_per_run`).
+
+The plan is a list of edits; the reader edits their own resume file, so the
+layout stays theirs. A tailored PDF can come later.
+
+The prompt pushes positioning as far as it honestly goes. Each edit is tagged
+*grounded* (in the record) or *stretch* (real work framed at its strongest).
+A stretch must name the real item it rests on, and the parser drops one that
+doesn't. JD asks with nothing behind them become *gaps*, each with a quick
+way to make it true. Stretches and gaps feed prep once an application is
+shortlisted (#217).
+
 ## 2026-12-03 — Several resumes, an experience bank, and a resume picked per job (#215)
 
 A resume gets shortlisted by matching the JD, and no single resume fits every
