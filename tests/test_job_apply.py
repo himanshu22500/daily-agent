@@ -486,6 +486,24 @@ def test_review_off_sends_straight_after_preparing(db):
     assert "/jobs/" + posting.id + "/apply" in pings[-1]
 
 
+def test_the_resume_claude_picked_is_the_one_sent(db):
+    setup_profile(db)  # "Asha Rao.pdf" is the default
+    picked = Resumes(db).upload(
+        "Asha Platform.pdf", make_pdf("Asha Rao Platform Kubernetes"), name="Platform"
+    )
+    Resumes(db).make_default(Resumes(db).all()[-1].id)
+    store = JobPostings(db)
+    posting = store.add(board_job(), now=NOW)
+    store.score(posting.id, 85, ["a"], [], min_score=60, resume_id=picked.id, now=NOW)
+    store.approve(posting.id, now=NOW)
+    sync, drivers, _ = make_sync(db, review=False)
+    run(sync)
+    run(sync)
+    assert drivers[-1].attached[0][1] == "Asha Platform.pdf"
+    fields = sync.applications.latest(posting.id).fields
+    assert any(f.value == "Asha Platform.pdf" for f in fields)
+
+
 def test_needs_you_waits_for_the_reader_even_with_review_off(db):
     setup_profile(db)
     posting = approved(db)

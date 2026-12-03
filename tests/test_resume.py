@@ -118,7 +118,7 @@ def test_the_resume_page(db):
     bad = client.post("/resume", files={"file": ("cv.txt", b"text", "text/plain")})
     assert bad.status_code == 400 and "as a PDF" in bad.text
     client.post("/resume", files={"file": ("cv2.pdf", PDF, "application/pdf")})
-    assert "Earlier versions" in client.get("/resume").text
+    assert client.get("/resume").text.count("The text Claude reads") == 2
     client.post("/resume", data={"delete": r.id})
     assert len(Resumes(db).all()) == 1
     assert client.get("/resume/nope.pdf").status_code == 404
@@ -246,3 +246,89 @@ def test_the_assistant_reads_the_resume_and_can_attach_it(db):
     assert draft.state == DRAFT and mail.attachment(draft.id) == cv.id
     page = TestClient(create_app(db)).get(f"/people/{ankit.id}").text
     assert "📎 resume" in page and "Attach my resume (cv.pdf" in page
+
+
+def test_several_named_resumes_and_a_default(db):
+    resumes = Resumes(db)
+    a = resumes.upload("a.pdf", PDF, name="  Backend   ", now=NOW.replace(day=1))
+    b = resumes.upload("b.pdf", PDF, now=NOW.replace(day=2))
+    assert (a.label, b.label) == ("Backend", "b")
+    assert resumes.current().id == b.id  # no choice made: the newest
+    resumes.make_default(a.id, now=NOW)
+    assert [r.id for r in resumes.all()] == [a.id, b.id]
+    assert resumes.current().is_default and resumes.current().id == a.id
+    resumes.rename(b.id, "Full-stack")
+    assert resumes.get(b.id).label == "Full-stack"
+    assert resumes.for_job(b.id).id == b.id
+    assert resumes.for_job("").id == a.id and resumes.for_job("gone").id == a.id
+    resumes.delete(a.id)
+    assert resumes.current().id == b.id
+    with pytest.raises(KeyError):
+        resumes.make_default("gone")
+
+
+def test_the_experience_bank(db):
+    resumes = Resumes(db)
+    assert resumes.bank() == ""
+    resumes.save_bank("  Built X\r\nScaled Y  ")
+    assert resumes.bank() == "Built X\nScaled Y"
+    resumes.save_bank("Only Z")
+    assert Resumes(db).bank() == "Only Z"
+    with pytest.raises(ResumeError, match="over"):
+        resumes.save_bank("x" * 30_001)
+
+
+def test_an_older_resumes_table_gains_the_new_columns(db):
+    from sqlalchemy import text
+
+    from daily_agent.db import make_engine
+
+    engine = make_engine(db)  # Postgres too, when the suite runs on it
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE resumes (id TEXT PRIMARY KEY, filename TEXT, size INT,"
+                " text TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, uploaded_at TEXT)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO resumes VALUES ('r1', 'old.pdf', 3, 'hi', 'eA==', :at)"),
+            {"at": NOW.isoformat()},
+        )
+    (old,) = Resumes(db).all()
+    assert (old.id, old.label, old.is_default) == ("r1", "old", True)
+
+
+def test_the_resume_page_names_defaults_and_the_bank(db):
+    client = TestClient(create_app(db), follow_redirects=False)
+    client.post(
+        "/resume",
+        data={"name": "Backend"},
+        files={"file": ("a.pdf", PDF, "application/pdf")},
+    )
+    client.post(
+        "/resume",
+        data={"name": "Full-stack", "default": "1"},
+        files={"file": ("b.pdf", PDF, "application/pdf")},
+    )
+    resumes = Resumes(db)
+    full, backend = resumes.all()
+    assert (full.label, full.is_default, backend.label) == (
+        "Full-stack",
+        True,
+        "Backend",
+    )
+    client.post("/resume", data={"do": "default", "id": backend.id})
+    assert resumes.current().id == backend.id
+    client.post("/resume", data={"do": "rename", "id": full.id, "name": "Frontend"})
+    assert resumes.get(full.id).label == "Frontend"
+    assert client.post("/resume", data={"do": "rename", "id": "x"}).status_code == 404
+    res = client.post("/resume", data={"do": "bank", "bank": "Led the UPI rewrite"})
+    assert res.headers["location"] == "/resume?saved=bank#bank"
+    page = client.get("/resume?saved=bank").text
+    assert "Led the UPI rewrite" in page and "Saved." in page and "Default" in page
+    client.post("/resume", data={"do": "delete", "id": full.id})
+    assert [r.id for r in resumes.all()] == [backend.id]
+    assert "experience_bank" in {
+        t.name for t in __import__("daily_agent.db_copy", fromlist=["x"]).store_tables()
+    }

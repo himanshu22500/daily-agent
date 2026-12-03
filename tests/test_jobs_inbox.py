@@ -24,6 +24,7 @@ from daily_agent.agents.job_matcher import (
     SYSTEM_PROMPT,
     Match,
     MatchRequest,
+    ResumeText,
     match_job,
     parse_match,
 )
@@ -325,8 +326,45 @@ def test_the_matcher_prompt_and_schema():
         profile={"roles": ["Backend"]},
     )
     payload = json.loads(job_matcher.render_request(request))
-    assert len(payload["job"]["post"]) == 6000 and len(payload["resume"]) == 5000
+    assert len(payload["job"]["post"]) == 6000
+    assert [len(r["text"]) for r in payload["resumes"]] == [5000]
     assert payload["profile"] == {"roles": ["Backend"]}
+    assert "resume_id" in SCHEMA["required"]
+
+
+def test_the_matcher_sees_every_resume_and_the_bank():
+    request = MatchRequest(
+        company="Acme",
+        title="SDE-2",
+        resume="ignored when named resumes are given",
+        resumes=(
+            ResumeText("r1", "Backend", "Kafka " * 2000),
+            ResumeText("r2", "Full-stack", "React"),
+        ),
+        experience="b" * 9000,
+    )
+    payload = json.loads(job_matcher.render_request(request))
+    assert [(r["id"], r["name"]) for r in payload["resumes"]] == [
+        ("r1", "Backend"),
+        ("r2", "Full-stack"),
+    ]
+    assert len(payload["resumes"][0]["text"]) == 5000
+    assert len(payload["experience_bank"]) == 6000
+
+
+def test_the_resume_pick_is_checked_against_the_ids_sent():
+    reply = {
+        "score": 80,
+        "verdict": "ok",
+        "reasons": ["a", "b"],
+        "concerns": [],
+        "resume_id": "r2",
+        "resume_why": "  Full-stack:  React  matches ",
+    }
+    got = parse_match(reply, ["r1", "r2"])
+    assert (got.resume_id, got.resume_why) == ("r2", "Full-stack: React matches")
+    made_up = parse_match({**reply, "resume_id": "r9"}, ["r1", "r2"])
+    assert (made_up.resume_id, made_up.resume_why) == ("", "")
 
 
 def test_match_job_parses_claudes_reply(monkeypatch):
@@ -341,6 +379,8 @@ def test_match_job_parses_claudes_reply(monkeypatch):
                 "verdict": "  Strong   backend fit ",
                 "reasons": ["Node.js", "Postgres", "Level", "Location", "Extra"],
                 "concerns": ["Go is new"],
+                "resume_id": "",
+                "resume_why": "",
             },
             cost_usd=0.01,
         )
@@ -432,7 +472,9 @@ def test_job_sync_finds_scores_and_keeps_going_past_a_failing_source(db):
     assert by_title["Broken"].state == NEW and by_title["Broken"].score_error
     assert "Skip me" not in [r.title for r in seen]  # never sent to Claude
     request = next(r for r in seen if r.title == "Great")
-    assert request.profile["roles"] == ["Backend"] and "Node.js" in request.resume
+    assert request.profile["roles"] == ["Backend"]
+    assert [r.name for r in request.resumes] == ["cv"]
+    assert "Node.js" in request.resumes[0].text
     assert (request.source, request.today) == ("Greenhouse", "2026-12-01")
 
     states = {s.name: s for s in store.source_states()}
@@ -451,6 +493,52 @@ def test_job_sync_finds_scores_and_keeps_going_past_a_failing_source(db):
     asyncio.run(sync.run_once())
     assert good.asked == [None, NOW] and bad.asked == [None, None]
     assert store.source_state("linkedin").last_error == ""
+
+
+def test_the_sync_stores_claudes_resume_pick_or_the_default(db):
+    resumes = Resumes(db)
+    backend = resumes.upload("b.pdf", make_pdf("Kafka Go"), name="Backend", now=NOW)
+    full = resumes.upload(
+        "f.pdf", make_pdf("React"), name="Full-stack", now=NOW + timedelta(1)
+    )
+    resumes.make_default(backend.id, now=NOW)
+    resumes.save_bank("Led the UPI reconciliation rewrite")
+    seen: list[MatchRequest] = []
+
+    async def score(request: MatchRequest) -> Match:
+        seen.append(request)
+        pick = full.id if request.title == "Frontend" else ""
+        return Match(80, "ok", ["a", "b"], [], pick, "React matches" if pick else "")
+
+    sync = JobSync(db, [], score, today=lambda: TODAY, clock=lambda: NOW)
+    sync.postings.add(job(1, title="Frontend"))
+    sync.postings.add(job(2, title="Backend"))
+    asyncio.run(sync.run_once())
+    assert [r.name for r in seen[0].resumes] == [
+        "Backend",
+        "Full-stack",
+    ]  # default first
+    assert seen[0].experience == "Led the UPI reconciliation rewrite"
+    got = {p.title: p for p in sync.postings.by_state(SCORED)}
+    assert (got["Frontend"].resume_id, got["Frontend"].resume_why) == (
+        full.id,
+        "React matches",
+    )
+    assert (got["Backend"].resume_id, got["Backend"].resume_why) == (backend.id, "")
+
+
+def test_the_bank_alone_is_enough_to_score(db):
+    Resumes(db).save_bank("Five years of Go")
+    sync = JobSync(
+        db,
+        [],
+        _scorer({"Software Engineer II, Backend": 70}, seen := []),
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+    )
+    sync.postings.add(job(1))
+    assert asyncio.run(sync.run_once()).written == 1
+    assert seen[0].resumes == () and seen[0].experience == "Five years of Go"
 
 
 def test_nothing_is_scored_without_a_profile_or_resume(db):
@@ -733,3 +821,23 @@ def test_jobs_cli_runs_and_lists(db, monkeypatch, tmp_path):
     )
     assert "Acme — Software Engineer II, Backend" in listed.output
     assert bad.exit_code == 2
+
+
+def test_the_job_card_says_which_resume_to_send(db):
+    resumes = Resumes(db)
+    cv = resumes.upload("b.pdf", make_pdf("Kafka"), name="Backend")
+    store = JobPostings(db)
+    posting = store.add(job(1), now=NOW)
+    store.score(
+        posting.id,
+        82,
+        ["a", "b"],
+        [],
+        min_score=60,
+        resume_id=cv.id,
+        resume_why="Kafka matches the JD",
+        now=NOW,
+    )
+    page = TestClient(create_app(db)).get("/jobs").text
+    assert f'href="/resume/{cv.id}.pdf"' in page and "Backend" in page
+    assert "Kafka matches the JD" in page

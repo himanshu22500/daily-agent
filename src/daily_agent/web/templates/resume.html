@@ -1,40 +1,43 @@
 {% extends "layout.html" %}
 {% set section = "resume" %}
-{% block title %}My resume{% endblock %}
+{% block title %}My resumes{% endblock %}
 {% block content %}
 <main class="jobs">
   <div class="jobs-head">
-    <h1>My resume</h1>
-    <p class="jobs-sub">The newest one is used for outreach: the assistant reads it, and drafts can attach it on email or WhatsApp.</p>
+    <h1>My resumes</h1>
+    <p class="jobs-sub">Keep a resume per kind of role (Backend, Full-stack, …). Claude picks the best one for each job and applying sends it; the default is used for outreach.</p>
   </div>
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-  {% set current = versions[0] if versions else none %}
-  {% if current %}
-  <section class="panel resume-current">
-    <h2>Current</h2>
-    <p class="resume-file"><a href="/resume/{{ current.id }}.pdf" target="_blank" rel="noopener">📄 {{ current.filename }}</a> <span class="dim">· {{ current.size_label }} · uploaded {{ current.uploaded_at|ago_long }}</span></p>
-    {% if current.text %}
-    <details class="add-box"><summary>The text the assistant reads</summary><pre class="resume-text">{{ current.text }}</pre></details>
+  {% for r in versions %}
+  <section class="panel resume-current" id="cv-{{ r.id }}">
+    <h2>{{ r.label }}{% if r.is_default %} <span class="tag">Default</span>{% endif %}</h2>
+    <p class="resume-file"><a href="/resume/{{ r.id }}.pdf" target="_blank" rel="noopener">📄 {{ r.filename }}</a> <span class="dim">· {{ r.size_label }} · uploaded {{ r.uploaded_at|ago_long }}</span></p>
+    {% if r.text %}
+    <details class="add-box"><summary>The text Claude reads</summary><pre class="resume-text">{{ r.text }}</pre></details>
     {% else %}
-    <p class="form-error">No text could be read from this PDF (a scan?), so drafts can't use it; the file can still be attached.</p>
+    <p class="form-error">No text could be read from this PDF (a scan?), so Claude can't use it; the file can still be attached.</p>
     {% endif %}
+    <form method="post" action="/resume" enctype="multipart/form-data" class="form-bar resume-actions">
+      <input type="hidden" name="id" value="{{ r.id }}">
+      <input class="resume-name" name="name" value="{{ r.name }}" maxlength="60" placeholder="Name, e.g. Backend" aria-label="Name for {{ r.filename }}">
+      <button type="submit" name="do" value="rename" class="act">Rename</button>
+      {% if not r.is_default %}<button type="submit" name="do" value="default" class="act">Make default</button>{% endif %}
+      <button type="submit" name="do" value="delete" class="act act-danger" onclick="return confirm('Delete this resume?')">Delete</button>
+    </form>
   </section>
-  {% endif %}
+  {% endfor %}
   <form method="post" action="/resume" enctype="multipart/form-data" class="panel resume-upload">
-    <h2>{{ "Upload a new version" if current else "Upload your resume" }}</h2>
+    <h2>{{ "Add another resume" if versions else "Upload your resume" }}</h2>
+    <label class="field"><span>Name (optional)</span><input name="name" maxlength="60" placeholder="Backend, Full-stack, Platform…"></label>
     <input type="file" name="file" accept="application/pdf,.pdf" required>
+    {% if versions %}<label class="check"><input type="checkbox" name="default" value="1"> Make it the default</label>{% endif %}
     <div class="form-bar"><button type="submit" class="btn-primary">Upload</button><span class="dim small">PDF, up to 5 MB</span></div>
   </form>
-  {% if versions|length > 1 %}
-  <section class="panel">
-    <h2>Earlier versions</h2>
-    {% for r in versions[1:] %}
-    <div class="person-row resume-old">
-      <a href="/resume/{{ r.id }}.pdf" target="_blank" rel="noopener">{{ r.filename }}</a> <span class="dim">· {{ r.uploaded_at|ago_long }}</span>
-      <form method="post" action="/resume" enctype="multipart/form-data" class="inline-form" onsubmit="return confirm('Delete this version?')"><input type="hidden" name="delete" value="{{ r.id }}"><button type="submit" class="act act-danger">Delete</button></form>
-    </div>
-    {% endfor %}
-  </section>
-  {% endif %}
+  <form method="post" action="/resume" class="panel" id="bank">
+    <h2>Experience bank</h2>
+    <p class="dim small">Everything you've worked on, including what fits on no resume: projects, numbers, tools, incidents you handled, side work. Claude reads it when it scores jobs and when it tailors a resume to a job description. Rough notes are fine.</p>
+    <label class="field field-wide"><span>What you've worked on</span><textarea name="bank" rows="14" maxlength="30000" placeholder="Company (2023–now): built the e-invoice service in Node/Postgres, 40k invoices/day; cut p99 from 900ms to 200ms…">{{ bank }}</textarea></label>
+    <div class="form-bar"><button type="submit" name="do" value="bank" class="btn-primary">Save</button>{% if saved == "bank" %}<span class="dim small" role="status">Saved.</span>{% endif %}</div>
+  </form>
 </main>
 {% endblock %}

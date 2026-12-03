@@ -361,7 +361,7 @@ class ApplySync:
     ) -> list[PacketField]:
         """Every field with its proposed answer, in the form's order."""
         profile = self.profiles.get()
-        resume = self.resumes.current()
+        resume = self.resumes.for_job(posting.resume_id)  # Claude's pick (#215)
         before = earlier_answers(
             a for a in self.applications.history(posting.id) if a.id != earlier
         )
@@ -491,7 +491,7 @@ class ApplySync:
             # resume as soon as it's attached, so it's only attached for real.
             attach = resume is not None and mode == SUBMIT
             if attach:
-                await self._attach(driver, resume.key)
+                await self._attach(driver, resume.key, posting.resume_id)
             failed = [
                 packet[k].label for k in unfilled if k in packet and packet[k].required
             ]
@@ -565,8 +565,8 @@ class ApplySync:
         )
         return done
 
-    async def _attach(self, driver: FormDriver, key: str) -> None:
-        resume = self.resumes.current()
+    async def _attach(self, driver: FormDriver, key: str, resume_id: str = "") -> None:
+        resume = self.resumes.for_job(resume_id)
         found = self.resumes.file(resume.id) if resume else None
         if found is None:
             raise HandOver("No resume to attach: upload it under My resume")

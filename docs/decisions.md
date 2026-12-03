@@ -1,5 +1,27 @@
 # Decisions
 
+## 2026-12-03 — Several resumes, an experience bank, and a resume picked per job (#215)
+
+A resume gets shortlisted by matching the JD, and no single resume fits every
+role, so the reader keeps several named resumes. One is the **default**: the
+last one they chose, else the newest upload. Outreach and the assistant use
+the default. The **experience bank** is one free-text note of everything
+they've worked on, and Claude reads it as part of their record.
+
+The matcher sees every resume (up to 5, default first) plus the bank. It
+returns `resume_id` and `resume_why` with the score. A pick that isn't one of
+the ids sent is dropped, and the default is stored instead.
+
+The job card shows which resume to send, and auto-apply (#197) attaches that
+one. Storage is add-only: `resumes.name` and `resumes.default_at`,
+`job_postings.resume_id` and `job_postings.resume_why` (TEXT, default ''),
+and a new `experience_bank` table. That way older code keeps working during
+a deploy.
+
+Tailoring is next (#216). For gaps, Claude rewrites real work and flags any
+stretch; it doesn't invent experience. A gap becomes a way to close it, and
+the stretch claims become prep (#217).
+
 ## 2026-12-01 — People can be inactive, and searched
 
 Someone who sent a rejection (or went quiet for good) is marked **inactive**

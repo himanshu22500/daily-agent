@@ -51,10 +51,16 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import Text, UniqueConstraint, and_, or_, update
+from sqlalchemy import Text, UniqueConstraint, and_, or_, text, update
 from sqlmodel import Column, Field, SQLModel, func, select
 
-from ..db import conflict_insert, create_tables, make_engine, session_scope
+from ..db import (
+    column_names,
+    conflict_insert,
+    create_tables,
+    make_engine,
+    session_scope,
+)
 from .job_search import APPLIED as STAGE_APPLIED
 from .job_search import JobSearch
 
@@ -165,6 +171,10 @@ class PostingRow(SQLModel, table=True):
     score_attempts: int = 0
     score_error: str = ""
     updated_at: str
+    # #215: the resume Claude picked for this job, and why. Added to older
+    # tables by ``JobPostings._migrate``.
+    resume_id: str = ""
+    resume_why: str = ""
 
 
 class SourceRow(SQLModel, table=True):
@@ -220,6 +230,8 @@ class Posting:
     updated_at: datetime
     score_attempts: int
     score_error: str
+    resume_id: str = ""
+    resume_why: str = ""
 
     @property
     def source_label(self) -> str:
@@ -500,6 +512,8 @@ def _posting(row: PostingRow) -> Posting:
         updated_at=_aware(row.updated_at),
         score_attempts=row.score_attempts,
         score_error=row.score_error,
+        resume_id=row.resume_id or "",
+        resume_why=row.resume_why or "",
     )
 
 
@@ -532,6 +546,20 @@ class JobPostings:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, PostingRow, SourceRow)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the resume pick (#215) to a ``job_postings`` table made before
+        it; the defaults keep older code's inserts working."""
+        with session_scope(self._engine) as session:
+            cols = column_names(session, "job_postings")
+            for col in ("resume_id", "resume_why"):
+                if col not in cols:
+                    session.execute(
+                        text(
+                            f"ALTER TABLE job_postings ADD COLUMN {col} TEXT DEFAULT ''"
+                        )
+                    )
 
     # --- finding ------------------------------------------------------------------- #
     def add(self, new: NewPosting, *, now: datetime | None = None) -> Posting | None:
@@ -702,10 +730,12 @@ class JobPostings:
         *,
         min_score: int,
         verdict: str = "",
+        resume_id: str = "",
+        resume_why: str = "",
         now: datetime | None = None,
     ) -> Posting:
-        """Record Claude's fit score (0-100), its one-line ``verdict``, and its
-        reasons and concerns. A new (or already scored) posting becomes
+        """Record Claude's fit score (0-100), its one-line ``verdict``, its
+        reasons and concerns, and the resume it picked (#215). A new (or already scored) posting becomes
         ``scored``, or ``skipped`` when the score is below ``min_score``; a
         posting the reader already moved keeps its state."""
         value = max(0, min(100, int(score)))
@@ -719,6 +749,8 @@ class JobPostings:
                     verdict=" ".join(str(verdict or "").split())[:MAX_POINT],
                     reasons=json.dumps(_points(reasons), ensure_ascii=False),
                     concerns=json.dumps(_points(concerns), ensure_ascii=False),
+                    resume_id=str(resume_id or "")[:MAX_ID],
+                    resume_why=" ".join(str(resume_why or "").split())[:MAX_POINT],
                     claimed_at=None,
                     score_error="",
                     updated_at=stamp,
