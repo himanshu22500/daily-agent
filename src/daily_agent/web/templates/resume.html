@@ -12,6 +12,14 @@
   <section class="panel resume-current" id="cv-{{ r.id }}">
     <h2>{{ r.label }}{% if r.is_default %} <span class="tag">Default</span>{% endif %}</h2>
     <p class="resume-file"><a href="/resume/{{ r.id }}.pdf" target="_blank" rel="noopener">📄 {{ r.filename }}</a> <span class="dim">· {{ r.size_label }} · uploaded {{ r.uploaded_at|ago_long }}</span></p>
+    {% if r.reads_cleanly %}
+    <p class="resume-parse resume-parse-ok">✓ Reads cleanly in resume parsers (ATS, Instahyre, Naukri): every word, number and link comes through.</p>
+    {% elif r.problems %}
+    <div class="resume-parse resume-parse-bad" role="status">
+      <p><strong>⚠ Resume parsers won't read this correctly.</strong> Recruiters' systems read the text, not the look:</p>
+      <ul>{% for p in r.problems %}<li>{{ p.message }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
     {% if r.text %}
     <details class="add-box"><summary>The text Claude reads</summary><pre class="resume-text">{{ r.text }}</pre></details>
     {% else %}

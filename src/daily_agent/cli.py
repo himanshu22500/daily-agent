@@ -114,6 +114,11 @@ jobs_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(jobs_app, name="jobs")
+resume_app = typer.Typer(
+    help="Your resumes: do they read correctly in resume parsers (#226)?",
+    no_args_is_help=True,
+)
+app.add_typer(resume_app, name="resume")
 console = Console()
 
 
@@ -1998,6 +2003,41 @@ def questions_answer(
         console.print("Telegram isn't configured, so no message was sent.")
     for error in report.errors:
         console.print(f"  [dim]{error}[/dim]", markup=False)
+
+
+@resume_app.command("check")
+def resume_check_cmd(
+    files: list[Path] = typer.Argument(
+        None, help="PDFs to check; none: every resume stored in the app."
+    ),
+) -> None:
+    """Read resumes the way ATS and job sites do and list what they'd get
+    wrong: junk characters, words run together or split across lines,
+    contact details only as links. Exits 1 if a problem would garble the
+    text."""
+    from .feed import resume_check
+    from .feed.resume import Resumes
+
+    checked: list[tuple[str, list]] = []
+    if files:
+        for path in files:
+            checked.append((str(path), resume_check.check(path.read_bytes())))
+    else:
+        resumes = Resumes(get_settings().db)
+        for r in resumes.all():
+            checked.append((r.label, list(resumes.check(r.id))))
+        if not checked:
+            console.print("No resumes uploaded yet.")
+    bad = False
+    for label, problems in checked:
+        if not problems:
+            console.print(f"[green]✓[/green] {label}: reads cleanly", soft_wrap=True)
+            continue
+        bad = bad or any(p.blocking for p in problems)
+        console.print(f"[red]✗[/red] {label}", soft_wrap=True)
+        for p in problems:
+            console.print(f"    - {p.message}", highlight=False, soft_wrap=True)
+    raise typer.Exit(1 if bad else 0)
 
 
 @jobs_app.command("run")

@@ -1933,6 +1933,12 @@ html.reading .ai-fab { display: none; }
 .resume-actions { flex-wrap: wrap; gap: 8px; }
 .resume-name { min-width: 0; flex: 1 1 160px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 .job-resume { margin: 6px 0 2px; }
+/* Does it read correctly in resume parsers? (#226) */
+.resume-parse { margin: 4px 16px 10px; font-size: 0.9rem; }
+.resume-parse-ok { color: var(--good); }
+.resume-parse-bad { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--bad) 40%, var(--surface)); border-radius: 10px; background: color-mix(in srgb, var(--bad) 9%, var(--surface)); }
+.resume-parse-bad p { margin: 0 0 4px; }
+.resume-parse-bad ul { margin: 0; padding-left: 18px; }
 .job-resume a { color: var(--new); font-weight: 600; text-decoration: none; }
 /* Resume tailoring (#216) */
 .job-tailor { margin: 4px 0 2px; }

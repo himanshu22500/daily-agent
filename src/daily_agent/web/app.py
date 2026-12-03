@@ -1883,6 +1883,8 @@ def create_app(
                 return PlainTextResponse("No such resume.", status_code=404)
             except ResumeError as exc:
                 error, status = str(exc), 400
+        # Resumes uploaded before parse checks (#226) are checked once, here.
+        await run_in_threadpool(resumes.check_unchecked)
         return _jobs_page(
             request,
             "resume.html",

@@ -13,8 +13,13 @@ matcher and the resume tailor (#216) read it as part of their record.
 
 Each file lives in the shared database (base64 text, so SQLite and Postgres
 store it the same way), so the feed server shows and serves it and the Mac
-can attach it. Its text, pulled out with ``pypdf`` at upload, is what Claude
-reads.
+can attach it. Its text, pulled out at upload (``pypdf``, or ``pdfminer``
+when pypdf runs the words together), is what Claude reads.
+
+Each upload is also checked the way resume parsers read it (#226,
+``resume_check``): junk characters, words run together or split across
+lines, contact details only as links. The problems are kept with the
+resume (``parse_check``) and shown on the Resume page.
 """
 
 from __future__ import annotations
@@ -31,6 +36,8 @@ from sqlalchemy import Text, delete, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..db import column_names, create_tables, make_engine, session_scope
+from . import resume_check
+from .resume_check import Problem
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT = 20_000
@@ -58,6 +65,11 @@ class ResumeRow(SQLModel, table=True):
     # #220: the job posting a tailored resume was built for ("" = a base
     # resume the reader uploaded).
     made_for: str = ""
+    # #226: what resume parsers would trip on (resume_check.dumps); "" = not
+    # checked yet. Added to older tables by ``Resumes._migrate``.
+    parse_check: str = Field(
+        default="", sa_column=Column(Text, nullable=False, default="")
+    )
 
 
 class BankRow(SQLModel, table=True):
@@ -80,6 +92,11 @@ class Resume:
     name: str = ""
     is_default: bool = False
     made_for: str = ""  # the posting a tailored resume was built for (#220)
+    problems: tuple[Problem, ...] | None = None  # #226; None = not checked yet
+
+    @property
+    def reads_cleanly(self) -> bool:
+        return self.problems is not None and not self.problems
 
     @property
     def label(self) -> str:
@@ -106,6 +123,7 @@ def _resume(row: ResumeRow, *, is_default: bool = False) -> Resume:
         name=row.name or "",
         is_default=is_default,
         made_for=row.made_for or "",
+        problems=resume_check.loads(row.parse_check or ""),
     )
 
 
@@ -124,8 +142,21 @@ def pdf_text(data: bytes) -> str:
     except (PdfReadError, ValueError, KeyError, TypeError) as exc:
         raise ResumeError("That PDF couldn't be read.") from exc
     text = "\n".join(pages)
+    if resume_check.run_together(text):
+        # No space characters in the PDF (XeTeX, some exporters): pypdf runs
+        # the words together; pdfminer places them by position (#226).
+        text = resume_check.layout_text(data) or text
     text = re.sub(r"[ \t]+\n", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:MAX_TEXT]
+
+
+def _checked(data: bytes) -> str:
+    """``resume_check`` problems, stored as JSON ("" if the check broke, so
+    it's tried again later)."""
+    try:
+        return resume_check.dumps(resume_check.check(data))
+    except Exception:  # noqa: BLE001 - a check must never block an upload
+        return ""
 
 
 def clean_filename(name: str) -> str:
@@ -141,12 +172,12 @@ class Resumes:
         self._migrate()
 
     def _migrate(self) -> None:
-        """Add ``name``, ``default_at`` (#215) and ``made_for`` (#220) to a
-        ``resumes`` table made before them; the defaults keep older code's
-        inserts working."""
+        """Add ``name``, ``default_at`` (#215), ``made_for`` (#220) and
+        ``parse_check`` (#226) to a ``resumes`` table made before them; the
+        defaults keep older code's inserts working."""
         with session_scope(self._engine) as session:
             cols = column_names(session, "resumes")
-            for col in ("name", "default_at", "made_for"):
+            for col in ("name", "default_at", "made_for", "parse_check"):
                 if col not in cols:
                     session.execute(
                         text(f"ALTER TABLE resumes ADD COLUMN {col} TEXT DEFAULT ''")
@@ -169,6 +200,7 @@ class Resumes:
         if not data.startswith(b"%PDF"):
             raise ResumeError("Upload your resume as a PDF.")
         text_ = pdf_text(data) if text is None else text[:MAX_TEXT]
+        parse_check = _checked(data)
         row = ResumeRow(
             id="r" + secrets.token_hex(5),
             filename=clean_filename(filename),
@@ -179,6 +211,7 @@ class Resumes:
             name=clean_name(name),
             default_at="",
             made_for=str(made_for or "")[:300],
+            parse_check=parse_check,
         )
         with session_scope(self._engine) as session:
             session.add(row)
@@ -198,6 +231,7 @@ class Resumes:
                     ResumeRow.name,
                     ResumeRow.default_at,
                     ResumeRow.made_for,
+                    ResumeRow.parse_check,
                 ).order_by(ResumeRow.uploaded_at.desc(), ResumeRow.id)
             ).all()
         if not rows:
@@ -216,6 +250,7 @@ class Resumes:
                     name=r[5] or "",
                     default_at=r[6] or "",
                     made_for=r[7] or "",
+                    parse_check=r[8] or "",
                 ),
                 is_default=r[0] == default_id,
             )
@@ -240,6 +275,25 @@ class Resumes:
         with session_scope(self._engine) as session:
             row = session.get(ResumeRow, resume_id)
         return (row.filename, base64.b64decode(row.data)) if row else None
+
+    def check(self, resume_id: str) -> tuple[Problem, ...]:
+        """Check the resume's PDF again and keep the result (#226)."""
+        found = self.file(resume_id)
+        if found is None:
+            raise KeyError(resume_id)
+        stored = _checked(found[1])
+        self._set(resume_id, parse_check=stored)
+        return resume_check.loads(stored) or ()
+
+    def check_unchecked(self) -> int:
+        """Check the resumes uploaded before checks existed; how many."""
+        todo = [r.id for r in self.all() if r.problems is None]
+        for resume_id in todo:
+            try:
+                self.check(resume_id)
+            except KeyError:
+                pass  # deleted meanwhile
+        return len(todo)
 
     def rename(self, resume_id: str, name: str) -> None:
         self._set(resume_id, name=clean_name(name))

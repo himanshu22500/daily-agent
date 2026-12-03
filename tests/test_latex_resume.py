@@ -32,7 +32,7 @@ from daily_agent.feed.resume_drafts import (
     DraftStore,
     DraftSync,
 )
-from daily_agent.sources.latex_resume import LatexError, LatexKit, detex
+from daily_agent.sources.latex_resume import LatexError, LatexKit, Source, detex
 from daily_agent.web.app import create_app
 
 PREAMBLE = r"""\documentclass{article}
@@ -81,7 +81,7 @@ class FakeKit(LatexKit):
 
     async def compile(self, tex_: str) -> bytes:
         self.compiled.append(tex_)
-        got = self.results.pop(0) if self.results else make_pdf("Asha Rao")
+        got = self.results.pop(0) if self.results else body_pdf(tex_)
         if isinstance(got, Exception):
             raise got
         return got
@@ -89,6 +89,14 @@ class FakeKit(LatexKit):
     @staticmethod
     async def preview(pdf: bytes) -> bytes:
         return b"\x89PNG fake"
+
+
+def body_pdf(tex_: str) -> bytes:
+    """What a clean compile reads like: the body's words, as text (#226)."""
+    words = detex(Source("t.tex", tex_).body).encode("ascii", "ignore").decode()
+    return make_pdf(
+        " ".join(words.replace("\\", " ").replace("(", " ").replace(")", " ").split())
+    )
 
 
 def two_pages() -> bytes:

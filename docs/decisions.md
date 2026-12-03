@@ -1,5 +1,48 @@
 # Decisions
 
+## 2026-12-03 — Resume PDFs that parsers can read (#226)
+
+Recruiters' systems (an ATS, Instahyre, Naukri) read a resume's text, not
+its look. We found four ways the reader's resumes read wrong:
+
+- An older XeLaTeX build had every digit unmapped, so the dates, numbers
+  and email came out as `ŵųŵŸ` / `(cid:373)`.
+- XeTeX writes no space characters, so pypdf and the simple tools built on
+  it run every word together.
+- Hyphenation split keywords (`ex-/tended`).
+- LinkedIn and GitHub were only link annotations, never text.
+
+The decisions:
+
+- **Every resume is checked the way parsers read it** (`feed/resume_check`),
+  with pypdf (simple) and pdfminer.six (layout-aware). The problems are
+  stored with the resume and shown on the Resume page;
+  `daily-agent resume check` checks files or every stored resume.
+- **A tailored LaTeX build must read cleanly.** Its words and links are
+  checked against the source. A failure goes back to Claude like a second
+  page, and the build fails rather than saving a PDF parsers can't read.
+  Contact-detail problems are advice only: they live in the preamble, which
+  Claude doesn't edit.
+- **Claude reads pdfminer's text** when pypdf runs the words together.
+- **The reader's style file (`scimisc-cv.sty`) sets:**
+  - no hyphenation;
+  - under XeTeX, `\XeTeXinterwordspaceshaping=2`, which writes real space
+    characters.
+- **That mode has a XeTeX bug.** It drops colours and links inside a run of
+  words, and a `~` earlier on the line makes it drop the next colour or
+  link. The style file guards against both:
+  - coloured and linked text gets its own identical-looking font instance
+    (`LetterSpace=0.0`);
+  - `~` is a space character inside the run.
+- After any change to the style file, check the output with a parser.
+  `\XeTeXgenerateactualtext` made things worse.
+- **URLs are written out** in the header (`linkedin.com/in/…`,
+  `github.com/…`), and the job headings use a text `@`, not an image.
+
+This replaces the note under #224 that ATS parsers read xdvipdfmx PDFs
+fine. The good parsers do, but the simple ones don't, so the PDF now
+carries real spaces.
+
 ## 2026-12-03 — Tailored resumes are written in the reader's own LaTeX (#224)
 
 When `DAILY_AGENT_RESUME_LATEX_DIR` is set on the Mac, a tailored resume is
