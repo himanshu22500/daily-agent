@@ -246,7 +246,9 @@ def test_the_cli_checks_files_and_stored_resumes(db, tmp_path, monkeypatch):
     bad.write_bytes(JUNK)
     runner = CliRunner()
     ok = runner.invoke(cli_app, ["resume", "check", str(good)])
-    assert ok.exit_code == 0 and "reads cleanly" in ok.output
+    assert ok.exit_code == 0 and "good.pdf: reads cleanly" in " ".join(
+        ok.output.split()
+    )
     fail = runner.invoke(cli_app, ["resume", "check", str(good), str(bad)])
     assert fail.exit_code == 1 and "junk" in fail.output
 
@@ -259,7 +261,8 @@ def test_the_cli_checks_files_and_stored_resumes(db, tmp_path, monkeypatch):
         stored = runner.invoke(cli_app, ["resume", "check"])
     finally:
         config.get_settings.cache_clear()
-    assert stored.exit_code == 0 and "Backend: reads cleanly" in stored.output
+    assert stored.exit_code == 0
+    assert "Backend: reads cleanly" in " ".join(stored.output.split())
 
 
 # --- tailored LaTeX builds (#224) ------------------------------------------------------ #

@@ -2031,12 +2031,12 @@ def resume_check_cmd(
     bad = False
     for label, problems in checked:
         if not problems:
-            console.print(f"[green]✓[/green] {label}: reads cleanly")
+            console.print(f"[green]✓[/green] {label}: reads cleanly", soft_wrap=True)
             continue
         bad = bad or any(p.blocking for p in problems)
-        console.print(f"[red]✗[/red] {label}")
+        console.print(f"[red]✗[/red] {label}", soft_wrap=True)
         for p in problems:
-            console.print(f"    - {p.message}", highlight=False)
+            console.print(f"    - {p.message}", highlight=False, soft_wrap=True)
     raise typer.Exit(1 if bad else 0)
 
 
