@@ -1,5 +1,22 @@
 # Decisions
 
+## 2026-12-03 — Tailored resumes are built in the app, in our own template (#220)
+
+On a job's tailoring page the reader ticks the edits they want, edits any
+line (to fill in the real numbers) and ticks the gaps they've closed. Claude
+then writes the whole resume as structured data: the base resume plus only
+those changes. The reader previews it, revises it with free-text notes, and
+saves it. Saving prints the page to PDF in the Mac's Chrome and adds it to
+My resumes as this job's resume (`resumes.made_for`).
+
+The resume uses the app's own one-column, ATS-friendly template, not the
+reader's original design: rebuilding an arbitrary PDF's layout isn't
+reliable. The font is Helvetica/Arial, because Chrome's PDFs of Helvetica
+Neue bold extract word by word, which resume parsers misread.
+
+The matcher sends base resumes ahead of tailored ones (up to 8), so saved
+tailored resumes don't crowd the base ones out.
+
 ## 2026-12-03 — Tailoring plans are made automatically for every good match (#216)
 
 Finding a job quickly is the priority, so Claude doesn't wait to be asked.

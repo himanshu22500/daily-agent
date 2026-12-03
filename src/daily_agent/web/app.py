@@ -40,6 +40,12 @@ from ..agents.company_researcher import SECTIONS as RESEARCH_SECTIONS
 from ..feed.company_research import ResearchStore
 from ..feed.contact_import import add_people
 from ..feed.resume import ResumeError, Resumes
+from ..feed.resume_drafts import (
+    DraftError,
+    DraftStore,
+    approved_from_form,
+    render_html as render_resume_doc,
+)
 from ..feed.resume_tailoring import TailorStore
 from ..feed.messages import (
     CHANNELS,
@@ -366,6 +372,7 @@ def create_app(
     chat_jobs = JobQueue(db_path)
     resumes = Resumes(db_path)
     tailoring = TailorStore(db_path)
+    drafts = DraftStore(db_path)
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
@@ -1462,27 +1469,10 @@ def create_app(
         return RedirectResponse("/jobs?boards=1#boards", status_code=303)
 
     # --- resume tailoring (#216) ------------------------------------------ #
-    async def job_tailor(request: Request) -> Response:
-        """A job's resume tailoring plan (GET), or ask for one (POST, with an
-        optional ``resume`` id to tailor instead of the job's pick)."""
-        posting = postings.get(request.path_params["id"])
-        if posting is None:
-            return PlainTextResponse("No such job.", status_code=404)
-        if request.method == "POST":
-            if not _same_origin(request):
-                return PlainTextResponse("Cross-site request refused.", status_code=403)
-            form = await _form(request)
-            chosen = str(form.get("resume") or "")
-            if chosen and resumes.get(chosen) is None:
-                return PlainTextResponse("No such resume.", status_code=404)
-            await run_in_threadpool(
-                lambda: tailoring.request(posting.id, resume_id=chosen, now=now_utc())
-            )
-            ask_wake.set()  # the Mac makes it on its next pass
-            return RedirectResponse(f"/jobs/{posting.id}/tailor", status_code=303)
+    def _tailor_page(request, posting, *, error="", status=200):
         found = tailoring.get(posting.id)
-        everyone = resumes.all()
         planned = resumes.get(found.plan_resume_id) if found and found.plan else None
+        draft = drafts.get(posting.id)
         return _jobs_page(
             request,
             "job_tailor.html",
@@ -1491,8 +1481,92 @@ def create_app(
                 "t": found,
                 "planned": planned,
                 "picked": resumes.for_job(posting.resume_id),
-                "resumes": everyone,
+                "resumes": resumes.all(),
                 "bank_empty": not resumes.bank(),
+                "draft": draft,
+                "saved_resume": (
+                    resumes.get(draft.saved_resume_id)
+                    if draft and draft.saved_resume_id
+                    else None
+                ),
+                "error": error,
+            },
+            status,
+        )
+
+    async def job_tailor(request: Request) -> Response:
+        """A job's resume tailoring plan and its resume draft (GET). POST:
+        ask for a plan (optional ``resume`` id), or act on the draft (#220):
+        ``do=build`` with the approved edits, ``do=revise`` with ``notes``,
+        ``do=save`` with ``name``, ``do=discard``."""
+        posting = postings.get(request.path_params["id"])
+        if posting is None:
+            return PlainTextResponse("No such job.", status_code=404)
+        if request.method == "GET":
+            return _tailor_page(request, posting)
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused.", status_code=403)
+        form = await _form(request, MAX_POSTING_FORM)
+        do = form.get("do", "")
+        here = f"/jobs/{posting.id}/tailor"
+        try:
+            if do == "build":
+                found = tailoring.get(posting.id)
+                if found is None or found.plan is None:
+                    raise DraftError("There's no plan to build from yet.")
+                approved = approved_from_form(found.plan, form)
+                await run_in_threadpool(
+                    lambda: drafts.build(
+                        posting.id, found.plan_resume_id, approved, now=now_utc()
+                    )
+                )
+                here += "#draft"
+            elif do == "revise":
+                await run_in_threadpool(
+                    lambda: drafts.revise(
+                        posting.id, form.get("notes", ""), now=now_utc()
+                    )
+                )
+                here += "#draft"
+            elif do == "save":
+                await run_in_threadpool(
+                    lambda: drafts.save(posting.id, form.get("name", ""), now=now_utc())
+                )
+                here += "#draft"
+            elif do == "discard":
+                await run_in_threadpool(drafts.discard, posting.id)
+            elif do in ("", "tailor"):
+                chosen = str(form.get("resume") or "")
+                if chosen and resumes.get(chosen) is None:
+                    return PlainTextResponse("No such resume.", status_code=404)
+                await run_in_threadpool(
+                    lambda: tailoring.request(
+                        posting.id, resume_id=chosen, now=now_utc()
+                    )
+                )
+            else:
+                return PlainTextResponse("Unknown action.", status_code=400)
+        except KeyError:
+            return PlainTextResponse("No draft yet.", status_code=404)
+        except DraftError as exc:
+            return _tailor_page(request, posting, error=str(exc), status=400)
+        if do != "discard":
+            ask_wake.set()  # the Mac picks it up on its next pass
+        return RedirectResponse(here, status_code=303)
+
+    def job_resume_doc(request: Request) -> Response:
+        """The draft resume as its own page (the preview's iframe)."""
+        draft = drafts.get(request.path_params["id"])
+        if draft is None or draft.doc is None:
+            return PlainTextResponse("No resume draft yet.", status_code=404)
+        return Response(
+            render_resume_doc(draft.doc),
+            media_type="text/html",
+            headers={
+                # Model-written text: inline styles only, nothing else runs.
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
             },
         )
 
@@ -2215,6 +2289,7 @@ def create_app(
             Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
             Route("/jobs/{id}/tailor", job_tailor, methods=["GET", "POST"]),
+            Route("/jobs/{id}/resume.html", job_resume_doc),
             Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),

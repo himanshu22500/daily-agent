@@ -775,6 +775,29 @@ class JobPostings:
             )
         return self.get(posting_id)
 
+    def set_resume(
+        self,
+        posting_id: str,
+        resume_id: str,
+        why: str = "",
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Send ``resume_id`` for this job (a resume tailored to it, #220)."""
+        with session_scope(self._engine) as session:
+            got = session.execute(
+                update(PostingRow)
+                .where(PostingRow.id == posting_id)
+                .values(
+                    resume_id=str(resume_id)[:MAX_ID],
+                    resume_why=" ".join(str(why or "").split())[:MAX_POINT],
+                    updated_at=_iso(_now(now)),
+                )
+                .returning(PostingRow.id)
+            ).first()
+        if got is None:
+            raise KeyError(posting_id)
+
     def score_failed(
         self, posting_id: str, error: str, *, now: datetime | None = None
     ) -> None:

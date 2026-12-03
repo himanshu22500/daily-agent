@@ -311,9 +311,9 @@ def test_the_job_card_and_the_plan_page(db):
     assert "Designed the caching layer that cut p99 latency" in page
     assert "Be ready to defend: Cache invalidation" in page
     assert "Stretch" in page and "Grounded" in page
-    assert 'data-copy="Built an event pipeline on Kafka"' in page
+    assert ">Built an event pipeline on Kafka</textarea>" in page
     assert "Led a 10-person Kafka migration" not in page
-    assert "Tailor again" in page
+    assert "New plan" in page and "Build my resume" in page
 
     assert client.post(f"/jobs/{j1}/tailor", data={"resume": "nope"}).status_code == 404
     assert client.get("/jobs/nope/tailor").status_code == 404

@@ -1563,6 +1563,26 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         apply=_apply_sync(settings, chosen),
         job_mail=_job_mail_sync(settings, chosen),
         tailor=_tailor_sync(settings, chosen),
+        drafts=_draft_sync(settings, chosen),
+    )
+
+
+def _draft_sync(settings, model: str):
+    """Tailored resumes written and saved as PDFs (#220), in the Ask loop on
+    the Mac. Chrome loads only when a resume is saved."""
+    from datetime import datetime as _dt
+
+    from .agents.resume_writer import write_resume
+    from .feed.prep_progress import local_zone
+    from .feed.resume_drafts import DraftSync
+    from .sources.resume_pdf import html_to_pdf
+
+    zone = local_zone(settings.timezone)
+    return DraftSync(
+        settings.db,
+        lambda request: write_resume(model, request),
+        html_to_pdf,
+        today=lambda: _dt.now(zone).date(),
     )
 
 
