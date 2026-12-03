@@ -76,6 +76,7 @@ from ..sources.gmail import MailItem, without_quote
 from ..sources.linkedin_alerts import is_job_mail, parse_html, text_of
 from .job_postings import (
     APPROVED,
+    READY,
     FAILED as POSTING_FAILED,
     NEW,
     SCORED,
@@ -1106,7 +1107,7 @@ class JobMailSync:
             companies=self.jobs.companies() if companies is None else companies,
             rounds=self.jobs.rounds,
             postings=self.postings.by_state(
-                NEW, SCORED, APPROVED, POSTING_FAILED, POSTING_SKIPPED
+                NEW, SCORED, APPROVED, READY, POSTING_FAILED, POSTING_SKIPPED
             ),
             today=self.today(),
             zone=self.zone,

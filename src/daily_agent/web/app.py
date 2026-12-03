@@ -89,6 +89,7 @@ from ..feed.job_postings import (
     EXPIRED as JOB_EXPIRED,
     FAILED as JOB_FAILED,
     NEW as JOB_NEW,
+    READY as JOB_READY,
     SCORED as JOB_SCORED,
     SKIPPED as JOB_SKIPPED,
     JobPostings,
@@ -156,10 +157,13 @@ MAX_PARALLEL_RUNS = 2
 MAX_JOB_FORM = 64 * 1024  # notes can be long
 # A pasted job description (up to 50,000 characters) or the answers bank.
 MAX_POSTING_FORM = 400 * 1024
-# The jobs inbox's tabs (#192): which posting states each one lists.
+# The jobs inbox's tabs (#192): which posting states each one lists. An
+# approved job is in Resume until its resume is final, then Ready to apply
+# (#232); an auto-apply attempt that handed it back (failed) is there too.
 _JOB_TABS: dict[str, tuple[str, tuple[str, ...]]] = {
     "matches": ("Matches", (JOB_SCORED, JOB_NEW)),
-    "approved": ("Approved", (JOB_APPROVED, JOB_FAILED)),
+    "resume": ("Resume", (JOB_APPROVED,)),
+    "ready": ("Ready to apply", (JOB_READY, JOB_FAILED)),
     "applied": ("Applied", (JOB_APPLIED,)),
     "skipped": ("Skipped", (JOB_SKIPPED, JOB_EXPIRED)),
 }
@@ -1330,6 +1334,7 @@ def create_app(
         board_form=None,
     ):
         tab = request.query_params.get("tab", "")
+        tab = "resume" if tab == "approved" else tab  # the old tab's links
         tab = tab if tab in _JOB_TABS else "matches"
         counts = postings.counts()
         listed = postings.by_state(*_JOB_TABS[tab][1], best_first=tab == "matches")
@@ -1347,8 +1352,9 @@ def create_app(
                 "packets": applications.latest_for(p.id for p in listed),
                 # The resume Claude picked per job (#215), by id.
                 "resumes_by_id": {r.id: r for r in resumes.all()},
-                # Resume tailoring plans (#216).
+                # Resume tailoring plans (#216) and tailored drafts (#220).
                 "tailored": tailoring.for_postings(p.id for p in listed),
+                "drafts": drafts.for_postings(p.id for p in listed),
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
@@ -1395,7 +1401,9 @@ def create_app(
         )
 
     async def job_action(request: Request) -> Response:
-        """A job's ``do=approve|skip|unskip|applied``."""
+        """A job's ``do=approve|skip|unskip|applied``; ``do=ready`` sends its
+        picked resume as is (Ready to apply), ``do=reopen`` goes back to
+        change it (#232)."""
         if not _same_origin(request):
             return PlainTextResponse("Cross-site request refused.", status_code=403)
         posting_id = request.path_params["id"]
@@ -1410,6 +1418,17 @@ def create_app(
                 )
             elif do == "unskip":
                 done = await run_in_threadpool(postings.unskip, posting_id)
+            elif do == "ready":
+                done = await run_in_threadpool(
+                    lambda: postings.mark_ready(
+                        posting_id, why=_sent_as_is(postings.get(posting_id))
+                    )
+                )
+            elif do == "reopen":
+                done = await run_in_threadpool(postings.reopen_resume, posting_id)
+                await run_in_threadpool(
+                    applications.cancel_open, posting_id, "You're changing the resume"
+                )
             elif do == "applied":
                 done = await run_in_threadpool(
                     lambda: postings.mark_applied(posting_id, jobs, today=today())
@@ -1440,6 +1459,10 @@ def create_app(
         if back == "/":
             back = f"/jobs?tab={_job_tab(done.state)}#job-{done.id}"
         return RedirectResponse(back, status_code=303)
+
+    def _sent_as_is(posting) -> str:
+        """The reason kept for a resume sent as is: the pick's own, if any."""
+        return (posting.resume_why if posting else "") or "Sent as is"
 
     async def jobs_boards(request: Request) -> Response:
         """Watch a careers board: a pasted link and an optional company."""
@@ -1552,6 +1575,24 @@ def create_app(
                 here += "#draft"
             elif do == "discard":
                 await run_in_threadpool(drafts.discard, posting.id)
+            elif do == "as_is":  # this resume is final (#232)
+                chosen = str(form.get("resume") or "") or posting.resume_id
+                if resumes.get(chosen) is None:
+                    return PlainTextResponse("No such resume.", status_code=404)
+                why = (
+                    _sent_as_is(posting)
+                    if chosen == posting.resume_id
+                    else "Your choice, sent as is"
+                )
+                try:
+                    await run_in_threadpool(
+                        lambda: postings.mark_ready(posting.id, chosen, why)
+                    )
+                except PostingError as exc:
+                    return _tailor_page(request, posting, error=str(exc), status=400)
+                return RedirectResponse(
+                    f"/jobs?tab=ready#job-{posting.id}", status_code=303
+                )
             elif do in ("", "tailor"):
                 chosen = str(form.get("resume") or "")
                 if chosen and resumes.get(chosen) is None:

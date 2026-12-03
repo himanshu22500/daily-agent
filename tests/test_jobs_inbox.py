@@ -713,7 +713,9 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
         f"/jobs/{posting.id}", data={"do": "approve", "next": "/jobs?tab=matches"}
     )
     assert res.headers["location"] == "/jobs?tab=matches"
-    assert "Mark applied" in client.get("/jobs?tab=approved").text
+    resume_tab = client.get("/jobs?tab=approved").text  # the old tab's link
+    assert 'class="tab on" href="/jobs?tab=resume"' in resume_tab
+    assert "I applied" in resume_tab and f'id="job-{posting.id}"' in resume_tab
     res = client.post(f"/jobs/{posting.id}", data={"do": "applied"})
     assert res.headers["location"] == f"/jobs?tab=applied#job-{posting.id}"
     company_id = store.get(posting.id).company_id
@@ -760,7 +762,7 @@ def test_bad_job_posts_are_refused(db, client):
     res = client.post(
         f"/jobs/{other.id}", data={"do": "approve", "next": "//evil.example"}
     )
-    assert res.headers["location"] == f"/jobs?tab=approved#job-{other.id}"
+    assert res.headers["location"] == f"/jobs?tab=resume#job-{other.id}"
 
 
 def test_the_profile_page_saves(db, client):

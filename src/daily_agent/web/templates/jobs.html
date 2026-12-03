@@ -101,13 +101,23 @@
     </ul>
     {% endif %}
     {% set cv = resumes_by_id.get(p.resume_id) %}
-    {% if cv and p.state in ("scored", "approved", "failed") %}
+    {% set d = drafts.get(p.id) %}
+    {% if cv and p.state in ("ready", "failed") %}
+    <p class="job-resume small is-final"><span aria-hidden="true">✓</span> Final resume: <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">📄 {{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
+    {% if d and d.exported_current and d.saved_resume_id == cv.id %}<p class="small dim job-folder">📁 <code class="export-path">{{ d.exported_to }}</code></p>{% endif %}
+    {% elif cv and p.state in ("scored", "approved") %}
     <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% endif %}
     {% set t = tailored.get(p.id) %}
-    {% if resumes_by_id and p.state in ("scored", "approved", "failed") %}
+    {% if resumes_by_id and p.state in ("scored", "approved") %}
     <div class="job-tailor small">
-      {% if t and t.plan %}
+      {% if d and d.state in ("build", "building") %}
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if d.has_version else "writing" }} your tailored resume.</span>
+      {% elif d and d.state in ("save", "saving") %}
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is finalising the resume.</span>
+      {% elif d and d.state == "ready" %}
+      <a href="/jobs/{{ p.id }}/tailor#draft"><span class="spark" aria-hidden="true">✦</span> Tailored resume ready to review{% if d.version > 1 %} (version {{ d.version }}){% endif %} →</a>
+      {% elif t and t.plan %}
       <a href="/jobs/{{ p.id }}/tailor"><span class="spark" aria-hidden="true">✦</span> Resume plan: {{ t.plan.edits|length }} edit{{ "" if t.plan.edits|length == 1 else "s" }}{% if t.plan.stretches %} · {{ t.plan.stretches|length }} stretch{{ "" if t.plan.stretches|length == 1 else "es" }}{% endif %}{% if t.plan.gaps %} · {{ t.plan.gaps|length }} gap{{ "" if t.plan.gaps|length == 1 else "s" }}{% endif %}{% if t.plan.keywords_missing %} · {{ t.plan.keywords_missing|length }} missing keyword{{ "" if t.plan.keywords_missing|length == 1 else "s" }}{% endif %} →</a>
       {% elif t and t.waiting %}
       <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is tailoring your resume to this job.</span>
@@ -127,7 +137,7 @@
     {% if p.state in ("skipped", "expired") and p.skip_reason %}<p class="dim small job-why">{{ p.skip_reason }}</p>{% endif %}
     {% set app = packets.get(p.id) %}
     {% set auto = p.id in appliable %}
-    {% if auto and app and p.state in ("approved", "failed") %}
+    {% if auto and app and p.state in ("ready", "failed") %}
     <div class="apply-status is-{{ app.state }}">
       {% if app.state in ("queued", "preparing") %}
       <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is preparing the application.</p>
@@ -155,19 +165,32 @@
     {% endif %}
     <form method="post" action="/jobs/{{ p.id }}" class="job-actions">
       <input type="hidden" name="next" value="{{ back }}">
+      {% set guided = auto and app and app.state in ("review", "needs_you", "dry_run", "cancelled") %}
+      {% if p.state in ("ready", "failed") %}
+      <a class="act{% if not guided %} act-go{% endif %}" href="{{ p.apply_url or p.open_url }}" target="_blank" rel="noopener noreferrer">Apply on the site ↗</a>
+      {% else %}
       <a class="act" href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">Open ↗</a>
+      {% endif %}
       {% if p.state in ("new", "scored") %}
       <button type="submit" name="do" value="approve" class="act act-go">Approve</button>
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
-      {% elif p.state in ("approved", "failed") %}
+      {% elif p.state == "approved" %}
+      {% if resumes_by_id %}
+      <a class="act act-go" href="/jobs/{{ p.id }}/tailor{{ '#draft' if d and d.has_version else '' }}">{{ "Review the resume" if d and d.has_version else "Work on the resume" }} →</a>
+      {% if cv %}<button type="submit" name="do" value="ready" class="act" title="{{ cv.label }} is final: move the job to Ready to apply">Send it as is</button>{% endif %}
+      {% endif %}
+      <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
+      <button type="submit" name="do" value="skip" class="act">Skip</button>
+      {% elif p.state in ("ready", "failed") %}
       {% if auto and app and app.state == "review" %}
       <a class="act act-go" href="/jobs/{{ p.id }}/apply">Review and send</a>
       {% elif auto and app and app.state in ("needs_you", "dry_run", "cancelled") %}
       <a class="act act-go" href="/jobs/{{ p.id }}/apply">{{ "Your answers" if app.state == "needs_you" else "See it" }}</a>
       <button type="submit" name="do" value="retry" class="act">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
       {% endif %}
-      <button type="submit" name="do" value="applied" class="act{% if not (auto and app and app.state in ('review', 'needs_you', 'dry_run', 'cancelled')) %} act-go{% endif %}">Mark applied</button>
+      <button type="submit" name="do" value="applied" class="act">I applied</button>
+      <button type="submit" name="do" value="reopen" class="act act-quiet">Change the resume</button>
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       {% elif p.state == "skipped" %}
       <button type="submit" name="do" value="unskip" class="act">Un-skip</button>
@@ -178,10 +201,12 @@
 </ul>
 {% elif tab == "matches" %}
 <p class="empty-note">No matches yet. Jobs you add here, and later from LinkedIn alerts and company job boards, are scored by Claude on your Mac and listed best first.</p>
-{% elif tab == "approved" %}
-<p class="empty-note">Nothing approved. Approve a match to keep it here until you've applied.</p>
+{% elif tab == "resume" %}
+<p class="empty-note">No resumes to settle. Approve a match and it comes here until its resume is final: send one as is, or tailor it and finalise.</p>
+{% elif tab == "ready" %}
+<p class="empty-note">Nothing ready to apply. A job lands here once its resume is final; then all that's left is applying on the site.</p>
 {% elif tab == "applied" %}
-<p class="empty-note">No applications yet. "Mark applied" adds the company to Companies, at Applied.</p>
+<p class="empty-note">No applications yet. "I applied" adds the company to Companies, at Applied.</p>
 {% else %}
 <p class="empty-note">Nothing skipped. Jobs Claude scores low are skipped automatically and listed here.</p>
 {% endif %}

@@ -1,5 +1,26 @@
 # Decisions
 
+## 2026-12-04 — Jobs go Matches → Resume → Ready to apply → Applied (#232)
+
+The reader approved jobs, then tailored, built, saved and applied by hand,
+and nothing showed which jobs had a final resume. Now an approved job is in
+**Resume** (state `approved`) until its resume is final, then **Ready to
+apply** (new state `ready`), where only applying is left.
+
+- A resume becomes final in one of two ways. **Send it as is** sends the
+  picked resume, or the one chosen on the job's resume page. **Finalise**
+  saves a tailored draft to My resumes and the resumes folder, and makes it
+  the job's resume.
+- Finalising a match approves it. A job already applied to or skipped keeps
+  its state and just gets the resume.
+- **Change the resume** moves a ready job back to Resume and cancels any open
+  auto-apply attempt.
+- Auto-apply (#197) now starts from Ready to apply, so the resume it
+  attaches is the final one. A hand-back (`failed`) is listed under Ready to
+  apply, and "Try again" makes it ready again.
+- `/jobs?tab=approved` still works (it opens Resume).
+- Part 2 (#233) has the Mac settle each Resume job's resume itself.
+
 ## 2026-12-03 — Resume previews are images drawn on the server (#230)
 
 The tailoring page previews page 1 of the resume chosen in its dropdown

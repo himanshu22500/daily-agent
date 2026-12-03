@@ -14,23 +14,28 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
   skips the job (it stays visible under Skipped).
 - **Approve.** The reader approves or skips each match on ``/jobs``. Nothing
   is ever submitted without an approval.
+- **Resume** (#232). An approved job's resume is settled next: sent as is,
+  or tailored and finalised (``feed/resume_drafts.py``). ``mark_ready``
+  records the final resume and moves the job to ``ready`` ("Ready to
+  apply"); ``reopen_resume`` moves it back to change the resume.
 - **Apply / track.** ``mark_applied`` creates the ``job_companies`` row
   (stage Applied) and links it, so the application is tracked on Companies.
-  Submitting applications for approved jobs (#197, ``feed/job_apply.py``)
+  Submitting applications for ready jobs (#197, ``feed/job_apply.py``)
   ends in ``mark_applied``, or in ``mark_failed`` when it hands the job back
   to the reader ("Needs you").
 
 States::
 
-    new ──score──▶ scored ──approve──▶ approved ──mark_applied──▶ applied
-     │               │                    │
-     └───────────────┴──skip / low score──┴──▶ skipped ──unskip──▶ scored/new
+    new ──score──▶ scored ──approve──▶ approved ──mark_ready──▶ ready ──mark_applied──▶ applied
+     │               │                    │      ◀─reopen_resume─  │
+     └───────────────┴──skip / low score──┴───────────────────────┴──▶ skipped ──unskip──▶ scored/new
 
+``approved`` is the Resume stage: the resume isn't final yet.
 ``failed`` (an application attempt stopped and handed over, #197) keeps why
-in ``skip_reason``; approving it again tries again.
+in ``skip_reason``; ``mark_ready`` again tries again.
 ``expired`` (the post is gone) is set by ``expire``, for sources that list
-every open job (a company's job board, #194), on jobs still new, scored or
-approved; one listed again comes back.
+every open job (a company's job board, #194), on jobs still new, scored,
+approved or ready; one listed again comes back.
 
 Every method takes and returns plain values (``NewPosting`` in, ``Posting``
 out); an unknown id raises ``KeyError``, a move the state doesn't allow or a
@@ -67,10 +72,12 @@ from .job_search import JobSearch
 # --- states -------------------------------------------------------------------- #
 NEW, SCORED, APPROVED, APPLIED = "new", "scored", "approved", "applied"
 SKIPPED, FAILED, EXPIRED = "skipped", "failed", "expired"
+READY = "ready"  # the resume is final; only applying is left (#232)
 STATES: dict[str, str] = {
     NEW: "Waiting for a score",
     SCORED: "Match",
     APPROVED: "Approved",
+    READY: "Ready to apply",
     APPLIED: "Applied",
     SKIPPED: "Skipped",
     FAILED: "Couldn't apply",
@@ -82,12 +89,15 @@ _VERBS = {
     SCORED: "un-skipped",
     NEW: "un-skipped",
     FAILED: "handed back to you",
+    READY: "marked ready to apply",
 }
 # Which states each move may start from.
 _APPROVE_FROM = (NEW, SCORED, SKIPPED, FAILED)
-_SKIP_FROM = (NEW, SCORED, APPROVED, FAILED)
-_EXPIRE_FROM = (NEW, SCORED, APPROVED)
-_FAIL_FROM = (APPROVED, FAILED)
+_READY_FROM = (NEW, SCORED, APPROVED, FAILED)  # finalising a resume approves too
+_REOPEN_FROM = (READY, FAILED)
+_SKIP_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
+_EXPIRE_FROM = (NEW, SCORED, APPROVED, READY)
+_FAIL_FROM = (APPROVED, READY, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
 ATS, EASY_APPLY, EXTERNAL, UNKNOWN = "ats", "easy_apply", "external", "unknown"
@@ -842,11 +852,32 @@ class JobPostings:
         or failed). Nothing is submitted until a later step applies."""
         return self._move(posting_id, APPROVED, _APPROVE_FROM, now, skip_reason="")
 
+    def mark_ready(
+        self,
+        posting_id: str,
+        resume_id: str = "",
+        why: str = "",
+        *,
+        now: datetime | None = None,
+    ) -> Posting:
+        """The job's resume is final: ``ready`` ("Ready to apply"), sending
+        ``resume_id`` (the current pick when empty). From new, scored,
+        approved or failed: finalising a resume for a match approves it."""
+        values = {"skip_reason": ""}
+        if resume_id:
+            values["resume_id"] = str(resume_id)[:MAX_ID]
+            values["resume_why"] = " ".join(str(why or "").split())[:MAX_POINT]
+        return self._move(posting_id, READY, _READY_FROM, now, **values)
+
+    def reopen_resume(self, posting_id: str, *, now: datetime | None = None) -> Posting:
+        """Change the resume: back from ready (or failed) to ``approved``."""
+        return self._move(posting_id, APPROVED, _REOPEN_FROM, now, skip_reason="")
+
     def skip(
         self, posting_id: str, reason: str = "", *, now: datetime | None = None
     ) -> Posting:
-        """Not for the reader: ``skipped`` (from new, scored, approved or
-        failed), with an optional reason."""
+        """Not for the reader: ``skipped`` (from new, scored, approved, ready
+        or failed), with an optional reason."""
         return self._move(
             posting_id,
             SKIPPED,
@@ -868,8 +899,8 @@ class JobPostings:
         self, posting_id: str, reason: str, *, now: datetime | None = None
     ) -> Posting:
         """An application attempt stopped and handed the job back (#197):
-        ``failed`` (from approved), with ``reason`` kept as the why. Approving
-        it again tries again."""
+        ``failed`` (from ready), with ``reason`` kept as the why.
+        ``mark_ready`` again tries again."""
         why = " ".join(str(reason or "").split())[:MAX_SHORT] or "Needs you"
         return self._move(posting_id, FAILED, _FAIL_FROM, now, skip_reason=why)
 
@@ -1008,7 +1039,7 @@ class JobPostings:
         which of its jobs are still listed. ``source``'s postings whose
         ``external_id`` starts with ``prefix`` (one board's: ``"<token>:"``)
         and isn't in ``still_open`` become ``expired``, with ``reason`` shown
-        as the why; only those still new, scored or approved (applied, skipped
+        as the why; only those still new, scored, approved or ready (applied, skipped
         and failed jobs keep their state). An expired one that's listed again
         comes back: scored if it has a score, else new. Returns how many
         expired."""

@@ -70,7 +70,7 @@ from daily_agent.feed.job_apply import (
 )
 from daily_agent.feed.job_postings import (
     APPLIED,
-    APPROVED,
+    READY,
     ATS,
     FAILED,
     SKIPPED,
@@ -133,9 +133,11 @@ def board_job(n: int = 1, **over) -> NewPosting:
 
 
 def approved(db: str, n: int = 1, **over):
+    """An approved job whose resume is final: ready to apply (#232)."""
     store = JobPostings(db)
     posting = store.add(board_job(n, **over), now=NOW)
-    return store.approve(posting.id, now=NOW)
+    store.approve(posting.id, now=NOW)
+    return store.mark_ready(posting.id, now=NOW)
 
 
 def setup_profile(db: str) -> None:
@@ -495,7 +497,7 @@ def test_the_resume_claude_picked_is_the_one_sent(db):
     store = JobPostings(db)
     posting = store.add(board_job(), now=NOW)
     store.score(posting.id, 85, ["a"], [], min_score=60, resume_id=picked.id, now=NOW)
-    store.approve(posting.id, now=NOW)
+    store.mark_ready(posting.id, now=NOW)
     sync, drivers, _ = make_sync(db, review=False)
     run(sync)
     run(sync)
@@ -611,7 +613,7 @@ def test_dry_run_fills_but_never_submits(db):
     app = sync.applications.latest(posting.id)
     assert app.state == DRY_RUN and app.mode == DRY and app.has_screenshot
     assert "not submitted" in app.result and "resume not attached" in app.result
-    assert sync.postings.get(posting.id).state == APPROVED
+    assert sync.postings.get(posting.id).state == READY
     assert not pings
     # It isn't tried again by itself; "Prepare again" queues a new attempt
     # that keeps the earlier answers.
@@ -658,8 +660,8 @@ def test_the_daily_cap_and_the_gap(db):
     run(sync)  # sends it, prepares nothing
     run(sync)  # prepares the other
     states = {sync.postings.get(p.id).state for p in (first, second)}
-    assert states == {APPLIED, APPROVED}
-    later = first if sync.postings.get(first.id).state == APPROVED else second
+    assert states == {APPLIED, READY}
+    later = first if sync.postings.get(first.id).state == READY else second
     assert sync.applications.latest(later.id).state == SEND
     clock[0] = NOW + timedelta(minutes=10)
     report = run(sync)
@@ -744,7 +746,7 @@ def test_only_approved_ats_jobs_are_queued(db):
         ),
         now=NOW,
     )
-    store.approve(workday.id, now=NOW)
+    store.mark_ready(workday.id, now=NOW)
     sync, drivers, _ = make_sync(db)
     assert run(sync).queued == 0 and not drivers
 
@@ -774,7 +776,7 @@ def test_the_cli_dry_run_never_submits_or_moves_the_job(db):
     assert app.state == DRY_RUN and app.mode == DRY
     assert "1 required still empty" in app.result
     assert all(d.submitted == 0 for d in drivers) and not drivers[-1].attached
-    assert sync.postings.get(posting.id).state == APPROVED and not pings
+    assert sync.postings.get(posting.id).state == READY and not pings
     with pytest.raises(KeyError):
         asyncio.run(sync.dry_run("nope"))
 
@@ -842,7 +844,7 @@ def _review(db) -> tuple:
 
 def test_the_packet_page_renders_and_sends(db, client):
     posting, sync, drivers = _review(db)
-    jobs_page = client.get("/jobs?tab=approved").text
+    jobs_page = client.get("/jobs?tab=ready").text
     assert "Application ready to review" in jobs_page and "1 needs you" in jobs_page
     assert f'href="/jobs/{posting.id}/apply"' in jobs_page
     page = client.get(f"/jobs/{posting.id}/apply")
@@ -923,14 +925,14 @@ def test_needs_you_shows_the_answers_and_tries_again(db, client):
     )
     run(sync)
     assert sync.postings.get(posting.id).state == FAILED
-    jobs_page = client.get("/jobs?tab=approved").text
+    jobs_page = client.get("/jobs?tab=ready").text
     assert "Needs you: The form asks you to sign in" in jobs_page
     assert "Try again" in jobs_page
     page = client.get(f"/jobs/{posting.id}/apply").text
     assert "Your Mac stopped" in page and "open the form" in page
     res = client.post(f"/jobs/{posting.id}", data={"do": "retry"})
     assert res.headers["location"] == f"/jobs/{posting.id}/apply"
-    assert sync.postings.get(posting.id).state == APPROVED
+    assert sync.postings.get(posting.id).state == READY
     assert sync.applications.latest(posting.id).state == QUEUED
     # Asking again while one is open is refused.
     res = client.post(f"/jobs/{posting.id}/apply", data={"do": "retry"})
@@ -991,9 +993,9 @@ def test_other_jobs_keep_open_and_i_applied(db, client):
         ),
         now=NOW,
     )
-    store.approve(lone.id, now=NOW)
-    page = client.get("/jobs?tab=approved").text
-    assert "Mark applied" in page and "Open ↗" in page
+    store.mark_ready(lone.id, now=NOW)
+    page = client.get("/jobs?tab=ready").text
+    assert "I applied" in page and "Apply on the site ↗" in page
     assert "Review and send" not in page
     text = client.get(f"/jobs/{lone.id}/apply").text
     assert "only on Greenhouse, Lever and Ashby" in text
