@@ -92,6 +92,7 @@ from ..feed.job_postings import (
     NEW as JOB_NEW,
     READY as JOB_READY,
     SCORED as JOB_SCORED,
+    SITE_APPLIED,
     SKIPPED as JOB_SKIPPED,
     JobPostings,
     PostingError,
@@ -169,6 +170,10 @@ _JOB_TABS: dict[str, tuple[str, tuple[str, ...]]] = {
     "applied": ("Applied", (JOB_APPLIED,)),
     "skipped": ("Skipped", (JOB_SKIPPED, JOB_EXPIRED)),
 }
+
+
+# States a site-applied job (#238) is hidden in: still on its way to applied.
+_SITE_WAITING = (JOB_NEW, JOB_SCORED, JOB_APPROVED, JOB_READY)
 
 
 def _job_tab(state: str) -> str:
@@ -1341,6 +1346,15 @@ def create_app(
         tab = tab if tab in _JOB_TABS else "matches"
         counts = postings.counts()
         listed = postings.by_state(*_JOB_TABS[tab][1], best_first=tab == "matches")
+        # Jobs the site itself applies to (Instahyre, #238) aren't listed
+        # until they're applied, skipped or handed back: the Mac applies.
+        on_site = [
+            p for p in postings.by_state(*_SITE_WAITING) if p.source in SITE_APPLIED
+        ]
+        for p in on_site:
+            counts[p.state] = counts.get(p.state, 0) - 1
+        hidden = {p.id for p in on_site}
+        listed = [p for p in listed if p.id not in hidden]
         return _jobs_page(
             request,
             "jobs.html",
@@ -1364,6 +1378,8 @@ def create_app(
                 "linkedin_hint": _linkedin_hint(),
                 # Naukri / Instahyre checks that stopped (#236): what to do.
                 "portal_stops": _portal_stops(),
+                # Instahyre jobs the Mac will apply to (#238).
+                "site_applying": sum(p.state != JOB_NEW for p in on_site),
                 "error": error,
                 "form": form or {},
                 # Watched careers boards (#194).

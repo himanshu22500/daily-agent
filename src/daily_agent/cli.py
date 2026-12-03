@@ -1569,6 +1569,7 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         job_mail=_job_mail_sync(settings, chosen),
         tailor=_tailor_sync(settings, chosen),
         resume_prep=_resume_prep(settings, chosen),
+        portal_apply=_instahyre_apply(settings),
         drafts=_draft_sync(settings, chosen),
     )
 
@@ -1745,6 +1746,27 @@ def _portal_sources(settings, *, headless: bool = True):
         hours=settings.job_portal_hours,
         reads=settings.job_portal_reads,
         browser=chrome(headless=headless),
+    )
+
+
+def _instahyre_apply(settings, *, headless: bool = True):
+    """Instahyre jobs applied to on Instahyre (#238), from the session `jobs
+    login` saved: only where it exists (the Mac), never on the server."""
+    from .feed.prep_progress import local_zone
+    from .sources.instahyre_apply import InstahyreApply
+    from .sources.job_portals import PROFILE_DIR, chrome
+
+    if (
+        not (settings.job_portals and settings.instahyre_apply)
+        or not PROFILE_DIR.is_dir()
+    ):
+        return None
+    return InstahyreApply(
+        settings.db,
+        browser=chrome(headless=headless),
+        min_score=settings.job_min_score,
+        per_day=settings.instahyre_apply_per_day,
+        zone=local_zone(settings.timezone),
     )
 
 
@@ -2547,6 +2569,48 @@ def jobs_portals(
             console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
     console.print("Dry run: nothing was stored.")
     if failed:
+        raise typer.Exit(1)
+
+
+@jobs_app.command("instahyre-apply")
+def jobs_instahyre_apply(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Only check each job's page for Apply now."
+    ),
+    limit: int = typer.Option(3, help="Try at most N jobs."),
+    show: bool = typer.Option(False, "--show", help="Show the browser window."),
+) -> None:
+    """Apply to waiting Instahyre jobs on Instahyre now (#238); the Ask loop
+    does this by itself. --dry-run clicks nothing."""
+    settings = get_settings()
+    applier = _instahyre_apply(settings, headless=not show)
+    if applier is None:
+        console.print(
+            "Off here: no saved Instahyre session (`daily-agent jobs login`), or "
+            "DAILY_AGENT_INSTAHYRE_APPLY / DAILY_AGENT_JOB_PORTALS is false.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    waiting = applier.waiting()
+    console.print(
+        f"{len(waiting)} Instahyre job(s) waiting; {applier.applied_today()} applied "
+        f"today (limit {applier.per_day}).",
+        markup=False,
+    )
+    report = asyncio.run(applier.run_once(limit=max(1, limit), dry_run=dry_run))
+    for tried in applier.tried:
+        p, a = tried.posting, tried.attempt
+        console.print(
+            f"  {a.outcome}: {p.company} — {p.title}"
+            + (f" ({a.why})" if a.why else ""),
+            markup=False,
+            soft_wrap=True,
+        )
+    for error in report.errors:
+        console.print(f"  {error}", style="red", markup=False, soft_wrap=True)
+    if dry_run:
+        console.print("Dry run: nothing was clicked or changed.")
+    if report.errors:
         raise typer.Exit(1)
 
 

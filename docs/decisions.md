@@ -1,5 +1,40 @@
 # Decisions
 
+## 2026-12-04 — The Mac applies to Instahyre jobs on Instahyre; they skip the catalogue (#238)
+
+Instahyre sends the resume on the reader's Instahyre profile, so a job's
+resume can't be picked or tailored. Reviewing Instahyre jobs in Matches →
+Resume → Ready to apply bought nothing. At the reader's request, the Mac
+applies to them itself.
+
+- **Which jobs.** Instahyre jobs Claude scores at least `job_min_score` are
+  still scored, so bad fits aren't applied to. Ones the reader approved
+  anyway are included too.
+- **How.** The Mac opens the job's page in the logged-in jobs browser (#236)
+  and clicks **Apply now** (`submitChoice(opp, true)`), the reader's own
+  button and request (`candidate_matching/apply/`).
+  - Instahyre keeps the button disabled until the job loads. A click on it
+    then lands on the link around it, so the Mac waits until the button is
+    enabled.
+  - Instahyre's status for the reader (`opp_interview_status`: 0 pending,
+    1 applied, 2 declined) is checked before the click, so nothing is
+    applied twice or after a "Not interested". It's checked again after, to
+    confirm.
+- **Outcomes.**
+  - Applied, or already applied there → Applied, with a Companies row.
+  - Declined or closed → Skipped.
+  - No button, or refused → "Couldn't apply" under Ready to apply, with why.
+  - Signed out → the Instahyre source's stop (#236), so /jobs says to log in
+    again and nothing is tried until then.
+- **Limits.** 3 a pass, 10 a local day (`DAILY_AGENT_INSTAHYRE_APPLY_PER_DAY`),
+  5–10 s apart. `DAILY_AGENT_INSTAHYRE_APPLY=false` turns it off.
+- **Unlisted until applied.** /jobs doesn't show Instahyre jobs in Matches,
+  Resume or Ready while the Mac has them; a line counts them. Resume prep
+  (#233) and tailoring (#216) skip them (`job_postings.SITE_APPLIED`).
+- This replaces #197's rule that nothing is submitted without a per-job
+  approval, for Instahyre only, by the reader's choice. ATS applications
+  keep the approval and review gate.
+
 ## 2026-12-04 — Naukri and Instahyre jobs come from the reader's logged-in session (#236)
 
 LinkedIn job emails brought about two jobs a month, so /jobs stayed nearly

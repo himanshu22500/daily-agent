@@ -146,6 +146,12 @@ class Settings(BaseSettings):
     job_portals: bool = True
     job_portal_hours: float = 3.0
     job_portal_reads: int = 8
+    # Instahyre jobs (#238): Instahyre sends the resume on your profile there,
+    # so the Mac applies to each one scored at least job_min_score itself, on
+    # Instahyre (Apply now, in the jobs browser), at most this many a day.
+    # They never wait in Matches / Resume / Ready. Off: they wait, unlisted.
+    instahyre_apply: bool = True
+    instahyre_apply_per_day: int = 10
     # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
     # your resumes for each approved job and sends it as is, or plans and
     # builds a tailored one for you to review and finalise. Off: by hand on

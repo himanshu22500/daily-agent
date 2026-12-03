@@ -48,7 +48,7 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_choice import Choice, ChoiceRequest
 from ..db import create_tables, make_engine, session_scope
-from .job_postings import APPROVED, JobPostings, PostingError
+from .job_postings import APPROVED, SITE_APPLIED, JobPostings, PostingError
 from .resume import Resumes
 from .resume_drafts import (
     SAVE,
@@ -252,7 +252,11 @@ class ResumePrep:
         """Ask for a decision on each approved job without one, and again on
         those waiting here when the resumes changed. Hand over the rest."""
         now, queued = self.clock(), 0
-        approved = self.postings.by_state(APPROVED, best_first=True)
+        approved = [
+            p
+            for p in self.postings.by_state(APPROVED, best_first=True)
+            if p.source not in SITE_APPLIED  # the site sends its own resume (#238)
+        ]
         rows = {p.id: self.store._raw(p.id) for p in approved}
         for posting in approved:
             row = rows[posting.id]
