@@ -1,5 +1,29 @@
 # Decisions
 
+## 2026-12-03 — A tailored resume can be saved to the resumes folder on the Mac (#228)
+
+The reader keeps the resumes they apply with in `~/Downloads/resumes`, one
+numbered folder per resume (`1 - SWE (BrowserStack)/Himanshu_Mishra_Resume.pdf`),
+and attaches them from there on Instahyre, Naukri and company sites. A tailored
+resume only lived in the app, so it had to be downloaded, renamed and filed by
+hand.
+
+- **Save to my resumes folder** on `/jobs/<id>/tailor` queues a copy. The page
+  is served by the server, but the folder is on the Mac, so the Mac's Ask loop
+  writes it (like build and save), into `DAILY_AGENT_RESUME_EXPORT_DIR`
+  (default `~/Downloads/resumes`; empty turns it off).
+- The folder is `<N> - <name>`, N one more than the highest numbered folder
+  there. The name defaults to `Role (Company)` (brackets in the title become
+  commas) and can be changed first. The file is `<First_Last>_Resume.pdf` from
+  the job profile's full name, the name recruiters see.
+- Saving again (after a revision) overwrites the same folder and keeps its
+  number, renaming it if the name changed. If the reader deleted the folder, it
+  gets the next number.
+- The copy is the exact PDF the app has: the compiled LaTeX, or the saved
+  resume's file. It's tracked beside the draft's build/save states, in its own
+  `export_*` columns on `resume_drafts`, so it never blocks a revision. A failed
+  copy isn't retried: the error is shown and the reader can click again.
+
 ## 2026-12-03 — Resume PDFs that parsers can read (#226)
 
 Recruiters' systems (an ATS, Instahyre, Naukri) read a resume's text, not
