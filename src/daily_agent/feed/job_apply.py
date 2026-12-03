@@ -1,11 +1,12 @@
-"""Apply for approved jobs on Greenhouse, Lever and Ashby forms, on the Mac (#197).
+"""Apply for jobs ready to apply to on Greenhouse, Lever and Ashby forms, on the Mac (#197).
 
 The last step of the job-hunt autopilot's *apply*. ``ApplySync.run_once`` is
 one pass, run in the Ask loop (``QuestionSync.apply``) where ``claude`` is:
 
-1. **Queue.** Every approved job with an apply kind of ``ats`` on Greenhouse,
-   Lever or Ashby (``application_target``) that has no attempt yet gets one.
-   Nothing is ever started for a job the reader didn't approve.
+1. **Queue.** Every job ready to apply to (approved, with its resume final,
+   #232) with an apply kind of ``ats`` on Greenhouse, Lever or Ashby
+   (``application_target``) that has no attempt yet gets one. Nothing is
+   ever started for a job the reader didn't approve.
 2. **Prepare** (one per pass). A browser (``FormDriver``; Playwright on the
    installed Chrome, ``sources/ats_apply.py``) opens the public form and reads
    every field. Contact fields, the resume upload and voluntary
@@ -71,7 +72,7 @@ from .job_applications import (
     earlier_answers,
     summary,
 )
-from .job_postings import APPROVED, JobPostings, Posting
+from .job_postings import READY, JobPostings, Posting
 from .job_profile import JobProfile, Profile
 from .job_search import JobSearch
 from .resume import Resume, Resumes
@@ -289,11 +290,11 @@ class ApplySync:
         return report
 
     def queue_approved(self) -> int:
-        """An attempt for every approved Greenhouse/Lever/Ashby job without
-        one. A job tried before is only tried again when the reader asks."""
+        """An attempt for every ready Greenhouse/Lever/Ashby job without one.
+        A job tried before is only tried again when the reader asks."""
         tried = self.applications.posting_ids()
         added = 0
-        for posting in self.postings.by_state(APPROVED):
+        for posting in self.postings.by_state(READY):
             target = application_target(posting)
             if target is None or posting.id in tried:
                 continue
@@ -307,9 +308,9 @@ class ApplySync:
         if app is None:
             return
         posting = self.postings.get(app.posting_id)
-        if posting is None or posting.state != APPROVED:
+        if posting is None or posting.state != READY:
             self.applications.finish(
-                app.id, CANCELLED, result="The job isn't approved any more"
+                app.id, CANCELLED, result="The job isn't ready to apply any more"
             )
             return
         try:
@@ -419,9 +420,9 @@ class ApplySync:
         says wait. Whether the browser was used."""
         for app in self.applications.ready_to_send():
             posting = self.postings.get(app.posting_id)
-            if posting is None or posting.state != APPROVED:
+            if posting is None or posting.state != READY:
                 self.applications.finish(
-                    app.id, CANCELLED, result="The job isn't approved any more"
+                    app.id, CANCELLED, result="The job isn't ready to apply any more"
                 )
                 continue
             mode = stricter(app.mode or self.mode, self.mode)
@@ -687,8 +688,8 @@ class ApplySync:
             raise ApplicationError(
                 "Only Greenhouse, Lever and Ashby jobs can be applied to from here."
             )
-        if posting.state != APPROVED:
-            raise ApplicationError("Approve the job first.")
+        if posting.state != READY:
+            raise ApplicationError("Finish the job's resume first (Ready to apply).")
         latest = self.applications.latest(posting.id)
         if latest is not None and latest.is_open and latest.state != QUEUED:
             raise ApplicationError(
@@ -717,7 +718,7 @@ def retry(
     now: datetime | None = None,
 ) -> Application:
     """The reader's "Prepare again" / "Try again": a job that needed them is
-    approved again, and a new attempt is queued for the Mac (it keeps the
+    ready to apply again, and a new attempt is queued for the Mac (it keeps the
     reader's earlier answers). Raises ``ApplicationError`` when the job can't
     be applied to here, or an attempt is still going."""
     posting = postings.get(posting_id)
@@ -731,6 +732,6 @@ def retry(
         raise ApplicationError(
             f"Its application is {latest.state_label.lower()} already."
         )
-    if posting.state != APPROVED:
-        postings.approve(posting_id, now=now)
+    if posting.state != READY:
+        postings.mark_ready(posting_id, now=now)
     return applications.create(posting_id, target, now=now)

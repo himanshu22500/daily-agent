@@ -8,6 +8,9 @@
   <h1>Tailor your resume</h1>
   <p class="jobs-sub">{{ p.title }} · {{ p.company }}{% if p.location %} · {{ p.location }}{% endif %} · <a href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">The job post ↗</a></p>
 </div>
+{% if p.state == "ready" %}
+<p class="job-saved" role="status">✓ This job's resume is final: <a href="/jobs?tab=ready#job-{{ p.id }}">it's in Ready to apply</a>.</p>
+{% endif %}
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 
 {% if not resumes %}
@@ -30,6 +33,7 @@
     {% for r in resumes %}<option value="{{ r.id }}" data-label="{{ r.label }}"{% if selected and r.id == selected.id %} selected{% endif %}>{{ r.label }}{% if picked and r.id == picked.id %} (Claude's pick){% endif %}</option>{% endfor %}
   </select>
   <button type="submit" name="do" value="tailor" class="{{ 'act' if t and t.plan else 'btn-primary' }}"{% if t and t.waiting %} disabled{% endif %}>{{ "New plan" if t and t.plan else "Tailor it" }}</button>
+  {% if p.state in ("new", "scored", "approved", "failed") %}<button type="submit" name="do" value="as_is" class="act" title="This resume is final: the job moves to Ready to apply">✓ Send it as is</button>{% endif %}
 </form>
 {% if selected %}
 {% set is_pick = picked and selected.id == picked.id %}
@@ -125,9 +129,9 @@
   {% if draft.state in ("build", "building") %}
   <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if draft.has_version else "writing" }} it on your Mac{% if draft.notes and draft.has_version %} ("{{ draft.notes|truncate(80) }}"){% endif %}{% if not draft.has_version %}, in your resume's own format when your LaTeX folder is set{% endif %}.{% if draft.has_version %} The last version is below.{% endif %}</p>
   {% elif draft.state in ("save", "saving") %}
-  <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is making the PDF and adding it to My resumes.</p>
+  <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is finalising it: the PDF goes to My resumes and your resumes folder, and the job to Ready to apply.</p>
   {% elif draft.state == "saved" and saved_resume %}
-  <p class="job-saved" role="status">Saved as <a href="/resume/{{ saved_resume.id }}.pdf" target="_blank" rel="noopener">📄 {{ saved_resume.label }}</a>. It's this job's resume now, and Claude can pick it for similar jobs.</p>
+  <p class="job-saved" role="status">Final: <a href="/resume/{{ saved_resume.id }}.pdf" target="_blank" rel="noopener">📄 {{ saved_resume.label }}</a>. It's this job's resume (<a href="/jobs?tab=ready#job-{{ p.id }}">Ready to apply</a>), and Claude can pick it for similar jobs.</p>
   {% endif %}
   {% if draft.error %}<p class="form-error small">{{ "Couldn't write it" if draft.state == "failed" else "The last step failed" }}: {{ draft.error }}</p>{% endif %}
   {% if draft.has_version %}
@@ -162,7 +166,8 @@
   {% if draft.state == "ready" %}
   <form method="post" action="/jobs/{{ p.id }}/tailor" class="tailor-save">
     <label class="field field-wide"><span>Save as</span><input name="name" maxlength="60" value="{{ draft.name or (p.company ~ ' – ' ~ p.title)|truncate(60, true, '') }}"></label>
-    <div class="form-bar"><button type="submit" name="do" value="save" class="btn-primary">Save to My resumes</button><button type="submit" name="do" value="discard" class="act act-danger" onclick="return confirm('Discard this draft?')">Discard</button></div>
+    <div class="form-bar"><button type="submit" name="do" value="save" class="btn-primary">✓ Finalise</button><button type="submit" name="do" value="discard" class="act act-danger" onclick="return confirm('Discard this draft?')">Discard</button></div>
+    <p class="dim small">Finalise saves it to My resumes and your resumes folder, and moves the job to Ready to apply.</p>
   </form>
   {% endif %}
   {% endif %}

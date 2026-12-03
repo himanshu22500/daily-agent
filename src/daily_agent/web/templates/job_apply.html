@@ -31,8 +31,8 @@
 {% if not target %}
 <p class="empty-note">Your Mac applies only on Greenhouse, Lever and Ashby forms. Open the job and apply there, then mark it applied.</p>
 {% elif not app %}
-<p class="empty-note">{% if p.state == "approved" %}No application prepared yet. Your Mac prepares one for every approved job while auto-apply is on (<code>DAILY_AGENT_AUTO_APPLY</code>).{% else %}Approve the job first.{% endif %}</p>
-{% if p.state in ("approved", "failed") %}
+<p class="empty-note">{% if p.state == "ready" %}No application prepared yet. Your Mac prepares one for every job ready to apply while auto-apply is on (<code>DAILY_AGENT_AUTO_APPLY</code>).{% else %}Approve the job and settle its resume first (Ready to apply).{% endif %}</p>
+{% if p.state in ("ready", "failed") %}
 <form method="post" action="/jobs/{{ p.id }}/apply" class="form-bar"><button type="submit" name="do" value="retry" class="btn-primary">Prepare it now</button></form>
 {% endif %}
 {% else %}
@@ -112,7 +112,7 @@
 <figure class="apply-shot" id="shot"><a href="/jobs/{{ p.id }}/apply/{{ app.id }}.jpg" target="_blank" rel="noopener"><img src="/jobs/{{ p.id }}/apply/{{ app.id }}.jpg" alt="The form as your Mac left it" loading="lazy"></a><figcaption class="dim small">The form as your Mac left it{% if app.state == "dry_run" %} (not submitted){% endif %}.</figcaption></figure>
 {% endif %}
 {{ copy_list(app.fields) }}
-{% if p.state in ("approved", "failed") %}
+{% if p.state in ("ready", "failed") %}
 <form method="post" action="/jobs/{{ p.id }}" class="job-actions">
   <input type="hidden" name="next" value="/jobs/{{ p.id }}/apply">
   <button type="submit" name="do" value="retry" class="act act-go">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>

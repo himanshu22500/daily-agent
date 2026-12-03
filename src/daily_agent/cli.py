@@ -2139,7 +2139,8 @@ def jobs_apply(
 @jobs_app.command("list")
 def jobs_list(
     state: str = typer.Option(
-        "scored", help="new, scored, approved, applied, skipped, failed or expired."
+        "scored",
+        help="new, scored, approved (Resume), ready, applied, skipped, failed or expired.",
     ),
     limit: int = typer.Option(20, help="Show at most N jobs."),
 ) -> None:

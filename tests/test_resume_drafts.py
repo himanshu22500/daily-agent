@@ -28,6 +28,7 @@ from daily_agent.agents.resume_writer import (
     write_resume,
 )
 from daily_agent.db_copy import STORE_MODULES, store_tables
+from daily_agent.feed.job_postings import READY as READY_TO_APPLY
 from daily_agent.feed.job_postings import JobPostings
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
@@ -262,6 +263,7 @@ def test_build_revise_save(db):
     assert not made.is_default  # the reader's default stays
     job_now = JobPostings(db).get(posting.id)
     assert job_now.resume_id == made.id and job_now.resume_why == "Tailored to this job"
+    assert job_now.state == READY_TO_APPLY  # finalised: only applying is left (#232)
     with pytest.raises(DraftError):
         drafts.save(posting.id, "again", now=NOW)  # nothing new to save
     drafts.revise(posting.id, "Shorter summary", now=NOW)  # a saved one can be revised
@@ -383,7 +385,7 @@ def test_approve_build_preview_revise_save_on_the_page(db):
     asyncio.run(_sync(db, seen).run_once())
     page = client.get(url).text
     assert f'src="/jobs/{posting.id}/resume.html?v=1"' in page
-    assert "Save to My resumes" in page and "Razorpay – SDE-2" in page
+    assert "✓ Finalise" in page and "Razorpay – SDE-2" in page
     doc = client.get(f"/jobs/{posting.id}/resume.html")
     assert doc.status_code == 200 and "<h1>Asha Rao</h1>" in doc.text
     assert "default-src 'none'" in doc.headers["content-security-policy"]
@@ -394,10 +396,11 @@ def test_approve_build_preview_revise_save_on_the_page(db):
     asyncio.run(_sync(db, seen).run_once())
 
     client.post(url, data={"do": "save", "name": "Razorpay backend"})
-    assert "making the PDF" in client.get(url).text
+    assert "finalising it" in client.get(url).text
     asyncio.run(_sync(db, seen).run_once())
     page = client.get(url).text
-    assert "Saved as" in page and "Razorpay backend" in page
+    assert "Final:" in page and "Razorpay backend" in page
+    assert "it&#39;s in Ready to apply" in page or "it's in Ready to apply" in page
     resumes_page = client.get("/resume").text
     assert "Razorpay backend" in resumes_page
 

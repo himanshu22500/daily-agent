@@ -11,10 +11,11 @@ The Mac's Ask loop (``DraftSync``) does the work:
   → ``ready``. The page previews it (``resume_doc.html``).
 - **Change something** stores notes and queues ``build`` again; Claude
   revises the current version.
-- **Save** stores a name and queues ``save``. The Mac prints the same page
-  to PDF in Chrome, adds it to My resumes (``made_for`` = the posting) and
-  makes it this job's resume → ``saved``. Later jobs can be matched to it
-  too (#215).
+- **Finalise** (``save``) stores a name and queues ``save``. The Mac prints
+  the same page to PDF in Chrome (a LaTeX version is already compiled), adds
+  it to My resumes (``made_for`` = the posting), puts a copy in the resumes
+  folder and moves the job to Ready to apply with it as the job's resume
+  (#232) → ``saved``. Later jobs can be matched to it too (#215).
 - **Save to my resumes folder** (#228) queues an export: the Mac writes the
   current version's PDF into ``DAILY_AGENT_RESUME_EXPORT_DIR`` the way the
   reader files theirs, ``<N> - <Role> (<Company>)/<First_Last>_Resume.pdf``,
@@ -47,7 +48,7 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_writer import TexRequest, WriteRequest
 from ..db import column_names, create_tables, make_engine, session_scope
-from .job_postings import JobPostings
+from .job_postings import JobPostings, PostingError
 from . import resume_check
 from .job_profile import JobProfile
 from .resume import Resumes, clean_name
@@ -354,6 +355,17 @@ class DraftStore:
         with session_scope(self._engine) as session:
             row = session.get(DraftRow, posting_id)
         return _draft(row) if row else None
+
+    def for_postings(self, posting_ids) -> dict[str, Draft]:
+        """The drafts of these postings, by posting id (for the jobs list)."""
+        ids = list(posting_ids)
+        if not ids:
+            return {}
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(DraftRow).where(DraftRow.posting_id.in_(ids))
+            ).all()
+        return {row.posting_id: _draft(row) for row in rows}
 
     def blob(self, posting_id: str, kind: str) -> bytes | None:
         """The draft's compiled ``pdf`` or ``preview`` PNG (#224)."""
@@ -676,6 +688,18 @@ class DraftSync:
             report.written += 1
         return report
 
+    async def _copy_to_folder(self, draft: Draft, posting, pdf: bytes) -> str:
+        """Write ``pdf`` to the resumes folder; the path as the page shows it."""
+        path = await asyncio.to_thread(
+            export_pdf,
+            self.export_dir,
+            draft.export_label or default_label(posting.title, posting.company),
+            resume_filename(self.profiles.get().full_name),
+            pdf,
+            previous=draft.exported_to,
+        )
+        return shown_path(path)
+
     async def _export(self, posting_id: str, asked_at: str, report) -> None:
         draft = self.store.get(posting_id)
         posting = self.postings.get(posting_id)
@@ -685,14 +709,7 @@ class DraftSync:
             if posting is None:
                 raise RuntimeError("the job was deleted")
             pdf = await self._pdf_of(draft, posting)
-            path = await asyncio.to_thread(
-                export_pdf,
-                self.export_dir,
-                draft.export_label or default_label(posting.title, posting.company),
-                resume_filename(self.profiles.get().full_name),
-                pdf,
-                previous=draft.exported_to,
-            )
+            path = await self._copy_to_folder(draft, posting, pdf)
         except Exception as exc:  # noqa: BLE001 - shown on the page
             error = first_line(exc)
             self.store.export_failed(posting_id, asked_at, error)
@@ -700,7 +717,7 @@ class DraftSync:
             report.errors.append(f"resume to folder {posting_id}: {error}")
             _LOG.warning("Resume folder copy %s: %s", posting_id, exc)
             return
-        self.store.exported(posting_id, asked_at, shown_path(path), draft.version)
+        self.store.exported(posting_id, asked_at, path, draft.version)
         report.written += 1
 
     async def _pdf_of(self, draft: Draft, posting) -> bytes:
@@ -823,7 +840,16 @@ class DraftSync:
             made_for=posting.id,
             now=self.clock(),
         )
-        self.postings.set_resume(
-            posting.id, made.id, "Tailored to this job", now=self.clock()
-        )
+        why = "Tailored to this job"
+        try:  # final now: the job is ready to apply to (#232)
+            self.postings.mark_ready(posting.id, made.id, why, now=self.clock())
+        except PostingError:  # applied, skipped or ready already: just send it
+            self.postings.set_resume(posting.id, made.id, why, now=self.clock())
         self.store.saved(posting.id, made.id, now=self.clock())
+        if self.export_dir is not None:  # and a copy to attach from (#228)
+            try:
+                path = await self._copy_to_folder(draft, posting, pdf)
+            except Exception as exc:  # noqa: BLE001 - the save stands; shown
+                self.store.export_failed(posting.id, "", first_line(exc))
+            else:
+                self.store.exported(posting.id, "", path, draft.version)
