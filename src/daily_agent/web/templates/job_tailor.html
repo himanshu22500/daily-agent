@@ -1,0 +1,94 @@
+{% extends "layout.html" %}
+{% set section = "jobs" %}
+{% block title %}Tailor: {{ p.title }}{% endblock %}
+{% block content %}
+<main class="jobs tailor-page">
+<p class="crumb"><a href="/jobs#job-{{ p.id }}">← Jobs</a></p>
+<div class="jobs-head">
+  <h1>Tailor your resume</h1>
+  <p class="jobs-sub">{{ p.title }} · {{ p.company }}{% if p.location %} · {{ p.location }}{% endif %} · <a href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">The job post ↗</a></p>
+</div>
+
+{% if not resumes %}
+<p class="empty-note">Upload a resume first, under <a href="/resume">My resumes</a>.</p>
+{% else %}
+{% if t and t.waiting %}
+<p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is tailoring {{ (resumes|selectattr("id", "equalto", t.resume_id)|first or picked).label }} to this job on your Mac.{% if t.plan %} The earlier plan is below.{% endif %}</p>
+{% elif t and t.state == "failed" %}
+<p class="form-error small">Couldn't make a plan: {{ t.error }}</p>
+{% endif %}
+{% if bank_empty %}
+<p class="dim small">Tip: fill in your <a href="/resume#bank">experience bank</a>. Claude can only pull in work it knows about.</p>
+{% endif %}
+<form method="post" action="/jobs/{{ p.id }}/tailor" class="form-bar tailor-ask">
+  <label class="dim small" for="tailor-resume">Resume</label>
+  <select id="tailor-resume" name="resume">
+    {% for r in resumes %}<option value="{{ r.id }}"{% if r.id == ((t.resume_id if t and t.waiting and t.resume_id else none) or (planned.id if planned else picked.id)) %} selected{% endif %}>{{ r.label }}{% if picked and r.id == picked.id %} (Claude's pick){% endif %}</option>{% endfor %}
+  </select>
+  <button type="submit" class="btn-primary"{% if t and t.waiting %} disabled{% endif %}>{{ "Tailor again" if t and t.plan else "Tailor it" }}</button>
+</form>
+{% endif %}
+
+{% if t and t.plan %}
+{% set plan = t.plan %}
+<section class="panel tailor-sum">
+  <p class="dim small">Plan for <strong>{{ planned.label if planned else "a deleted resume" }}</strong>{% if t.finished_at %} · {{ t.finished_at|ago_long }}{% endif %}</p>
+  {% if plan.fit_now %}<p class="job-verdict"><span class="spark" aria-hidden="true">✦</span> {{ plan.fit_now }}</p>{% endif %}
+  {% if plan.keywords_have or plan.keywords_missing %}
+  <div class="kw-row">
+    {% for k in plan.keywords_have %}<span class="kw is-have" title="Already on the resume">✓ {{ k }}</span>{% endfor %}
+    {% for k in plan.keywords_missing %}<span class="kw is-missing" title="In the JD, not on the resume">+ {{ k }}</span>{% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% if plan.headline %}
+<section class="panel">
+  <h2>Headline</h2>
+  <p class="tailor-after">{{ plan.headline }}</p>
+  <button type="button" class="act" data-copy="{{ plan.headline }}">Copy</button>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Edits <span class="dim small">· most impact first</span></h2>
+  <ol class="tailor-edits">
+    {% for e in plan.edits %}
+    <li class="tailor-edit is-{{ e.basis }}">
+      <p class="tailor-tags"><span class="kw">{{ e.kind|capitalize }}</span>{% if e.section %} <span class="dim small">{{ e.section }}</span>{% endif %} <span class="basis is-{{ e.basis }}" title="{{ 'From your resumes or experience bank' if e.basis == 'grounded' else 'Real work, framed at its strongest; be ready to back it up' }}">{{ "Grounded" if e.basis == "grounded" else "Stretch" }}</span></p>
+      {% if e.before %}<p class="tailor-before">{{ e.before }}</p>{% endif %}
+      {% if e.after %}<p class="tailor-after">{{ e.after }}</p>{% endif %}
+      {% if e.why %}<p class="dim small">Why: {{ e.why }}</p>{% endif %}
+      {% if e.built_on %}<p class="small">Built on: {{ e.built_on }}</p>{% endif %}
+      {% if e.defend %}<p class="small tailor-defend">Be ready to defend: {{ e.defend }}</p>{% endif %}
+      {% if e.after %}<button type="button" class="act" data-copy="{{ e.after }}">Copy</button>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+{% if plan.gaps %}
+<section class="panel">
+  <h2>Gaps to close</h2>
+  <p class="dim small">The JD asks for these and nothing you've told Claude backs them up yet. Make them true, then add the line.</p>
+  <ul class="tailor-gaps">
+    {% for g in plan.gaps %}
+    <li>
+      <p><strong>{{ g.requirement }}</strong></p>
+      <p class="small">Close it: {{ g.close_it }}</p>
+      {% if g.then_write %}<p class="small">Then write: <span class="tailor-after">{{ g.then_write }}</span> <button type="button" class="act" data-copy="{{ g.then_write }}">Copy</button></p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if plan.order %}
+<section class="panel">
+  <h2>Order</h2>
+  <ul class="tailor-order">{% for o in plan.order %}<li>{{ o }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endif %}
+</main>
+{% endblock %}
