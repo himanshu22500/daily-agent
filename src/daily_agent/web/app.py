@@ -47,6 +47,7 @@ from ..feed.resume_drafts import (
     default_label,
     render_html as render_resume_doc,
 )
+from ..feed.resume_image import PreviewError, first_page_png
 from ..feed.resume_tailoring import TailorStore
 from ..feed.messages import (
     CHANNELS,
@@ -1473,6 +1474,10 @@ def create_app(
     def _tailor_page(request, posting, *, error="", status=200):
         found = tailoring.get(posting.id)
         planned = resumes.get(found.plan_resume_id) if found and found.plan else None
+        picked = resumes.for_job(posting.resume_id)
+        asked = found.resume_id if found and found.waiting else ""
+        # The resume in the dropdown, previewed below it (#230).
+        selected = (resumes.get(asked) if asked else None) or planned or picked
         draft = drafts.get(posting.id)
         return _jobs_page(
             request,
@@ -1483,7 +1488,8 @@ def create_app(
                 or default_label(posting.title, posting.company),
                 "t": found,
                 "planned": planned,
-                "picked": resumes.for_job(posting.resume_id),
+                "picked": picked,
+                "selected": selected,
                 "resumes": resumes.all(),
                 "bank_empty": not resumes.bank(),
                 "draft": draft,
@@ -1922,6 +1928,21 @@ def create_app(
             },
         )
 
+    def resume_image(request: Request) -> Response:
+        """Page 1 of a resume as a PNG: a preview phones can show (#230)."""
+        found = resumes.file(request.path_params["id"])
+        if found is None:
+            return PlainTextResponse("No such resume.", status_code=404)
+        try:
+            image = first_page_png(found[1])  # a sync route: off the event loop
+        except PreviewError as exc:
+            return PlainTextResponse(f"No preview: {exc}", status_code=422)
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+
     # --- the assistant (#173) ------------------------------------------- #
     def _assistant_page(request, *, error="", text="", status=200):
         partial = request.headers.get("x-requested-with") == "fetch" or (
@@ -2339,6 +2360,7 @@ def create_app(
             Route("/messages", messages_page),
             Route("/resume", resume_page, methods=["GET", "POST"]),
             Route("/resume/{id}.pdf", resume_file),
+            Route("/resume/{id}.png", resume_image),
             Route("/messages/import", import_page, methods=["GET", "POST"]),
             Route("/messages/outreach", outreach, methods=["POST"]),
             Route("/messages/import/{job}", import_review, methods=["GET", "POST"]),

@@ -1027,6 +1027,25 @@
       tabLinks.forEach((tab, i) => tab.classList.toggle("on", i === tabIndex));
     });
   }
+  // --- Tailoring: preview the resume chosen in the dropdown (#230) --------------------
+  const peek = document.querySelector("[data-peek]");
+  const peekSelect = document.getElementById("tailor-resume");
+  if (peek && peekSelect) {
+    peekSelect.addEventListener("change", () => {
+      const option = peekSelect.selectedOptions[0];
+      if (!option) return;
+      const id = encodeURIComponent(option.value);
+      const label = option.dataset.label || option.textContent;
+      const img = peek.querySelector("[data-peek-img]");
+      img.src = `/resume/${id}.png`;
+      img.alt = `Page 1 of ${label}`;
+      peek.querySelectorAll("[data-peek-link]").forEach((a) => (a.href = `/resume/${id}.pdf`));
+      peek.querySelector("[data-peek-label]").textContent = label;
+      const isPick = option.value === peek.dataset.pick;
+      peek.querySelectorAll("[data-peek-pick]").forEach((el) => (el.hidden = !isPick));
+      peek.open = true;
+    });
+  }
 })();
 
 // --- Slide strips in cards (#157) ---------------------------------------------
