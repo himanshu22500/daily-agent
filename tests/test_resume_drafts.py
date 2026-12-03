@@ -7,6 +7,7 @@ import asyncio
 import json
 import re
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -42,8 +43,14 @@ from daily_agent.feed.resume_drafts import (
     DraftStore,
     DraftSync,
     approved_from_form,
+    clean_label,
+    default_label,
+    export_pdf,
+    next_number,
     pdf_filename,
     render_html,
+    resume_filename,
+    shown_path,
 )
 from daily_agent.feed.resume_tailoring import TailorStore
 from daily_agent.web.app import create_app
@@ -414,3 +421,234 @@ def test_discard(db):
         ).status_code
         == 404
     )
+
+
+# --- a copy in the reader's resumes folder (#228) ---------------------------------------- #
+def test_folder_and_file_names():
+    assert (
+        default_label("Backend Developer (Golang)", "Adsremedy")
+        == "Backend Developer, Golang (Adsremedy)"
+    )
+    assert default_label("SDE-2", "Razorpay") == "SDE-2 (Razorpay)"
+    assert default_label("", "") == "Resume"
+    assert clean_label(' ..a/b: c?\n"d" ') == "a b c d"
+    assert clean_label("4 - Backend (Acme)") == "Backend (Acme)"
+    assert len(clean_label("x" * 200)) == 80
+    assert resume_filename("Himanshu Mishra") == "Himanshu_Mishra_Resume.pdf"
+    assert resume_filename("  ") == "Resume.pdf"
+
+
+def test_the_next_number_and_saving_again(tmp_path):
+    root = tmp_path / "resumes"
+    for name in (
+        "1 - SWE (BrowserStack)",
+        "2 - SWE (Edra Labs)",
+        "3 - AI Engineer (Edra Labs, RAG + Evals)",
+        "old stuff",
+    ):
+        (root / name).mkdir(parents=True)
+    (root / "10 - not a folder.pdf").write_bytes(b"x")
+    assert next_number(root) == 4
+
+    first = export_pdf(root, "Backend Developer (Adsremedy)", "A_B_Resume.pdf", b"v1")
+    assert first == root / "4 - Backend Developer (Adsremedy)" / "A_B_Resume.pdf"
+    assert first.read_bytes() == b"v1"
+    shown = str(first)  # what the page keeps (``~`` only under the home folder)
+
+    again = export_pdf(
+        root, "Backend Developer (Adsremedy)", "A_B_Resume.pdf", b"v2", previous=shown
+    )
+    assert again == first and first.read_bytes() == b"v2"
+    renamed = export_pdf(
+        root, "Go Backend (Adsremedy)", "A_B_Resume.pdf", b"v3", previous=shown
+    )
+    assert renamed == root / "4 - Go Backend (Adsremedy)" / "A_B_Resume.pdf"
+    assert renamed.read_bytes() == b"v3" and not first.parent.exists()
+    assert not [p for p in renamed.parent.iterdir() if p.name.startswith(".")]
+
+    # The reader deleted it: the next number, not the old one.
+    (root / "5 - Taken").mkdir()
+    renamed.unlink()
+    renamed.parent.rmdir()
+    fresh = export_pdf(
+        root, "Go Backend (Adsremedy)", "A_B_Resume.pdf", b"v4", previous=str(renamed)
+    )
+    assert fresh.parent.name == "6 - Go Backend (Adsremedy)"
+    assert shown_path(Path.home() / "Downloads" / "x.pdf") == "~/Downloads/x.pdf"
+
+
+def _counting_printer(calls):
+    async def to_pdf(html: str) -> bytes:
+        calls.append(html)
+        return make_pdf(f"Asha Rao printed {len(calls)}")
+
+    return to_pdf
+
+
+def test_save_to_the_resumes_folder(db, tmp_path):
+    base, posting = _setup(db)
+    drafts = DraftStore(db)
+    drafts.build(posting.id, base.id, APPROVED, now=NOW)
+    with pytest.raises(DraftError, match="Wait for this version"):
+        drafts.export(posting.id, "x", now=NOW)
+    printed: list[str] = []
+    root = tmp_path / "resumes"
+    sync = DraftSync(
+        db,
+        _writer([]),
+        _counting_printer(printed),
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+        export_dir=root,
+    )
+    asyncio.run(sync.run_once())
+
+    drafts.export(posting.id, "", now=NOW)  # blank: "Role (Company)"
+    assert drafts.get(posting.id).exporting
+    assert asyncio.run(sync.run_once()).written == 1
+    pdf = root / "1 - SDE-2 (Razorpay)" / "Asha_Rao_Resume.pdf"
+    assert pdf.read_bytes().startswith(b"%PDF") and len(printed) == 1
+    draft = drafts.get(posting.id)
+    assert not draft.exporting and draft.exported_current
+    assert draft.exported_to == str(pdf) and draft.exported_version == 1
+
+    # A revision is a new version: the folder copy is behind until saved again,
+    # into the same numbered folder (renamed when the name changed).
+    drafts.revise(posting.id, "One page", now=NOW)
+    asyncio.run(sync.run_once())
+    assert not drafts.get(posting.id).exported_current
+    drafts.export(posting.id, "SDE-2 Payments (Razorpay)", now=NOW)
+    asyncio.run(sync.run_once())
+    moved = root / "1 - SDE-2 Payments (Razorpay)" / "Asha_Rao_Resume.pdf"
+    assert moved.exists() and not pdf.parent.exists()
+    assert drafts.get(posting.id).exported_current
+
+    # Once saved to My resumes, the folder gets that same PDF, not a new print.
+    drafts.save(posting.id, "Razorpay", now=NOW)
+    asyncio.run(sync.run_once())
+    draft = drafts.get(posting.id)
+    drafts.export(posting.id, "", now=NOW)  # blank keeps the last name
+    before = len(printed)
+    asyncio.run(sync.run_once())
+    assert len(printed) == before
+    assert moved.read_bytes() == Resumes(db).file(draft.saved_resume_id)[1]
+
+
+def test_a_failed_folder_copy_shows_why_and_can_be_asked_again(db, tmp_path):
+    base, posting = _setup(db)
+    drafts = DraftStore(db)
+    drafts.build(posting.id, base.id, APPROVED, now=NOW)
+    asyncio.run(_sync(db, []).run_once())
+    drafts.export(posting.id, "Razorpay", now=NOW)
+
+    # No folder set (not the Mac): nothing is claimed; it waits.
+    asyncio.run(_sync(db, []).run_once())
+    assert drafts.get(posting.id).exporting
+
+    blocked = tmp_path / "a-file"
+    blocked.write_text("not a folder")
+    broken = DraftSync(
+        db,
+        _writer([]),
+        _printer,
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+        export_dir=blocked,
+    )
+    report = asyncio.run(broken.run_once())
+    draft = drafts.get(posting.id)
+    assert report.failed == 1 and not draft.exporting and draft.export_error
+    assert not draft.exported_to and draft.state == READY  # the draft is untouched
+
+    good = DraftSync(
+        db,
+        _writer([]),
+        _printer,
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+        export_dir=tmp_path / "resumes",
+    )
+    drafts.export(posting.id, "Razorpay", now=NOW)
+    asyncio.run(good.run_once())
+    draft = drafts.get(posting.id)
+    assert draft.exported_current and not draft.export_error
+
+
+def test_a_folder_copy_is_claimed_once_and_a_newer_ask_still_waits(db):
+    base, posting = _setup(db)
+    drafts = DraftStore(db)
+    drafts.build(posting.id, base.id, APPROVED, now=NOW)
+    asyncio.run(_sync(db, []).run_once())
+    drafts.export(posting.id, "A", now=NOW)
+    ((claimed, asked_at),) = drafts.claim_exports(now=NOW)
+    assert claimed == posting.id and drafts.claim_exports(now=NOW) == []
+    assert drafts.claim_exports(now=NOW + timedelta(minutes=30)) != []  # stale
+
+    drafts.export(posting.id, "B", now=NOW + timedelta(seconds=5))  # asked again
+    drafts.exported(posting.id, asked_at, "~/resumes/1 - A/x.pdf", 1)
+    draft = drafts.get(posting.id)
+    assert draft.exported_to == "~/resumes/1 - A/x.pdf" and draft.exporting
+    assert drafts.claim_exports(now=NOW + timedelta(minutes=31)) != []
+
+
+def test_an_older_drafts_table_gains_the_folder_columns(db):
+    from sqlalchemy import text
+
+    from daily_agent.db import make_engine
+
+    engine = make_engine(db)  # Postgres too, when the suite runs on it
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE resume_drafts (posting_id TEXT PRIMARY KEY,"
+                " base_resume_id TEXT NOT NULL, approved TEXT NOT NULL,"
+                " notes TEXT NOT NULL, doc TEXT NOT NULL, name TEXT NOT NULL,"
+                " state TEXT NOT NULL, saved_resume_id TEXT NOT NULL,"
+                " version INTEGER NOT NULL, requested_at TEXT NOT NULL,"
+                " claimed_at TEXT, updated_at TEXT NOT NULL,"
+                " attempts INTEGER NOT NULL, error TEXT NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO resume_drafts VALUES ('j1', 'r1', '{}', '', '', '',"
+                " 'ready', '', 1, :at, NULL, :at, 0, '')"
+            ),
+            {"at": NOW.isoformat()},
+        )
+    draft = DraftStore(db).get("j1")
+    assert (draft.tex, draft.exported_to, draft.exported_version) == ("", "", 0)
+    assert not draft.exporting
+
+
+def test_save_to_the_folder_on_the_page(db, tmp_path):
+    base, posting = _setup(db)
+    client = TestClient(create_app(db), follow_redirects=False)
+    url = f"/jobs/{posting.id}/tailor"
+    DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
+    assert "Save to my resumes folder" not in client.get(url).text  # no version yet
+    assert client.post(url, data={"do": "export"}).status_code == 400
+    asyncio.run(_sync(db, []).run_once())
+
+    page = client.get(url).text
+    assert "Save to my resumes folder" in page
+    assert 'name="folder" maxlength="80" value="SDE-2 (Razorpay)"' in page
+    res = client.post(url, data={"do": "export", "folder": "SDE-2 / Payments"})
+    assert res.status_code == 303 and res.headers["location"] == url + "#draft"
+    page = client.get(url).text
+    assert "saving it to your resumes folder" in page
+    assert 'http-equiv="refresh"' in page
+
+    sync = DraftSync(
+        db,
+        _writer([]),
+        _printer,
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+        export_dir=tmp_path / "resumes",
+    )
+    asyncio.run(sync.run_once())
+    page = client.get(url).text
+    assert "In your resumes folder" in page and "1 - SDE-2 Payments" in page
+    assert "Asha_Rao_Resume.pdf" in page and 'http-equiv="refresh"' not in page
+    assert "Save to the folder again" in page

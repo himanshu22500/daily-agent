@@ -129,6 +129,21 @@
   <div class="resume-preview"><iframe src="/jobs/{{ p.id }}/resume.html?v={{ draft.version }}" title="Preview of the tailored resume" loading="lazy"></iframe></div>
   <p class="small"><a href="/jobs/{{ p.id }}/resume.html?v={{ draft.version }}" target="_blank" rel="noopener">Open full size ↗</a></p>
   {% endif %}
+  {% if draft.exporting %}
+  <meta http-equiv="refresh" content="6">
+  <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is saving it to your resumes folder (it needs to be awake).</p>
+  {% elif draft.exported_current %}
+  <p class="job-saved" role="status">📁 In your resumes folder: <code class="export-path">{{ draft.exported_to }}</code></p>
+  {% elif draft.exported_to %}
+  <p class="small">📁 Version {{ draft.exported_version }} is in <code class="export-path">{{ draft.exported_to }}</code>. Save it again to replace it with this version.</p>
+  {% endif %}
+  {% if draft.export_error %}<p class="form-error small">Couldn't save it to the folder: {{ draft.export_error }}</p>{% endif %}
+  {% if draft.state in ("ready", "saved") %}
+  <form method="post" action="/jobs/{{ p.id }}/tailor" class="tailor-export">
+    <label class="field field-wide"><span>Folder name</span><input name="folder" maxlength="80" value="{{ export_label }}"></label>
+    <div class="form-bar"><button type="submit" name="do" value="export" class="act"{% if draft.exporting %} disabled{% endif %}>📁 {{ "Save to the folder again" if draft.exported_to else "Save to my resumes folder" }}</button> <span class="dim small">{{ "Replaces the copy there; the folder keeps its number." if draft.exported_to else "On your Mac, in the next numbered folder (like “4 - Backend Developer (Acme)”), with your name on the PDF." }}</span></div>
+  </form>
+  {% endif %}
   {% if draft.state in ("ready", "saved") %}
   <form method="post" action="/jobs/{{ p.id }}/tailor" class="tailor-revise">
     <label class="field field-wide"><span>Change something</span><textarea name="notes" rows="2" maxlength="2000" placeholder="Keep it to one page; drop the college fest; put Skills first…"></textarea></label>

@@ -285,6 +285,20 @@ def test_built_saved_and_served_in_the_readers_latex(db, folder):
     assert "45k invoices/day" in made.text  # from the LaTeX, not the PDF
 
 
+def test_the_folder_copy_is_the_compiled_pdf(db, folder, tmp_path):
+    base, posting = _setup(db)
+    drafts = DraftStore(db)
+    drafts.build(posting.id, base.id, APPROVED, now=NOW)
+    sync = _sync(db, FakeKit(folder), [])
+    sync.export_dir = tmp_path / "resumes"
+    asyncio.run(sync.run_once())
+    drafts.export(posting.id, "", now=NOW)
+    asyncio.run(sync.run_once())  # Chrome isn't used (_no_print)
+    copy = tmp_path / "resumes" / "1 - SDE-2 (Razorpay)" / "Asha_Rao_Resume.pdf"
+    assert copy.read_bytes() == drafts.blob(posting.id, "pdf")
+    assert drafts.get(posting.id).exported_current
+
+
 def test_compile_errors_and_a_second_page_go_back_to_claude(db, folder):
     base, posting = _setup(db)
     DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)

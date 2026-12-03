@@ -44,6 +44,7 @@ from ..feed.resume_drafts import (
     DraftError,
     DraftStore,
     approved_from_form,
+    default_label,
     render_html as render_resume_doc,
 )
 from ..feed.resume_tailoring import TailorStore
@@ -1478,6 +1479,8 @@ def create_app(
             "job_tailor.html",
             {
                 "p": posting,
+                "export_label": (draft.export_label if draft else "")
+                or default_label(posting.title, posting.company),
                 "t": found,
                 "planned": planned,
                 "picked": resumes.for_job(posting.resume_id),
@@ -1498,7 +1501,8 @@ def create_app(
         """A job's resume tailoring plan and its resume draft (GET). POST:
         ask for a plan (optional ``resume`` id), or act on the draft (#220):
         ``do=build`` with the approved edits, ``do=revise`` with ``notes``,
-        ``do=save`` with ``name``, ``do=discard``."""
+        ``do=save`` with ``name``, ``do=export`` with ``folder`` (a copy in
+        the resumes folder on the Mac, #228), ``do=discard``."""
         posting = postings.get(request.path_params["id"])
         if posting is None:
             return PlainTextResponse("No such job.", status_code=404)
@@ -1531,6 +1535,13 @@ def create_app(
             elif do == "save":
                 await run_in_threadpool(
                     lambda: drafts.save(posting.id, form.get("name", ""), now=now_utc())
+                )
+                here += "#draft"
+            elif do == "export":
+                await run_in_threadpool(
+                    lambda: drafts.export(
+                        posting.id, form.get("folder", ""), now=now_utc()
+                    )
                 )
                 here += "#draft"
             elif do == "discard":

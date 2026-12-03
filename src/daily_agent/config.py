@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     # images), on the Mac. When set, tailored resumes (#220) are written in
     # it and compiled with tectonic, so they look exactly like yours (#224).
     resume_latex_dir: str = ""
+    # "Save to my resumes folder" on a tailored resume (#228) writes it here on
+    # the Mac, as "<N> - <Role> (<Company>)/<First_Last>_Resume.pdf". Empty: off.
+    resume_export_dir: str = "~/Downloads/resumes"
     tailor_per_run: int = 2
     # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
     # off (also false), dry_run (fill the form and screenshot it, never

@@ -15,6 +15,11 @@ The Mac's Ask loop (``DraftSync``) does the work:
   to PDF in Chrome, adds it to My resumes (``made_for`` = the posting) and
   makes it this job's resume → ``saved``. Later jobs can be matched to it
   too (#215).
+- **Save to my resumes folder** (#228) queues an export: the Mac writes the
+  current version's PDF into ``DAILY_AGENT_RESUME_EXPORT_DIR`` the way the
+  reader files theirs, ``<N> - <Role> (<Company>)/<First_Last>_Resume.pdf``,
+  ready to attach on a job site. Saving again overwrites that folder, keeping
+  its number. It runs beside the build/save steps, not in their states.
 
 A failed step is retried up to ``MAX_ATTEMPTS`` times. After that it stops,
 with the error shown, at ``ready`` if there's a version to fall back to and
@@ -27,6 +32,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -35,7 +41,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
-from sqlalchemy import Text, text, update
+from sqlalchemy import Integer, Text, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..agents.job_matcher import ResumeText
@@ -88,6 +94,42 @@ class DraftRow(SQLModel, table=True):
     tex_file: str = ""  # the variant it was made from ("main_edra.tex")
     pdf: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
     preview: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    # #228: a copy in the reader's resumes folder on the Mac. ``export_at`` is
+    # when one was asked for ("" = none waiting); ``exported_to`` is where the
+    # last one went ("~/Downloads/resumes/4 - …/Name_Resume.pdf").
+    export_label: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    export_at: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    export_claimed_at: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    exported_to: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    exported_version: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
+    export_error: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+
+
+# Columns added after the table first shipped, with their SQL type (_migrate).
+_ADDED = {
+    "tex": "TEXT NOT NULL DEFAULT ''",  # #224
+    "tex_file": "TEXT NOT NULL DEFAULT ''",
+    "pdf": "TEXT NOT NULL DEFAULT ''",
+    "preview": "TEXT NOT NULL DEFAULT ''",
+    "export_label": "TEXT NOT NULL DEFAULT ''",  # #228
+    "export_at": "TEXT NOT NULL DEFAULT ''",
+    "export_claimed_at": "TEXT NOT NULL DEFAULT ''",
+    "exported_to": "TEXT NOT NULL DEFAULT ''",
+    "exported_version": "INTEGER NOT NULL DEFAULT 0",
+    "export_error": "TEXT NOT NULL DEFAULT ''",
+}
 
 
 @dataclass(frozen=True)
@@ -107,6 +149,16 @@ class Draft:
     tex_file: str = ""
     has_pdf: bool = False
     has_preview: bool = False
+    export_label: str = ""
+    exporting: bool = False  # a folder copy is waiting for the Mac (#228)
+    exported_to: str = ""
+    exported_version: int = 0
+    export_error: str = ""
+
+    @property
+    def exported_current(self) -> bool:
+        """The folder copy is this version."""
+        return bool(self.exported_to) and self.exported_version == self.version
 
     @property
     def has_version(self) -> bool:
@@ -139,6 +191,11 @@ def _draft(row: DraftRow) -> Draft:
         tex_file=row.tex_file or "",
         has_pdf=bool(row.pdf),
         has_preview=bool(row.preview),
+        export_label=row.export_label or "",
+        exporting=bool(row.export_at),
+        exported_to=row.exported_to or "",
+        exported_version=row.exported_version or 0,
+        export_error=row.export_error or "",
     )
 
 
@@ -198,6 +255,84 @@ def pdf_filename(doc: dict, company: str) -> str:
     return (" ".join(stem.split())[:80] or "Resume") + ".pdf"
 
 
+# --- the copy in the reader's resumes folder (#228) ------------------------------------ #
+MAX_LABEL = 80
+_NUMBERED = re.compile(r"^(\d+)\s*-\s*")
+
+
+def clean_label(label: object) -> str:
+    """A folder name that's safe on macOS and Windows: no slashes, colons or
+    other reserved characters, no leading dots, one line. A typed ``4 - ``
+    prefix is dropped: the number is the Mac's to pick."""
+    text_ = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', " ", str(label or ""))
+    text_ = _NUMBERED.sub("", " ".join(text_.split()))
+    return text_[:MAX_LABEL].strip(" .")
+
+
+def default_label(title: str, company: str) -> str:
+    """``Role (Company)``, like the reader's ``SWE (BrowserStack)``: brackets
+    in the title become commas so the company is the only bracketed part."""
+    role = re.sub(r"\s*[(\[]\s*([^)\]]*?)\s*[)\]]", r", \1", title or "")
+    role = " ".join(role.replace(",,", ",").split()).strip(" ,") or "Resume"
+    return clean_label(f"{role} ({company})" if company else role)
+
+
+def resume_filename(full_name: str) -> str:
+    """``Himanshu_Mishra_Resume.pdf``: the name recruiters see on the file."""
+    words = re.sub(r"[^A-Za-z0-9 .-]+", "", full_name or "").split()
+    return "_".join([*words, "Resume"]) + ".pdf"
+
+
+def _number(folder: Path) -> int | None:
+    found = _NUMBERED.match(folder.name)
+    return int(found.group(1)) if found else None
+
+
+def next_number(root: Path) -> int:
+    """One more than the highest ``<N> - …`` folder in ``root``."""
+    numbers = [
+        n for n in (_number(f) for f in root.iterdir() if f.is_dir()) if n is not None
+    ]
+    return max(numbers, default=0) + 1
+
+
+def shown_path(path: Path) -> str:
+    """The path with the home folder as ``~``, as the page shows it."""
+    home = Path.home()
+    try:
+        return "~/" + str(path.relative_to(home))
+    except ValueError:
+        return str(path)
+
+
+def export_pdf(
+    root: Path, label: str, filename: str, pdf: bytes, *, previous: str = ""
+) -> Path:
+    """Write ``pdf`` to ``root/<N> - <label>/<filename>``. Saving again reuses
+    the folder of the last copy (``previous``) and its number, renaming it if
+    the label changed; otherwise it's the next number."""
+    root.mkdir(parents=True, exist_ok=True)
+    folder = None
+    if previous:
+        before = Path(previous).expanduser().parent
+        number = _number(before)
+        same_root = before.parent.resolve() == root.resolve()
+        if before.is_dir() and same_root and number is not None:
+            folder = root / f"{number} - {label}"
+            if folder != before and not folder.exists():
+                before.rename(folder)
+            elif folder != before:
+                folder = before  # the new name is taken; keep the old one
+    if folder is None:
+        folder = root / f"{next_number(root)} - {label}"
+    folder.mkdir(exist_ok=True)
+    target = folder / filename
+    partial = folder / f".{filename}.partial"
+    partial.write_bytes(pdf)
+    os.replace(partial, target)
+    return target
+
+
 class DraftStore:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
@@ -205,16 +340,14 @@ class DraftStore:
         self._migrate()
 
     def _migrate(self) -> None:
-        """Add the LaTeX columns (#224) to a table made before them."""
+        """Add the LaTeX (#224) and folder-copy (#228) columns to a table
+        made before them."""
         with session_scope(self._engine) as session:
             cols = column_names(session, "resume_drafts")
-            for col in ("tex", "tex_file", "pdf", "preview"):
+            for col, kind in _ADDED.items():
                 if col not in cols:
                     session.execute(
-                        text(
-                            f"ALTER TABLE resume_drafts ADD COLUMN {col} "
-                            "TEXT NOT NULL DEFAULT ''"
-                        )
+                        text(f"ALTER TABLE resume_drafts ADD COLUMN {col} {kind}")
                     )
 
     def get(self, posting_id: str) -> Draft | None:
@@ -274,6 +407,71 @@ class DraftStore:
             row.name = clean_name(name) or row.name
             self._queue(row, SAVE, now)
             session.add(row)
+
+    def export(self, posting_id: str, label: str, *, now: datetime) -> None:
+        """Ask the Mac to put this version in the resumes folder (#228), in a
+        folder called ``label`` (after its number)."""
+        with session_scope(self._engine) as session:
+            row = self._row(session, posting_id)
+            if row.state not in (READY, SAVED) or not (row.doc or row.tex):
+                raise DraftError("Wait for this version first.")
+            # Blank keeps the last name; the Mac falls back to "Role (Company)".
+            row.export_label = clean_label(label) or row.export_label
+            row.export_at, row.export_claimed_at, row.export_error = iso(now), "", ""
+            session.add(row)
+
+    def claim_exports(self, *, now: datetime, limit: int = 4) -> list[tuple[str, str]]:
+        """Claim waiting folder copies: ``(posting_id, export_at)``."""
+        stale = iso(now - CLAIM_TTL)
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(DraftRow)
+                .where(DraftRow.export_at != "")
+                .where(
+                    (DraftRow.export_claimed_at == "")
+                    | (DraftRow.export_claimed_at < stale)
+                )
+                .order_by(DraftRow.export_at)
+                .limit(limit)
+            ).all()
+        won = []
+        for row in rows:
+            with session_scope(self._engine) as session:
+                got = session.execute(
+                    update(DraftRow)
+                    .where(DraftRow.posting_id == row.posting_id)
+                    .where(DraftRow.export_at == row.export_at)
+                    .where(DraftRow.export_claimed_at == row.export_claimed_at)
+                    .values(export_claimed_at=iso(now))
+                    .returning(DraftRow.posting_id)
+                ).first()
+            if got is not None:
+                won.append((row.posting_id, row.export_at))
+        return won
+
+    def exported(self, posting_id: str, asked_at: str, path: str, version: int) -> None:
+        """The copy is in ``path``. A newer request made meanwhile still waits."""
+        self._export_done(
+            posting_id, asked_at, exported_to=path, exported_version=version
+        )
+
+    def export_failed(self, posting_id: str, asked_at: str, error: str) -> None:
+        """Not retried: the error is shown and the reader can ask again."""
+        self._export_done(posting_id, asked_at, export_error=error[:300])
+
+    def _export_done(self, posting_id: str, asked_at: str, **values) -> None:
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(DraftRow)
+                .where(DraftRow.posting_id == posting_id)
+                .values(export_claimed_at="", **{"export_error": "", **values})
+            )
+            session.execute(
+                update(DraftRow)
+                .where(DraftRow.posting_id == posting_id)
+                .where(DraftRow.export_at == asked_at)
+                .values(export_at="")
+            )
 
     def discard(self, posting_id: str) -> None:
         with session_scope(self._engine) as session:
@@ -407,6 +605,7 @@ class DraftSync:
         clock: Callable[[], datetime] = now_utc,
         latex=None,  # sources.latex_resume.LatexKit, when configured (#224)
         write_tex: TexWriter | None = None,
+        export_dir: str | Path = "",  # the reader's resumes folder (#228)
     ) -> None:
         self.store = DraftStore(db_path)
         self.postings = JobPostings(db_path)
@@ -416,6 +615,7 @@ class DraftSync:
         self.to_pdf = to_pdf
         self.latex = latex
         self.write_tex = write_tex
+        self.export_dir = Path(export_dir).expanduser() if export_dir else None
         self.today = today
         self.clock = clock
 
@@ -448,6 +648,9 @@ class DraftSync:
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         report = SyncReport()
+        if self.export_dir is not None:  # quick, so before any Claude work
+            for posting_id, asked_at in self.store.claim_exports(now=self.clock()):
+                await self._export(posting_id, asked_at, report)
         for posting_id, phase in self.store.claim(now=self.clock(), limit=limit or 2):
             draft = self.store.get(posting_id)
             posting = self.postings.get(posting_id)
@@ -472,6 +675,48 @@ class DraftSync:
                 continue
             report.written += 1
         return report
+
+    async def _export(self, posting_id: str, asked_at: str, report) -> None:
+        draft = self.store.get(posting_id)
+        posting = self.postings.get(posting_id)
+        if draft is None:
+            return
+        try:
+            if posting is None:
+                raise RuntimeError("the job was deleted")
+            pdf = await self._pdf_of(draft, posting)
+            path = await asyncio.to_thread(
+                export_pdf,
+                self.export_dir,
+                draft.export_label or default_label(posting.title, posting.company),
+                resume_filename(self.profiles.get().full_name),
+                pdf,
+                previous=draft.exported_to,
+            )
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            error = first_line(exc)
+            self.store.export_failed(posting_id, asked_at, error)
+            report.failed += 1
+            report.errors.append(f"resume to folder {posting_id}: {error}")
+            _LOG.warning("Resume folder copy %s: %s", posting_id, exc)
+            return
+        self.store.exported(posting_id, asked_at, shown_path(path), draft.version)
+        report.written += 1
+
+    async def _pdf_of(self, draft: Draft, posting) -> bytes:
+        """The PDF of the draft's current version, as saved or built."""
+        if draft.tex:
+            pdf = self.store.blob(posting.id, "pdf")
+            if pdf is None:
+                raise RuntimeError("the compiled PDF is missing; build it again")
+            return pdf
+        if draft.state == SAVED and draft.saved_resume_id:
+            found = self.resumes.file(draft.saved_resume_id)
+            if found is not None:
+                return found[1]
+        if draft.doc is None:
+            raise RuntimeError("there's no finished version yet")
+        return await self.to_pdf(render_html(draft.doc))
 
     def _latex_source(self, draft: Draft):
         """The LaTeX variant to write in, or None to use the HTML template."""

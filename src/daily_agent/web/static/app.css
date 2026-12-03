@@ -1970,7 +1970,8 @@ html.reading .ai-fab { display: none; }
 .resume-preview { overflow: hidden; border: 1px solid var(--card-line); border-radius: 10px; background: #fff; }
 .resume-preview.is-image img { display: block; width: 100%; height: auto; }
 .resume-preview iframe { display: block; width: 100%; height: 80vh; border: 0; background: #fff; }
-.tailor-revise, .tailor-save { margin-top: 12px; }
+.tailor-revise, .tailor-save, .tailor-export { margin-top: 12px; }
+.export-path { font-size: 0.85em; overflow-wrap: anywhere; }
 
 /* Company research (#187) */
 .research-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

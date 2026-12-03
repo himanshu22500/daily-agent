@@ -1574,7 +1574,8 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
 
 def _draft_sync(settings, model: str):
     """Tailored resumes written and saved as PDFs (#220), in the Ask loop on
-    the Mac. Chrome loads only when a resume is saved."""
+    the Mac, and copied to the resumes folder there (#228). Chrome loads only
+    when a resume is saved."""
     from datetime import datetime as _dt
 
     from .agents.resume_writer import write_resume, write_tex_body
@@ -1592,6 +1593,7 @@ def _draft_sync(settings, model: str):
         today=lambda: _dt.now(zone).date(),
         latex=latex,
         write_tex=lambda request: write_tex_body(model, request),
+        export_dir=settings.resume_export_dir,
     )
 
 
