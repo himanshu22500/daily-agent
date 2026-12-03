@@ -279,9 +279,11 @@ def test_the_experience_bank(db):
 
 
 def test_an_older_resumes_table_gains_the_new_columns(db):
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import text
 
-    engine = create_engine(f"sqlite:///{db}")
+    from daily_agent.db import make_engine
+
+    engine = make_engine(db)  # Postgres too, when the suite runs on it
     with engine.begin() as conn:
         conn.execute(
             text(
