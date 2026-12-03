@@ -44,7 +44,7 @@
     {% for k in plan.keywords_missing %}<span class="kw is-missing" title="In the JD, not on the resume">+ {{ k }}</span>{% endfor %}
   </div>
   {% endif %}
-  <p class="dim small tailor-how">Tick what you want, change any line (fill in the <code>[N]</code>s with real numbers), then build. Claude writes the whole resume with just those changes.</p>
+  <p class="dim small tailor-how">Tick what you want, change any line if you like, then build. Claude writes the whole resume with just those changes.</p>
 </section>
 
 {% if planned %}
@@ -66,6 +66,7 @@
       <span class="tailor-tags"><span class="kw">{{ e.kind|capitalize }}</span>{% if e.section %} <span class="dim small">{{ e.section }}</span>{% endif %} <span class="basis is-{{ e.basis }}" title="{{ 'From your resumes or experience bank' if e.basis == 'grounded' else 'Real work, framed at its strongest; be ready to back it up' }}">{{ "Grounded" if e.basis == "grounded" else "Stretch" }}</span></span></label>
       {% if e.before %}<p class="tailor-before">{{ e.before }}</p>{% endif %}
       {% if e.kind != "remove" %}<textarea name="after-{{ i }}" rows="2" maxlength="400" class="tailor-line" aria-label="New line {{ loop.index }}">{{ e.after }}</textarea>{% endif %}
+      {% if e.estimated %}<p class="small tailor-est" title="Claude's estimate; change it if it's off, and be ready to explain it">Estimated: {{ e.estimated|join(" · ") }}</p>{% endif %}
       {% if e.why %}<p class="dim small">Why: {{ e.why }}</p>{% endif %}
       {% if e.built_on %}<p class="small">Built on: {{ e.built_on }}</p>{% endif %}
       {% if e.defend %}<p class="small tailor-defend">Be ready to defend: {{ e.defend }}</p>{% endif %}
@@ -86,6 +87,7 @@
       {% if g.then_write %}
       <label class="tailor-pick small"><input type="checkbox" name="gap-{{ loop.index0 }}" value="1"> I've done this: add the line</label>
       <textarea name="gap_line-{{ loop.index0 }}" rows="2" maxlength="400" class="tailor-line" aria-label="Line for {{ g.requirement }}">{{ g.then_write }}</textarea>
+      {% if g.estimated %}<p class="small tailor-est" title="Target figures for the build; use what you actually measure">Targets: {{ g.estimated|join(" · ") }}</p>{% endif %}
       {% endif %}
     </li>
     {% endfor %}

@@ -1957,8 +1957,9 @@ html.reading .ai-fab { display: none; }
 .tailor-pick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .tailor-pick h2 { margin: 0; }
 .tailor-pick input { width: 18px; height: 18px; flex: none; }
-.tailor-line { width: 100%; margin: 4px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; line-height: 1.4; resize: vertical; }
+.tailor-line { field-sizing: content; min-height: 3.2em; width: 100%; margin: 4px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; line-height: 1.4; resize: vertical; }
 .tailor-edit:has(input[type=checkbox]:not(:checked)) .tailor-line, .tailor-edit:has(input[type=checkbox]:not(:checked)) .tailor-before { opacity: 0.45; }
+.tailor-est { margin: 0 0 2px; color: #b45309; }
 .tailor-build { margin: 0 0 16px; flex-wrap: wrap; gap: 10px; }
 .resume-preview { overflow: hidden; border: 1px solid var(--card-line); border-radius: 10px; background: #fff; }
 .resume-preview iframe { display: block; width: 100%; height: 80vh; border: 0; background: #fff; }
