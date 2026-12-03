@@ -1693,6 +1693,7 @@ def _job_sync(settings, model: str):
     # LinkedIn's guest pages are read from the home IP, never the server.
     if settings.gmail_refresh_token:
         sources.append(_linkedin_alerts(settings))
+    sources.extend(_portal_sources(settings))
     return JobSync(
         settings.db,
         sources=[
@@ -1729,6 +1730,21 @@ def _apply_sync(settings, model: str, *, headless: bool | None = None):
         zone=zone,
         notify=_telegram_notifier(settings),
         feed_url=settings.feed_url,
+    )
+
+
+def _portal_sources(settings, *, headless: bool = True):
+    """Naukri and Instahyre (#236), read from the session `jobs login` saved:
+    only where that session exists (the Mac), never on the server."""
+    from .sources.job_portals import PROFILE_DIR, chrome, portal_sources
+
+    if not settings.job_portals or not PROFILE_DIR.is_dir():
+        return []
+    return portal_sources(
+        settings.db,
+        hours=settings.job_portal_hours,
+        reads=settings.job_portal_reads,
+        browser=chrome(headless=headless),
     )
 
 
@@ -2295,6 +2311,12 @@ def jobs_sources() -> None:
             "(daily-agent messages connect gmail).",
             markup=False,
         )
+    if not _portal_sources(settings):
+        console.print(
+            "Naukri / Instahyre: no saved session on this machine "
+            "(daily-agent jobs login).",
+            markup=False,
+        )
 
 
 @jobs_app.command("alerts")
@@ -2368,6 +2390,164 @@ def jobs_alerts(
         console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
     console.print(f"{run.summary()}.", markup=False, soft_wrap=True)
     console.print("Dry run: nothing was stored.")
+
+
+def _portal_names(site: str) -> tuple[str, ...]:
+    from .sources.job_portals import PORTALS
+
+    chosen = PORTALS if site == "all" else (site.strip().lower(),)
+    if any(name not in PORTALS for name in chosen):
+        console.print("--site is naukri, instahyre or all.", markup=False)
+        raise typer.Exit(2)
+    return chosen
+
+
+async def _enter_pressed() -> None:
+    """Returns once Enter is pressed here (never, without a terminal). A daemon
+    thread reads it, so a window closed first doesn't leave the command
+    waiting on the keyboard."""
+    import threading
+
+    loop = asyncio.get_running_loop()
+    done = loop.create_future()
+
+    def read() -> None:
+        try:
+            input()
+        except EOFError:
+            return  # no terminal: closing the window is the only way
+        loop.call_soon_threadsafe(lambda: done.done() or done.set_result(None))
+
+    threading.Thread(target=read, daemon=True).start()
+    await done
+
+
+def _check_portals(settings, names: tuple[str, ...], *, headless: bool = True) -> int:
+    """Check the chosen job sites now and store what they add; print how each
+    went. Returns how many sites failed."""
+    from .feed.job_postings import source_label
+
+    sync = _job_sync(settings, settings.ask_model)
+    sync.sources = [
+        s for s in _portal_sources(settings, headless=headless) if s.name in names
+    ]
+    report = asyncio.run(sync.find(force=True))
+    failed = {error.split(":", 1)[0] for error in report.errors}
+    for source in sync.sources:
+        label = source_label(source.name)
+        if source.name in failed:
+            continue
+        console.print(
+            f"{label}: {source.last_run.summary()}.", markup=False, soft_wrap=True
+        )
+    for error in report.errors:
+        console.print(f"  {error}", style="red", markup=False, soft_wrap=True)
+    console.print(
+        f"Added {report.queued} new job(s); Claude scores them on the next pass "
+        "(or run `daily-agent jobs run`).",
+        markup=False,
+    )
+    return len(failed)
+
+
+@jobs_app.command("login")
+def jobs_login(
+    site: str = typer.Option("all", help="naukri, instahyre or all."),
+    check: bool = typer.Option(
+        True, help="Check the sites for jobs once you're logged in."
+    ),
+) -> None:
+    """Log in to Naukri and Instahyre once, in the jobs browser on this Mac
+    (#236). Its session is what `jobs portals` and the Ask loop read jobs with;
+    run this again whenever a site signs you out."""
+    from .sources.job_portals import PROFILE_DIR, open_for_login
+
+    settings = get_settings()
+    names = _portal_names(site)
+    console.print(
+        "A Chrome window opens on the login page"
+        + ("s" if len(names) > 1 else "")
+        + ". Log in, then close the window (or press Enter here).",
+        markup=False,
+    )
+    asyncio.run(open_for_login(names, wait_for_enter=_enter_pressed))
+    console.print(f"Session saved in {PROFILE_DIR}.", markup=False)
+    if check and settings.job_portals:
+        console.print("Checking the sites for jobs…", markup=False)
+        if _check_portals(settings, names):
+            raise typer.Exit(1)
+
+
+@jobs_app.command("portals")
+def jobs_portals(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what would be added; store nothing."
+    ),
+    site: str = typer.Option("all", help="naukri, instahyre or all."),
+    reads: int = typer.Option(
+        None,
+        help="Read at most N full posts per site (default: 3 with --dry-run, "
+        "else job_portal_reads).",
+    ),
+    show: bool = typer.Option(False, "--show", help="Show the browser window."),
+) -> None:
+    """Naukri and Instahyre jobs from your logged-in session (#236): check them
+    now, or preview what they'd add with --dry-run."""
+    from .feed.job_postings import APPLY_KINDS, source_label
+    from .sources.job_portals import PortalStopped
+
+    settings = get_settings()
+    names = _portal_names(site)
+    sources = [
+        s for s in _portal_sources(settings, headless=not show) if s.name in names
+    ]
+    if not sources:
+        console.print(
+            "No saved Naukri / Instahyre session here (or DAILY_AGENT_JOB_PORTALS "
+            "is off): run `daily-agent jobs login` first.",
+            markup=False,
+        )
+        raise typer.Exit(1)
+    if not dry_run:
+        if reads is not None:
+            settings.job_portal_reads = max(0, reads)
+        if _check_portals(settings, names, headless=not show):
+            raise typer.Exit(1)
+        return
+    failed = 0
+    for source in sources:
+        source.reads = 3 if reads is None else max(0, reads)
+        label = source_label(source.name)
+        try:
+            found = asyncio.run(source.find(since=None))
+        except PortalStopped as exc:
+            console.print(f"{label}: {exc}", style="red", markup=False, soft_wrap=True)
+            failed += 1
+            continue
+        except Exception as exc:  # noqa: BLE001 - shown, nothing stored
+            console.print(f"{label}: couldn't check: {exc}", style="red", markup=False)
+            failed += 1
+            continue
+        console.print(
+            f"{label}: {source.last_run.summary()}. Would add {len(found)}:",
+            markup=False,
+            soft_wrap=True,
+        )
+        for new in found:
+            place = f" · {new.location}" if new.location else ""
+            how = APPLY_KINDS.get(new.apply_kind) or f"apply on {label}"
+            console.print(
+                f"  {new.company} — {new.title}{place}  [{how}]",
+                markup=False,
+                soft_wrap=True,
+            )
+            details = [new.url, f"{len(new.description):,} characters of description"]
+            if new.posted_at:
+                details.append(f"posted {new.posted_at:%Y-%m-%d}")
+            console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
+    console.print("Dry run: nothing was stored.")
+    if failed:
+        raise typer.Exit(1)
 
 
 @jobs_app.command("mail")

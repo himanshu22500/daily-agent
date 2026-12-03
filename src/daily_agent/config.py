@@ -139,6 +139,13 @@ class Settings(BaseSettings):
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
+    # Naukri and Instahyre (#236): the jobs they recommend, read on the Mac
+    # from the session saved by `daily-agent jobs login`, every this many
+    # hours, reading at most job_portal_reads full posts per site per check.
+    # Off without a saved session (the server never has one).
+    job_portals: bool = True
+    job_portal_hours: float = 3.0
+    job_portal_reads: int = 8
     # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
     # your resumes for each approved job and sends it as is, or plans and
     # builds a tailored one for you to review and finalise. Off: by hand on

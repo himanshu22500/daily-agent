@@ -24,6 +24,12 @@
   <span><strong>Find LinkedIn jobs from your email</strong><br><span class="dim small">Connect Gmail first: on the Mac, run <code>daily-agent messages connect gmail</code>. Then turn on LinkedIn job alerts (emailed daily) and the jobs show up here.</span></span>
 </div>
 {% endif %}
+{% for why in portal_stops %}
+<div class="panel job-nudge portal-stop" role="status">
+  <span class="spark" aria-hidden="true">✦</span>
+  <span>{{ why }}</span>
+</div>
+{% endfor %}
 <nav class="tabs job-tabs" aria-label="Jobs">
   {% for name, (label, n) in tabs.items() %}
   <a class="tab{% if name == tab %} on{% endif %}" href="/jobs?tab={{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="count">{{ n }}</span>{% endif %}</a>
