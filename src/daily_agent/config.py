@@ -139,6 +139,11 @@ class Settings(BaseSettings):
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
+    # Resume tailoring (#216): Claude writes a plan to fit the job's resume to
+    # its JD for each new match at or above job_min_score, this many per Ask
+    # pass, best score first. Off: only when asked on the job.
+    auto_tailor: bool = True
+    tailor_per_run: int = 2
     # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
     # off (also false), dry_run (fill the form and screenshot it, never
     # submit) or submit. At most auto_apply_per_day are submitted per local

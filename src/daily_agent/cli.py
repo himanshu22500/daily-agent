@@ -1562,6 +1562,26 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         jobs=_job_sync(settings, chosen),
         apply=_apply_sync(settings, chosen),
         job_mail=_job_mail_sync(settings, chosen),
+        tailor=_tailor_sync(settings, chosen),
+    )
+
+
+def _tailor_sync(settings, model: str):
+    """Resume tailoring plans per job (#216), made in the Ask loop on the Mac."""
+    from datetime import datetime as _dt
+
+    from .agents.resume_tailor import tailor_resume
+    from .feed.prep_progress import local_zone
+    from .feed.resume_tailoring import TailorSync
+
+    zone = local_zone(settings.timezone)
+    return TailorSync(
+        settings.db,
+        lambda request: tailor_resume(model, request),
+        today=lambda: _dt.now(zone).date(),
+        min_score=settings.job_min_score,
+        per_run=settings.tailor_per_run,
+        auto=settings.auto_tailor,
     )
 
 

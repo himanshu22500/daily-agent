@@ -40,6 +40,7 @@ from ..agents.company_researcher import SECTIONS as RESEARCH_SECTIONS
 from ..feed.company_research import ResearchStore
 from ..feed.contact_import import add_people
 from ..feed.resume import ResumeError, Resumes
+from ..feed.resume_tailoring import TailorStore
 from ..feed.messages import (
     CHANNELS,
     FIND_OUTREACH,
@@ -104,7 +105,7 @@ from ..feed.prep_tracks import DESIGN, DSA, RESUME, TRACKS, slug
 from ..feed.prep_view import reveal_label, steps_of, tag_label
 from ..feed.questions import QuestionError, QuestionStore, QuestionSync
 from ..feed.ratings import DOWN, UP, Ratings
-from ..feed.story_queue import sync_forever
+from ..feed.story_queue import now_utc, sync_forever
 from ..feed.videos import VideoStore, VideoSync
 from ..feed.web_feed import FOR_YOU, INTERVIEW, PREP_TYPES, VIEWS, WebFeed
 from ..sources.instagram import InstagramAuthError, InstagramError, is_instagram_link
@@ -364,6 +365,7 @@ def create_app(
     mail = MessageStore(db_path)
     chat_jobs = JobQueue(db_path)
     resumes = Resumes(db_path)
+    tailoring = TailorStore(db_path)
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
@@ -1336,6 +1338,8 @@ def create_app(
                 "packets": applications.latest_for(p.id for p in listed),
                 # The resume Claude picked per job (#215), by id.
                 "resumes_by_id": {r.id: r for r in resumes.all()},
+                # Resume tailoring plans (#216).
+                "tailored": tailoring.for_postings(p.id for p in listed),
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
@@ -1456,6 +1460,41 @@ def create_app(
         except KeyError:
             return PlainTextResponse("No such board.", status_code=404)
         return RedirectResponse("/jobs?boards=1#boards", status_code=303)
+
+    # --- resume tailoring (#216) ------------------------------------------ #
+    async def job_tailor(request: Request) -> Response:
+        """A job's resume tailoring plan (GET), or ask for one (POST, with an
+        optional ``resume`` id to tailor instead of the job's pick)."""
+        posting = postings.get(request.path_params["id"])
+        if posting is None:
+            return PlainTextResponse("No such job.", status_code=404)
+        if request.method == "POST":
+            if not _same_origin(request):
+                return PlainTextResponse("Cross-site request refused.", status_code=403)
+            form = await _form(request)
+            chosen = str(form.get("resume") or "")
+            if chosen and resumes.get(chosen) is None:
+                return PlainTextResponse("No such resume.", status_code=404)
+            await run_in_threadpool(
+                lambda: tailoring.request(posting.id, resume_id=chosen, now=now_utc())
+            )
+            ask_wake.set()  # the Mac makes it on its next pass
+            return RedirectResponse(f"/jobs/{posting.id}/tailor", status_code=303)
+        found = tailoring.get(posting.id)
+        everyone = resumes.all()
+        planned = resumes.get(found.plan_resume_id) if found and found.plan else None
+        return _jobs_page(
+            request,
+            "job_tailor.html",
+            {
+                "p": posting,
+                "t": found,
+                "planned": planned,
+                "picked": resumes.for_job(posting.resume_id),
+                "resumes": everyone,
+                "bank_empty": not resumes.bank(),
+            },
+        )
 
     # --- applications the Mac prepares and sends (#197) -------------------- #
     def _apply_page(request, posting, *, error="", typed=None, status=200):
@@ -2175,6 +2214,7 @@ def create_app(
             Route("/jobs/boards/{id}", jobs_board, methods=["POST"]),
             Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
+            Route("/jobs/{id}/tailor", job_tailor, methods=["GET", "POST"]),
             Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),

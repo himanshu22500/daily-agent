@@ -104,6 +104,21 @@
     {% if cv and p.state in ("scored", "approved", "failed") %}
     <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% endif %}
+    {% set t = tailored.get(p.id) %}
+    {% if resumes_by_id and p.state in ("scored", "approved", "failed") %}
+    <div class="job-tailor small">
+      {% if t and t.plan %}
+      <a href="/jobs/{{ p.id }}/tailor"><span class="spark" aria-hidden="true">✦</span> Resume plan: {{ t.plan.edits|length }} edit{{ "" if t.plan.edits|length == 1 else "s" }}{% if t.plan.stretches %} · {{ t.plan.stretches|length }} stretch{{ "" if t.plan.stretches|length == 1 else "es" }}{% endif %}{% if t.plan.gaps %} · {{ t.plan.gaps|length }} gap{{ "" if t.plan.gaps|length == 1 else "s" }}{% endif %}{% if t.plan.keywords_missing %} · {{ t.plan.keywords_missing|length }} missing keyword{{ "" if t.plan.keywords_missing|length == 1 else "s" }}{% endif %} →</a>
+      {% elif t and t.waiting %}
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is tailoring your resume to this job.</span>
+      {% else %}
+      <form method="post" action="/jobs/{{ p.id }}/tailor" class="inline-form-left">
+        {% if t and t.state == "failed" %}<span class="form-error">Tailoring failed ({{ t.error }}).</span> {% endif %}
+        <button type="submit" class="act">✦ Tailor resume to this JD</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if p.state == "new" %}
     {% if p.unscorable %}<p class="form-error small">Couldn't score it: {{ p.score_error }}</p>
     {% elif p.score_error %}<p class="dim small">Scoring failed ({{ p.score_error }}); it'll be tried again.</p>

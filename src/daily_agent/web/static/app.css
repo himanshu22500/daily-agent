@@ -1934,6 +1934,25 @@ html.reading .ai-fab { display: none; }
 .resume-name { min-width: 0; flex: 1 1 160px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 .job-resume { margin: 6px 0 2px; }
 .job-resume a { color: var(--new); font-weight: 600; text-decoration: none; }
+/* Resume tailoring (#216) */
+.job-tailor { margin: 4px 0 2px; }
+.job-tailor a { color: var(--new); font-weight: 600; text-decoration: none; }
+.inline-form-left { display: inline; margin: 0; }
+.tailor-ask { flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.tailor-ask select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kw { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--code); font-size: 0.8rem; }
+.kw.is-have { color: var(--muted); }
+.kw.is-missing { outline: 1px dashed var(--new); color: var(--new); }
+.basis { padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+.basis.is-grounded { background: var(--code); color: var(--muted); }
+.basis.is-stretch { background: #f59e0b22; color: #b45309; }
+.tailor-edits, .tailor-gaps, .tailor-order { margin: 0; padding-left: 20px; }
+.tailor-edit, .tailor-gaps li { margin: 0 0 16px; }
+.tailor-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 4px; }
+.tailor-before { margin: 2px 0; color: var(--muted); text-decoration: line-through; }
+.tailor-after { margin: 2px 0; font-weight: 600; }
+.tailor-defend { color: #b45309; }
 
 /* Company research (#187) */
 .research-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
