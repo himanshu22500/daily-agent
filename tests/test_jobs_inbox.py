@@ -658,9 +658,14 @@ def test_gmail_search_pages_and_keeps_the_html():
 
 
 # --- the pages --------------------------------------------------------------------- #
+async def no_fetch(url: str):
+    """A job link that can't be read (no network in tests)."""
+    return None
+
+
 @pytest.fixture
 def client(db) -> TestClient:
-    return TestClient(create_app(db), follow_redirects=False)
+    return TestClient(create_app(db, job_fetcher=no_fetch), follow_redirects=False)
 
 
 def test_the_jobs_page_nudges_adds_and_acts(db, client):
@@ -680,10 +685,10 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
     )
     assert res.status_code == 303
     store = JobPostings(db)
-    (posting,) = store.by_state(NEW)
-    assert res.headers["location"] == f"/jobs?tab=matches#job-{posting.id}"
+    # A pasted job is approved straight away (#242): its resume comes next.
+    (posting,) = store.by_state(APPROVED)
+    assert res.headers["location"] == f"/jobs?tab=resume#job-{posting.id}"
     assert posting.source == "manual" and posting.apply_kind == ATS
-    assert "Claude scores it on your Mac" in client.get("/jobs").text
     # The same job again (spelled differently) goes to the one already there.
     again = client.post(
         "/jobs",
@@ -694,9 +699,14 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
             "location": "Bengaluru",
         },
     )
-    assert again.headers["location"] == f"/jobs?tab=matches#job-{posting.id}"
-    assert len(store.by_state(NEW)) == 1
+    assert again.headers["location"] == f"/jobs?tab=resume#job-{posting.id}"
+    assert len(store.by_state(APPROVED)) == 1 and not store.by_state(NEW)
 
+    # A job a source found waits for Claude's score in Matches.
+    posting = store.add(
+        job(9, url="https://jobs.lever.co/acme/9", title="Platform Engineer")
+    )
+    assert "Claude scores it on your Mac" in client.get("/jobs").text
     store.score(
         posting.id,
         82,
@@ -707,7 +717,7 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
     )
     page = client.get("/jobs").text
     assert "Good fit" in page and "Node.js fits" in page and "Go is new" in page
-    assert ">82<" in page and 'href="https://jobs.lever.co/acme/1"' in page
+    assert ">82<" in page and 'href="https://jobs.lever.co/acme/9"' in page
 
     res = client.post(
         f"/jobs/{posting.id}", data={"do": "approve", "next": "/jobs?tab=matches"}
@@ -735,8 +745,10 @@ def test_bad_job_posts_are_refused(db, client):
     res = client.post(
         "/jobs", data={"url": "https://x.com/1", "title": "", "company": "A"}
     )
-    assert res.status_code == 400 and "The job title is required." in res.text
+    assert res.status_code == 400 and "Type its title and company" in res.text
     assert 'value="https://x.com/1"' in res.text  # what was typed is kept
+    res = client.post("/jobs", data={"url": "not a link", "title": "T"})
+    assert res.status_code == 400 and "isn&#39;t a web link" in res.text
     posting = JobPostings(db).add(job(1))
     JobPostings(db).mark_applied(posting.id, JobSearch(db), today=TODAY)
     res = client.post(f"/jobs/{posting.id}", data={"do": "skip"})

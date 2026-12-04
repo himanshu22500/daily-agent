@@ -44,12 +44,13 @@
   <summary><span class="add-plus" aria-hidden="true">+</span> Add a job</summary>
   <form method="post" action="/jobs" class="job-form">
     <div class="fields">
-      <label class="field field-wide"><span>Link</span><input name="url" value="{{ form.get('url', '') }}" required maxlength="2000" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://…"></label>
-      <label class="field"><span>Job title</span><input name="title" value="{{ form.get('title', '') }}" required maxlength="200" placeholder="SDE-2, Backend"></label>
-      <label class="field"><span>Company</span><input name="company" value="{{ form.get('company', '') }}" required maxlength="200" autocomplete="off"></label>
-      <label class="field"><span>Location (optional)</span><input name="location" value="{{ form.get('location', '') }}" maxlength="200" placeholder="Bengaluru (Hybrid)"></label>
-      <label class="field field-wide"><span>Description (optional; Claude scores better with it)</span><textarea name="description" rows="5" maxlength="50000" placeholder="Paste the job post">{{ form.get('description', '') }}</textarea></label>
+      <label class="field field-wide"><span>Link</span><input name="url" value="{{ form.get('url', '') }}" required maxlength="2000" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="Paste the job's link: Workday, Greenhouse, Lever, a careers page…"></label>
+      <label class="field"><span>Job title (optional)</span><input name="title" value="{{ form.get('title', '') }}" maxlength="200" placeholder="Read from the link"></label>
+      <label class="field"><span>Company (optional)</span><input name="company" value="{{ form.get('company', '') }}" maxlength="200" autocomplete="off" placeholder="Read from the link"></label>
+      <label class="field"><span>Location (optional)</span><input name="location" value="{{ form.get('location', '') }}" maxlength="200" placeholder="Read from the link"></label>
+      <label class="field field-wide"><span>Description (optional)</span><textarea name="description" rows="5" maxlength="50000" placeholder="Read from the link; paste the job post if it can't be">{{ form.get('description', '') }}</textarea></label>
     </div>
+    <p class="dim small">Just the link is enough: the job's title, company, location and description are read from it, and anything you type wins. It goes straight to Resume, where your Mac picks and tailors the resume for it.</p>
     <div class="form-bar"><button type="submit" class="btn-primary">Add job</button></div>
   </form>
 </details>
