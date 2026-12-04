@@ -1,7 +1,8 @@
-"""Instahyre jobs applied to on Instahyre by the Mac (#238): one job's attempt
-(button, status checks, outcomes, stops, dry run), the Ask-loop step (which
-jobs, the daily limit, how each outcome moves the job, sign-outs, errors),
-resume work skipping them, /jobs hiding them until applied, and the wiring.
+"""Jobs applied to on their site by the Mac (#238, #240), shown with Instahyre:
+one job's attempt (button, status checks, outcomes, stops, dry run), the
+Ask-loop step (which jobs, the daily limit, how each outcome moves the job,
+sign-outs, errors), resume work skipping them, /jobs hiding them until
+applied, and the wiring. Naukri's own attempt is in test_naukri_apply.py.
 Offline: a fake browser shaped like Instahyre's page and answers (seen on
 2026-12-04); tmp_path SQLite (or Postgres in CI)."""
 
@@ -31,7 +32,7 @@ from daily_agent.feed.job_postings import (
 )
 from daily_agent.feed.job_search import JobSearch
 from daily_agent.sources import job_portals
-from daily_agent.sources.instahyre_apply import InstahyreApply
+from daily_agent.sources.portal_apply import InstahyreApply
 from daily_agent.sources.job_portals import (
     ALREADY,
     APPLIED,
@@ -190,11 +191,10 @@ def test_not_an_instahyre_link_is_never_opened():
 # --- the Ask-loop step ---------------------------------------------------------- #
 def add(db, job_id, *, source=INSTAHYRE, score=80, state=SCORED, company="Acme"):
     store = JobPostings(db)
-    url = (
-        ih_url(job_id)
-        if source == INSTAHYRE
-        else f"https://www.naukri.com/job-listings-x-{job_id}"
-    )
+    url = {
+        INSTAHYRE: ih_url(job_id),
+        "naukri": f"https://www.naukri.com/job-listings-x-{job_id}",
+    }.get(source, f"https://www.linkedin.com/jobs/view/{job_id}")
     posting = store.add(
         NewPosting(
             source=source,
@@ -365,7 +365,7 @@ def test_resume_prep_and_tailoring_leave_instahyre_jobs_alone(db):
     from daily_agent.feed.resume_tailoring import TailorStore
 
     ih = add(db, 1, score=90, state=APPROVED)
-    other = add(db, 2, source="naukri", score=90, state=APPROVED)
+    other = add(db, 2, source="linkedin", score=90, state=APPROVED)
 
     async def never(_request):
         raise AssertionError("not called")
@@ -380,13 +380,13 @@ def test_resume_prep_and_tailoring_leave_instahyre_jobs_alone(db):
 # --- /jobs ------------------------------------------------------------------------- #
 def test_jobs_page_hides_instahyre_jobs_until_applied(db):
     waiting = add(db, 1, score=90, company="Hidden")
-    add(db, 2, source="naukri", score=90, company="Shown")
+    add(db, 2, source="linkedin", score=90, company="Shown")
     failed = add(db, 3, score=88, company="Handed")
     JobPostings(db).mark_failed(failed.id, "Instahyre showed no Apply now button")
     client = TestClient(create_app(db), follow_redirects=False)
     page = client.get("/jobs").text
     assert "Shown 2" in page and "Hidden 1" not in page
-    assert "1 Instahyre job the Mac will apply to on Instahyre" in page
+    assert "1 Instahyre job the Mac will apply to on the site itself" in page
     assert 'Matches <span class="count">1</span>' in page
     ready = client.get("/jobs?tab=ready").text
     assert "Handed 3" in ready and "Instahyre showed no Apply now button" in ready

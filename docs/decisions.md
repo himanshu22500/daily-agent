@@ -1,5 +1,61 @@
 # Decisions
 
+## 2026-12-04 — Naukri jobs too: the Mac applies on Naukri, unless the job goes to the company's site (#240)
+
+Naukri's own **Apply** also sends the resume on the reader's Naukri profile,
+so, at the reader's request, Naukri jobs get the Instahyre treatment (#238).
+The exception: a job whose button is "Apply on company site" (an
+`applyRedirectUrl`). There a tailored resume can be sent, so it goes through
+Matches → Resume → Ready to apply like any other job.
+
+- **Which jobs** are per job, not per source: `Posting.applies_on_site` is a
+  job from Instahyre or Naukri with no apply link. A Naukri job read only from
+  the list looks like an on-Naukri one until the Mac opens it. If it then
+  turns out to go to the company's site, its link is saved and it shows in the
+  catalogue (same state).
+- **How.** The job's page is opened in the jobs browser (#236) and its
+  details read (`/jobapi/v4/job/<id>`).
+  - `applyDate` → already applied; `?expJD=true` → closed; an apply link →
+    the company's site.
+  - Otherwise the Mac clicks **Apply** (`#apply-button`), which sends `POST
+    …/apply-workflow/v1/apply`. Afterwards the job's page must show
+    `applyDate`.
+- **Naukri's questions.** Often the apply answer carries the recruiter's
+  questions (`questionnaire`) and opens a chat; Naukri only applies after
+  they're answered.
+  - Question types seen: Text Box, List Menu / Radio Button (one choice),
+    Check Box (several).
+  - Claude answers all of them first, with the #197 form writer
+    (`application_writer`), from the job profile, its answers bank and the
+    resume.
+  - If a **required** question needs the reader (or is a type the Mac can't
+    answer), nothing is typed. The job is handed back ("Couldn't apply:
+    Naukri asks “…”"), with **Try again** once they've added the answer to
+    the answers bank.
+  - Otherwise each question the chat asks is answered like the reader would:
+    typed into its text box, or its choice's label ticked, then Save (`…/botapi/v5/respond`).
+    Questions Naukri already has answers for are skipped by the chat itself;
+    optional ones Claude can't answer get "Skip this question". After the
+    last answer the chat itself sends the application.
+  - The page's own scripts make every request: Naukri's calls carry a
+    session token the page builds, so the Mac doesn't call them directly.
+- **Seen live while building it.**
+  - Optshift's chat was answered by hand-driven probes while working out
+    the flow: two optional questions; Naukri had a third prefilled. The new
+    code then found Optshift applied.
+  - The new code applied to DNEG and Nusummit. Whether Naukri asked them
+    questions wasn't logged then; applied jobs now say how many were
+    answered.
+  - The new code handed Cognizant back: Claude wouldn't guess its required
+    "years as Full Stack Developer".
+- **Limits.** As Instahyre's, per site: 3 a pass, 10 a local day
+  (`DAILY_AGENT_NAUKRI_APPLY_PER_DAY`; Naukri's own quota is 50).
+  `DAILY_AGENT_NAUKRI_APPLY=false` turns it off. Naukri follows the company
+  when applying (its default), as it does for the reader.
+- `sources/instahyre_apply.py` became `sources/portal_apply.py`
+  (`PortalApply`, with `InstahyreApply` and `NaukriApply`). `daily-agent jobs
+  naukri-apply [--dry-run]` runs one pass.
+
 ## 2026-12-04 — The Mac applies to Instahyre jobs on Instahyre; they skip the catalogue (#238)
 
 Instahyre sends the resume on the reader's Instahyre profile, so a job's

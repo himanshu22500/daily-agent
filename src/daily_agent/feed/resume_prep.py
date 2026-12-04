@@ -48,7 +48,7 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_choice import Choice, ChoiceRequest
 from ..db import create_tables, make_engine, session_scope
-from .job_postings import APPROVED, SITE_APPLIED, JobPostings, PostingError
+from .job_postings import APPROVED, JobPostings, PostingError
 from .resume import Resumes
 from .resume_drafts import (
     SAVE,
@@ -255,7 +255,7 @@ class ResumePrep:
         approved = [
             p
             for p in self.postings.by_state(APPROVED, best_first=True)
-            if p.source not in SITE_APPLIED  # the site sends its own resume (#238)
+            if not p.applies_on_site  # the site sends its own resume (#238, #240)
         ]
         rows = {p.id: self.store._raw(p.id) for p in approved}
         for posting in approved:
