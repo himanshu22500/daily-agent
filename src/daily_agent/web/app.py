@@ -97,6 +97,7 @@ from ..feed.job_postings import (
     PostingError,
     manual_posting,
 )
+from ..feed.job_fetch import JobFetcher, fetch_job
 from ..feed.job_profile import JobProfile, ProfileError, answer_pairs
 from ..feed.job_applications import (
     REVIEW as APPLY_REVIEW,
@@ -330,6 +331,7 @@ def create_app(
     home: str = FOR_YOU,
     follow_up_after_days: int = 4,
     stale_application_days: int = STALE_DAYS,
+    job_fetcher: JobFetcher | None = fetch_job,
 ) -> Starlette:
     """Build the feed app.
 
@@ -359,6 +361,9 @@ def create_app(
     An application in Applied with nothing logged for
     ``stale_application_days`` is silent (#193): marked on the board and
     listed on Today.
+
+    ``job_fetcher`` reads a job pasted on ``/jobs`` from its link (#242;
+    ``feed/job_fetch.fetch_job``); ``None`` turns the fetch off.
     """
     home = _VIEW_ALIASES.get(home, home)
     if home not in VIEWS:
@@ -1419,13 +1424,33 @@ def create_app(
             return PlainTextResponse("Cross-site request refused.", status_code=403)
         form = await _form(request, MAX_POSTING_FORM)
         try:
+            manual_posting(form)  # the link is usable before it's fetched
+            # Only the link is needed (#242): what the page says fills the
+            # rest, and what the reader typed wins.
+            typed = {k: str(v).strip() for k, v in form.items() if str(v).strip()}
+            if job_fetcher is not None and not all(
+                typed.get(k) for k in ("title", "company", "description")
+            ):
+                fetched = await job_fetcher(manual_posting(form).url)
+                if fetched is not None:
+                    form = {**form, **fetched.as_form(), **typed}
+            if not (form.get("title") and form.get("company")):
+                raise PostingError(
+                    "Couldn't read this job from its link. Type its title and "
+                    "company (and paste the job description, so Claude can "
+                    "tailor your resume to it)."
+                )
             new = manual_posting(form)
             added = await run_in_threadpool(postings.add, new)
             found = added or await run_in_threadpool(postings.duplicate_of, new)
+            if added is not None:
+                # Pasted means wanted: approved straight away, so the Mac's
+                # resume prep picks and tailors its resume.
+                found = await run_in_threadpool(postings.approve, added.id)
         except PostingError as exc:
             return _jobs_inbox(request, error=str(exc), form=form, status=400)
         if added is not None:
-            ask_wake.set()  # the Mac scores it on its next pass
+            ask_wake.set()  # the Mac starts on its resume on its next pass
         if found is None:  # added and deleted meanwhile; nothing to show
             return RedirectResponse("/jobs", status_code=303)
         return RedirectResponse(

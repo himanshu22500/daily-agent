@@ -1,5 +1,18 @@
 # Decisions
 
+## 2026-12-04 — A pasted job link is read by the server and approved (#242)
+
+"+ Add a job" on /jobs needs only the link. The server (in the request, async
+httpx, 15 s timeout, browser User-Agent) reads the job: Workday's public CXS
+JSON (`/wday/cxs/<tenant>/<site>/job/...`), Greenhouse / Lever / Ashby APIs,
+a page's JobPosting JSON-LD, else the page's title and visible text when that
+is a sensible size (`feed/job_fetch.py`). Typed values win over read ones. A
+Workday `hiringOrganization` that is an internal legal-entity code is ignored
+for the tenant's name. Pasted means wanted: the job is approved at once (no
+score gate) so the Mac's resume prep starts on it; a duplicate is left as it
+is. The fetch refuses loopback, private and link-local addresses, redirects
+included, since the server fetches a URL the reader typed.
+
 ## 2026-12-04 — Naukri jobs too: the Mac applies on Naukri, unless the job goes to the company's site (#240)
 
 Naukri's own **Apply** also sends the resume on the reader's Naukri profile,
