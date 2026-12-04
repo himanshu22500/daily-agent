@@ -175,6 +175,38 @@
     </div>
     {% elif p.state == "failed" and p.skip_reason %}<p class="form-error small job-why">{{ p.skip_reason }}</p>
     {% endif %}
+    {% set cr = chrome.get(p.id) %}
+    {% if cr and (cr.open or (cr.state in ("failed", "stopped") and p.state in ("ready", "failed"))) %}
+    <div class="apply-status chrome-run is-{{ cr.state }}" id="chrome-{{ p.id }}">
+      {% if cr.state == "queued" %}
+      <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is opening it in your Chrome.</p>
+      {% elif cr.state in ("running", "resume", "submit") %}
+      <p class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "submitting" if cr.state == "submit" else "applying" }} in your Chrome on the Mac. Watch the window; it pings you if it's stuck.</p>
+      {% elif cr.state == "needs_you" %}
+      <p><strong>Stuck, needs you:</strong> {{ cr.message }}</p>
+      <p class="dim small">Do it in the Chrome window on your Mac, then Continue.</p>
+      {% elif cr.state == "confirm" %}
+      <p><strong>Filled in, ready to submit.</strong> {{ cr.message }}</p>
+      <p class="dim small">Check the form in the Chrome window, then Submit it.</p>
+      {% elif cr.state == "failed" %}
+      <p class="form-error small">Couldn't apply in Chrome: {{ cr.message }}</p>
+      {% elif cr.state == "stopped" %}
+      <p class="dim small">Applying in Chrome stopped. {{ cr.message }}</p>
+      {% endif %}
+      {% if cr.state in ("needs_you", "confirm") %}
+      <form method="post" action="/jobs/{{ p.id }}" class="chrome-form">
+        <label class="field field-wide"><span>Note for Claude (optional)</span><input name="note" maxlength="2000" placeholder="{{ 'Done, I signed in' if cr.state == 'needs_you' else 'Change the notice period to 30 days first' }}"></label>
+        <div class="form-bar">
+          {% if cr.state == "needs_you" %}<button type="submit" name="do" value="chrome_continue" class="act act-go">Continue</button>{% endif %}
+          <button type="submit" name="do" value="chrome_submit" class="act{% if cr.state == 'confirm' %} act-go{% endif %}">Submit it</button>
+          <button type="submit" name="do" value="chrome_stop" class="act act-quiet">Stop</button>
+        </div>
+      </form>
+      {% elif cr.state in ("queued", "resume", "submit") %}
+      <form method="post" action="/jobs/{{ p.id }}"><button type="submit" name="do" value="chrome_stop" class="act act-quiet">Stop</button></form>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if p.state == "applied" %}
     <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if app and app.state == "applied" %} by your Mac · <a href="/jobs/{{ p.id }}/apply">What was sent</a>{% endif %}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
     {% endif %}
@@ -212,6 +244,9 @@
       <button type="submit" name="do" value="ready" class="act" title="Your Mac applies on {{ p.source_label }} again">Try again</button>
       <button type="submit" name="do" value="applied" class="act">I applied</button>
       {% else %}
+      {% if not (cr and cr.open) %}
+      <button type="submit" name="do" value="chrome" class="act act-go" title="Claude fills it in your own Chrome on the Mac; you watch, and step in when it's stuck">{{ "Try again in my Chrome" if cr else "Apply in my Chrome" }}</button>
+      {% endif %}
       <button type="submit" name="do" value="applied" class="act">I applied</button>
       <button type="submit" name="do" value="reopen" class="act act-quiet">Change the resume</button>
       {% endif %}

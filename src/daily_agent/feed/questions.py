@@ -359,6 +359,7 @@ class QuestionSync:
         drafts=None,
         resume_prep=None,
         portal_apply=None,
+        chrome_apply=None,
     ) -> None:
         self.store = QuestionStore(db_path)
         self.feed = WebFeed(db_path)
@@ -385,6 +386,8 @@ class QuestionSync:
         elif not isinstance(portal_apply, (list, tuple)):
             portal_apply = [portal_apply]
         self.portal_apply = list(portal_apply)
+        # Apply in the reader's own Chrome (#243): runs in the background.
+        self.chrome_apply = chrome_apply
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -441,6 +444,9 @@ class QuestionSync:
             report.written += applied.written
             report.failed += applied.failed
             report.errors.extend(applied.errors)
+        if self.chrome_apply is not None:
+            started = await self.chrome_apply.run_once()
+            report.failed += started.failed
         for site in self.portal_apply:
             sent = await site.run_once()
             report.written += sent.written

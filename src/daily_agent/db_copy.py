@@ -26,6 +26,7 @@ from .db import make_engine
 STORE_MODULES = (
     "assistant",
     "channel_registry",
+    "chrome_apply",
     "code_practice",
     "company_research",
     "covers",
