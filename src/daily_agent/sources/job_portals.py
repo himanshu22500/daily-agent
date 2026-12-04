@@ -23,7 +23,9 @@ first ``reads`` new ones (newest first on Naukri) have their full post read,
 a few seconds apart. The rest wait for the next check. A post that can't be
 read keeps the list's summary.
 
-**It only reads.** It never applies, saves, follows or messages anything.
+**The sources only read.** They never apply, save, follow or message
+anything. Applying is ``portal_apply.py``'s (#238, #240), with the helpers
+at the end of this module and in ``naukri_apply.py``.
 
 **It stops at once** when a site signs the reader out (its login page, a 401)
 or refuses the check (Akamai's "Access Denied", Cloudflare's "Just a moment",
@@ -85,6 +87,9 @@ LOAD_TIMEOUT_MS = 45_000
 CAPTURE_WAIT_MS = 20_000
 CLICK_TIMEOUT_MS = 5_000
 APPEAR_WAIT_MS = 15_000
+SETTLE_MS = 1_500  # after a click: until the page sent nothing new this long
+MAX_SETTLE_MS = 15_000
+TYPE_DELAY_MS = 30  # between keys, typing into a page
 
 # --- Naukri --------------------------------------------------------------------- #
 NAUKRI_BASE = "https://www.naukri.com/"
@@ -204,10 +209,23 @@ class Browser(Protocol):
         """Whether a visible ``selector`` shows up on the page (soon)."""
         ...
 
-    async def click(self, selector: str, *, capture: str = "") -> list[Fetched] | None:
+    async def click(
+        self,
+        selector: str,
+        *,
+        capture: str = "",
+        wait_ms: int = CAPTURE_WAIT_MS,
+        settle_ms: int = SETTLE_MS,
+    ) -> list[Fetched] | None:
         """Click the first visible ``selector`` and return the answers to the
         requests matching ``capture`` that it caused (``None``: no such
-        element showed up on the page)."""
+        element showed up on the page). It waits up to ``wait_ms`` for the
+        first, then until none came for ``settle_ms``."""
+        ...
+
+    async def fill(self, selector: str, text: str) -> bool:
+        """Type ``text`` into the first visible ``selector`` (a text box),
+        replacing what's there, key by key; ``False`` if it didn't show up."""
         ...
 
 
@@ -352,17 +370,26 @@ class ChromeBrowser:
     async def has(self, selector: str) -> bool:
         return await self._shown(selector) is not None
 
-    async def click(self, selector: str, *, capture: str = "") -> list[Fetched] | None:
+    async def click(
+        self,
+        selector: str,
+        *,
+        capture: str = "",
+        wait_ms: int = CAPTURE_WAIT_MS,
+        settle_ms: int = SETTLE_MS,
+    ) -> list[Fetched] | None:
         page = self._page
         target = await self._shown(selector)
         if target is None:
             return None
         wanted = re.compile(capture) if capture else None
-        kept: list = []
+        # Each answer is read as it comes: the page may move on right after
+        # (Naukri opens its confirmation page), and its body with it.
+        kept: list[asyncio.Future] = []
 
         def keep(response) -> None:
             if wanted is not None and wanted.search(response.url):
-                kept.append(response)
+                kept.append(asyncio.ensure_future(_fetched(response)))
 
         page.on("response", keep)
         try:
@@ -377,20 +404,37 @@ class ChromeBrowser:
             except Exception:  # noqa: BLE001 - something lies over it: click it directly
                 await target.dispatch_event("click")
             waited = 0
-            while wanted is not None and not kept and waited < CAPTURE_WAIT_MS:
-                await page.wait_for_timeout(500)
-                waited += 500
-            await page.wait_for_timeout(1500)  # the page settles
+            while wanted is not None and not kept and waited < wait_ms:
+                await page.wait_for_timeout(250)
+                waited += 250
+            # The page settles: until it sent nothing new for settle_ms.
+            seen, quiet, waited = len(kept), 0, 0
+            while quiet < settle_ms and waited < MAX_SETTLE_MS:
+                await page.wait_for_timeout(250)
+                waited += 250
+                quiet = 0 if len(kept) != seen else quiet + 250
+                seen = len(kept)
         finally:
             page.remove_listener("response", keep)
-        answers: list[Fetched] = []
-        for response in kept:
-            try:
-                body = await response.json()
-            except Exception:  # noqa: BLE001 - not JSON: the status still counts
-                body = None
-            answers.append(Fetched(status=response.status, body=body))
-        return answers
+        return [await answer for answer in kept]
+
+    async def fill(self, selector: str, text: str) -> bool:
+        target = await self._shown(selector)
+        if target is None:
+            return False
+        await target.click(timeout=CLICK_TIMEOUT_MS)
+        await target.press("ControlOrMeta+a")
+        await target.press("Backspace")
+        await target.press_sequentially(text, delay=TYPE_DELAY_MS)
+        return True
+
+
+async def _fetched(response) -> Fetched:
+    try:
+        body = await response.json()
+    except Exception:  # noqa: BLE001 - not JSON (or gone): the status still counts
+        body = None
+    return Fetched(status=response.status, body=body)
 
 
 def chrome(*, headless: bool = True, profile_dir: Path | None = None) -> BrowserFactory:
@@ -552,6 +596,17 @@ def _apply_kind(apply_url: str) -> str:
     return EXTERNAL if kind == UNKNOWN else kind
 
 
+def naukri_apply_url(job: dict) -> str:
+    """Where a Naukri job (``/jobapi/v4/job/<id>``'s ``jobDetails``) sends
+    applicants: the company's site ("Apply on company site"), or "" when it's
+    applied to on Naukri itself."""
+    for key in ("applyRedirectUrl", "companyApplyUrl", "applyUrl"):
+        link = _text(job.get(key), 2000)
+        if link.startswith(("https://", "http://")):
+            return link
+    return ""
+
+
 def naukri_full(listed: NewPosting, body: object) -> NewPosting:
     """``listed`` with its job page's details (``/jobapi/v4/job/<id>``); as it
     was when the answer has no description."""
@@ -568,12 +623,7 @@ def naukri_full(listed: NewPosting, body: object) -> NewPosting:
     company = (
         job.get("companyDetail") if isinstance(job.get("companyDetail"), dict) else {}
     )
-    apply_url = ""
-    for key in ("applyRedirectUrl", "companyApplyUrl", "applyUrl"):
-        link = _text(job.get(key), 2000)
-        if link.startswith(("https://", "http://")):
-            apply_url = link
-            break
+    apply_url = naukri_apply_url(job)
     return replace(
         listed,
         title=_text(job.get("title")) or listed.title,
@@ -961,7 +1011,7 @@ async def open_for_login(
                 await context.close()  # flushes the cookies to the profile
 
 
-# --- applying on Instahyre (#238) ------------------------------------------------ #
+# --- applying on the site (#238 Instahyre, #240 Naukri) -------------------------- #
 APPLIED, ALREADY, DECLINED, CLOSED, FAILED, WOULD_APPLY = (
     "applied",
     "already",
@@ -970,17 +1020,21 @@ APPLIED, ALREADY, DECLINED, CLOSED, FAILED, WOULD_APPLY = (
     "failed",
     "would_apply",
 )
+COMPANY_SITE, NEEDS_YOU = "company_site", "needs_you"
 
 
 @dataclass(frozen=True)
 class Attempt:
-    """How applying to one job went: ``APPLIED`` (just now), ``ALREADY``
-    (applied on Instahyre before), ``DECLINED`` (the reader said Not interested
-    there), ``CLOSED``, ``FAILED`` (with ``why``), or ``WOULD_APPLY`` (a dry
-    run found the button)."""
+    """How applying to one job on its site went: ``APPLIED`` (just now),
+    ``ALREADY`` (applied there before), ``DECLINED`` (the reader said Not
+    interested there), ``CLOSED``, ``FAILED`` (with ``why``), ``WOULD_APPLY``
+    (a dry run found the button), ``COMPANY_SITE`` (it's applied to on the
+    company's own site, at ``link``) or ``NEEDS_YOU`` (the site asks something
+    only the reader can answer: ``why``)."""
 
     outcome: str
     why: str = ""
+    link: str = ""
 
 
 def offer_status(body: object) -> int | None:

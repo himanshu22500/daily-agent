@@ -379,7 +379,12 @@ class QuestionSync:
         self.tailor = tailor  # resume tailoring plans per job (#216)
         self.drafts = drafts  # tailored resumes built and saved (#220)
         self.resume_prep = resume_prep  # approved jobs' resumes settled (#233)
-        self.portal_apply = portal_apply  # Instahyre jobs applied there (#238)
+        # Jobs applied to on their site: Instahyre (#238), Naukri (#240).
+        if portal_apply is None:
+            portal_apply = []
+        elif not isinstance(portal_apply, (list, tuple)):
+            portal_apply = [portal_apply]
+        self.portal_apply = list(portal_apply)
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -436,8 +441,8 @@ class QuestionSync:
             report.written += applied.written
             report.failed += applied.failed
             report.errors.extend(applied.errors)
-        if self.portal_apply is not None:
-            sent = await self.portal_apply.run_once()
+        for site in self.portal_apply:
+            sent = await site.run_once()
             report.written += sent.written
             report.failed += sent.failed
             report.errors.extend(sent.errors)

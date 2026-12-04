@@ -152,6 +152,14 @@ class Settings(BaseSettings):
     # They never wait in Matches / Resume / Ready. Off: they wait, unlisted.
     instahyre_apply: bool = True
     instahyre_apply_per_day: int = 10
+    # Naukri jobs applied to on Naukri (#240), the same way: Naukri's Apply
+    # sends the resume on your Naukri profile. Claude answers the recruiter's
+    # questions Naukri asks from your job profile (and its answers bank) and
+    # resume; a required one only you can answer hands the job back to you.
+    # A Naukri job that sends you to the company's site goes through Matches /
+    # Resume / Ready like any other. Off: the Naukri-applied ones wait, unlisted.
+    naukri_apply: bool = True
+    naukri_apply_per_day: int = 10
     # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
     # your resumes for each approved job and sends it as is, or plans and
     # builds a tailored one for you to review and finalise. Off: by hand on

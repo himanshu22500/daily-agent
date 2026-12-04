@@ -1569,7 +1569,7 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         job_mail=_job_mail_sync(settings, chosen),
         tailor=_tailor_sync(settings, chosen),
         resume_prep=_resume_prep(settings, chosen),
-        portal_apply=_instahyre_apply(settings),
+        portal_apply=_portal_apply(settings, chosen),
         drafts=_draft_sync(settings, chosen),
     )
 
@@ -1753,8 +1753,8 @@ def _instahyre_apply(settings, *, headless: bool = True):
     """Instahyre jobs applied to on Instahyre (#238), from the session `jobs
     login` saved: only where it exists (the Mac), never on the server."""
     from .feed.prep_progress import local_zone
-    from .sources.instahyre_apply import InstahyreApply
     from .sources.job_portals import PROFILE_DIR, chrome
+    from .sources.portal_apply import InstahyreApply
 
     if (
         not (settings.job_portals and settings.instahyre_apply)
@@ -1768,6 +1768,33 @@ def _instahyre_apply(settings, *, headless: bool = True):
         per_day=settings.instahyre_apply_per_day,
         zone=local_zone(settings.timezone),
     )
+
+
+def _naukri_apply(settings, model: str, *, headless: bool = True):
+    """Naukri jobs applied to on Naukri (#240), the recruiter's questions
+    answered by Claude (``model``): only where the `jobs login` session
+    exists (the Mac), never on the server."""
+    from .agents.application_writer import write_answers
+    from .feed.prep_progress import local_zone
+    from .sources.job_portals import PROFILE_DIR, chrome
+    from .sources.portal_apply import NaukriApply
+
+    if not (settings.job_portals and settings.naukri_apply) or not PROFILE_DIR.is_dir():
+        return None
+    return NaukriApply(
+        settings.db,
+        write=lambda request: write_answers(model, request),
+        browser=chrome(headless=headless),
+        min_score=settings.job_min_score,
+        per_day=settings.naukri_apply_per_day,
+        zone=local_zone(settings.timezone),
+    )
+
+
+def _portal_apply(settings, model: str) -> list:
+    """The sites the Mac applies on, in the Ask loop (#238, #240)."""
+    sites = (_instahyre_apply(settings), _naukri_apply(settings, model))
+    return [site for site in sites if site is not None]
 
 
 def _linkedin_alerts(settings):
@@ -2583,18 +2610,48 @@ def jobs_instahyre_apply(
     """Apply to waiting Instahyre jobs on Instahyre now (#238); the Ask loop
     does this by itself. --dry-run clicks nothing."""
     settings = get_settings()
-    applier = _instahyre_apply(settings, headless=not show)
+    _apply_on_site(
+        _instahyre_apply(settings, headless=not show),
+        "DAILY_AGENT_INSTAHYRE_APPLY",
+        limit=limit,
+        dry_run=dry_run,
+    )
+
+
+@jobs_app.command("naukri-apply")
+def jobs_naukri_apply(
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Only check each job's page for Apply."
+    ),
+    limit: int = typer.Option(3, help="Try at most N jobs."),
+    show: bool = typer.Option(False, "--show", help="Show the browser window."),
+    model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
+) -> None:
+    """Apply to waiting Naukri jobs on Naukri now (#240), Claude answering the
+    recruiter's questions; the Ask loop does this by itself. --dry-run clicks
+    nothing."""
+    settings = get_settings()
+    _apply_on_site(
+        _naukri_apply(settings, model or settings.ask_model, headless=not show),
+        "DAILY_AGENT_NAUKRI_APPLY",
+        limit=limit,
+        dry_run=dry_run,
+    )
+
+
+def _apply_on_site(applier, switch: str, *, limit: int, dry_run: bool) -> None:
+    """``jobs instahyre-apply`` / ``jobs naukri-apply``: one pass, shown."""
     if applier is None:
         console.print(
-            "Off here: no saved Instahyre session (`daily-agent jobs login`), or "
-            "DAILY_AGENT_INSTAHYRE_APPLY / DAILY_AGENT_JOB_PORTALS is false.",
+            "Off here: no saved job-site session (`daily-agent jobs login`), or "
+            f"{switch} / DAILY_AGENT_JOB_PORTALS is false.",
             markup=False,
         )
         raise typer.Exit(1)
     waiting = applier.waiting()
     console.print(
-        f"{len(waiting)} Instahyre job(s) waiting; {applier.applied_today()} applied "
-        f"today (limit {applier.per_day}).",
+        f"{len(waiting)} {applier.label} job(s) waiting; {applier.applied_today()} "
+        f"applied today (limit {applier.per_day}).",
         markup=False,
     )
     report = asyncio.run(applier.run_once(limit=max(1, limit), dry_run=dry_run))

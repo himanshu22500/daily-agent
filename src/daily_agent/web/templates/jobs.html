@@ -37,7 +37,7 @@
 </nav>
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
 {% if tab == "matches" and site_applying %}
-<p class="dim small site-applying">{{ site_applying }} Instahyre job{{ "" if site_applying == 1 else "s" }} the Mac will apply to on Instahyre (it sends your Instahyre profile's resume); they show under Applied once sent.</p>
+<p class="dim small site-applying">{{ site_applying }} {{ site_names }} job{{ "" if site_applying == 1 else "s" }} the Mac will apply to on the site itself (it sends the resume on your profile there); they show under Applied once sent.</p>
 {% endif %}
 {% if tab == "matches" %}
 <details class="add-box"{% if form %} open{% endif %}>
@@ -111,7 +111,7 @@
     {% endif %}
     {% set cv = resumes_by_id.get(p.resume_id) %}
     {% set d = drafts.get(p.id) %}
-    {% if cv and p.state in ("ready", "failed") %}
+    {% if cv and p.state in ("ready", "failed") and not p.applies_on_site %}
     <p class="job-resume small is-final"><span aria-hidden="true">✓</span> Final resume: <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">📄 {{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% if d and d.exported_current and d.saved_resume_id == cv.id %}<p class="small dim job-folder">📁 <code class="export-path">{{ d.exported_to }}</code></p>{% endif %}
     {% elif cv and p.state in ("scored", "approved") %}
@@ -206,8 +206,14 @@
       <a class="act act-go" href="/jobs/{{ p.id }}/apply">{{ "Your answers" if app.state == "needs_you" else "See it" }}</a>
       <button type="submit" name="do" value="retry" class="act">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
       {% endif %}
+      {% if p.applies_on_site %}
+      {# The site sends the resume on the reader's profile (#238, #240): the Mac tries again. #}
+      <button type="submit" name="do" value="ready" class="act" title="Your Mac applies on {{ p.source_label }} again">Try again</button>
+      <button type="submit" name="do" value="applied" class="act">I applied</button>
+      {% else %}
       <button type="submit" name="do" value="applied" class="act">I applied</button>
       <button type="submit" name="do" value="reopen" class="act act-quiet">Change the resume</button>
+      {% endif %}
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       {% elif p.state == "skipped" %}
       <button type="submit" name="do" value="unskip" class="act">Un-skip</button>

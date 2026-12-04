@@ -1,32 +1,42 @@
-"""Instahyre jobs are applied to on Instahyre itself, by the Mac (#238).
+"""Jobs applied to on the job site itself, by the Mac: Instahyre (#238) and
+Naukri (#240).
 
-Instahyre sends the resume on the reader's Instahyre profile, so a job's
-resume can't be picked or tailored. That means Instahyre jobs skip Matches,
-Resume and Ready to apply (``job_postings.SITE_APPLIED``). In the Ask loop on
-the Mac, ``InstahyreApply`` takes each Instahyre job that:
+Both sites send the resume on the reader's profile there, so such a job's
+resume can't be picked or tailored. Those jobs skip Matches, Resume and Ready
+to apply (``Posting.applies_on_site``). A Naukri job that sends applicants to
+the company's own site isn't one of them: it goes through the catalogue.
+
+In the Ask loop on the Mac, ``InstahyreApply`` and ``NaukriApply`` each take
+their site's jobs that:
 
 - Claude scored at least ``min_score``, or
-- the reader approved (or that's ready) anyway.
+- the reader approved (or that are ready) anyway.
 
-It opens the job's page in the logged-in jobs browser (``job_portals``) and
-clicks **Apply now**, the same button and request as the reader's own click.
-It then checks Instahyre has the job as applied (``opp_interview_status``).
+Each one opens the job's page in the logged-in jobs browser (``job_portals``)
+and applies with the reader's own button: Instahyre's **Apply now**
+(``job_portals.instahyre_apply``), or Naukri's **Apply**, answering the
+recruiter's questions it may ask (``naukri_apply``). Then it checks the site
+has the job as applied.
 
 - Applied, or already applied there → ``mark_applied``: Applied tab and
   Companies.
 - The reader said Not interested there, or the job closed → skipped, with
   why.
-- No Apply now button, or Instahyre didn't take it → ``failed``: "Couldn't
-  apply" with why, under Ready to apply, for the reader to look at.
+- A Naukri job that turns out to go to the company's site → its link is kept
+  and it shows in the catalogue like any other job.
+- No button, the site didn't take it, or it asks something only the reader
+  can answer → ``failed``: "Couldn't apply" with why, under Ready to apply.
+  **Try again** there (after answering in the job profile's answers bank, say)
+  puts it back in the queue.
 - Signed out or refused → the source's error says so (/jobs shows it). Nothing
-  is tried again until the reader logs in again.
+  is tried again on that site until the reader logs in again.
 
 Limits:
-- At most ``per_run`` jobs per pass and ``per_day`` per local day, a few
-  seconds apart.
+- At most ``per_run`` jobs per pass and ``per_day`` per site per local day, a
+  few seconds apart.
 - A job that keeps erroring is handed back after ``MAX_TRIES``.
-- ``DAILY_AGENT_INSTAHYRE_APPLY=false`` turns it off. The jobs then wait,
-  counted on /jobs.
+- ``DAILY_AGENT_INSTAHYRE_APPLY=false`` / ``DAILY_AGENT_NAUKRI_APPLY=false``
+  turns a site off. Its jobs then wait, counted on /jobs.
 """
 
 from __future__ import annotations
@@ -36,9 +46,11 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
+from ..agents.application_writer import Proposal, WriteRequest
+from ..feed.job_applications import FormField
 from ..feed.job_postings import (
     APPLIED as STATE_APPLIED,
 )
@@ -48,24 +60,32 @@ from ..feed.job_postings import (
     SCORED,
     JobPostings,
     Posting,
+    source_label,
 )
+from ..feed.job_profile import JobProfile
 from ..feed.job_search import JobSearch
+from ..feed.resume import Resumes
 from ..feed.story_queue import SyncReport, first_line, now_utc
 from .job_portals import (
     ALREADY,
     APPLIED,
     CLOSED,
+    COMPANY_SITE,
     DECLINED,
     FAILED,
     INSTAHYRE,
+    NAUKRI,
+    NEEDS_YOU,
     WOULD_APPLY,
     Attempt,
+    Browser,
     BrowserFactory,
     PortalStopped,
     chrome,
     instahyre_apply,
     stopped,
 )
+from .naukri_apply import naukri_apply
 
 _LOG = logging.getLogger(__name__)
 
@@ -75,6 +95,8 @@ PAUSE = (5.0, 10.0)  # seconds between applications
 MAX_TRIES = 3  # errors (not outcomes) before a job is handed back
 TROUBLE_WAIT = timedelta(minutes=30)  # after the browser itself failed
 
+Writer = Callable[[WriteRequest], Awaitable[dict[str, Proposal]]]
+
 
 @dataclass(frozen=True)
 class Tried:
@@ -82,8 +104,11 @@ class Tried:
     attempt: Attempt
 
 
-class InstahyreApply:
-    """Applies to waiting Instahyre jobs on Instahyre (see the module docs)."""
+class PortalApply:
+    """Applies to one site's waiting jobs on that site (see the module docs).
+    ``InstahyreApply`` and ``NaukriApply`` say how one job is applied to."""
+
+    site = ""
 
     def __init__(
         self,
@@ -112,29 +137,44 @@ class InstahyreApply:
         self._errors: dict[str, int] = {}
         self._quiet_until: datetime | None = None
 
+    @property
+    def label(self) -> str:
+        return source_label(self.site)
+
+    async def attempt(
+        self, browser: Browser, posting: Posting, *, dry_run: bool
+    ) -> Attempt:
+        """Apply to one job; raises ``PortalStopped`` when signed out or
+        refused."""
+        raise NotImplementedError
+
     # --- what's waiting -------------------------------------------------------- #
     def waiting(self) -> list[Posting]:
-        """Instahyre jobs to apply to, best score first."""
+        """This site's jobs to apply to, best score first."""
         return [
             p
             for p in self.postings.by_state(SCORED, APPROVED, READY, best_first=True)
-            if p.source == INSTAHYRE
+            if p.source == self.site
+            and p.applies_on_site
             and (p.state != SCORED or (p.score or 0) >= self.min_score)
         ]
 
     def applied_today(self) -> int:
-        """Instahyre jobs that became applied since local midnight."""
+        """This site's jobs that became applied since local midnight."""
         local = self.clock().astimezone(self.zone)
         midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
         return sum(
             1
             for p in self.postings.by_state(STATE_APPLIED)
-            if p.source == INSTAHYRE and p.updated_at >= midnight
+            if p.source == self.site and p.updated_at >= midnight
         )
 
     def _signed_out(self) -> bool:
-        state = self.postings.source_state(INSTAHYRE)
-        return state is not None and stopped(INSTAHYRE, state.last_error)
+        state = self.postings.source_state(self.site)
+        return state is not None and stopped(self.site, state.last_error)
+
+    def _today(self) -> date:
+        return self.clock().astimezone(self.zone).date()
 
     # --- a pass --------------------------------------------------------------- #
     async def run_once(
@@ -143,7 +183,7 @@ class InstahyreApply:
         """Apply to up to ``limit`` (default ``per_run``) waiting jobs, within
         today's limit. ``written`` counts jobs applied (or found applied),
         ``remaining`` jobs still waiting. With ``dry_run`` nothing is clicked
-        or changed: each job's page is only checked for Apply now."""
+        or changed: each job's page is only checked for its Apply button."""
         report = SyncReport()
         self.tried = []
         now = self.clock()
@@ -165,15 +205,13 @@ class InstahyreApply:
                         await self.sleep(random.uniform(*self.pause))
                     report.checked += 1
                     try:
-                        attempt = await instahyre_apply(
-                            browser, posting.external_id, posting.url, dry_run=dry_run
-                        )
+                        attempt = await self.attempt(browser, posting, dry_run=dry_run)
                     except PortalStopped as exc:
-                        report.errors.append(f"{INSTAHYRE}: {exc}")
+                        report.errors.append(f"{self.site}: {exc}")
                         # The same fact the source would find: /jobs shows it,
                         # and nothing is tried until the reader logs in again.
                         self.postings.record_check(
-                            INSTAHYRE, now=self.clock(), error=str(exc)
+                            self.site, now=self.clock(), error=str(exc)
                         )
                         break
                     except Exception as exc:  # noqa: BLE001 - this job; others wait
@@ -183,9 +221,9 @@ class InstahyreApply:
                     if not dry_run:
                         self._settle(posting, attempt, report)
         except Exception as exc:  # noqa: BLE001 - the browser didn't open
-            report.errors.append(f"{INSTAHYRE} apply: {first_line(exc)}")
+            report.errors.append(f"{self.site} apply: {first_line(exc)}")
             self._quiet_until = self.clock() + TROUBLE_WAIT
-            _LOG.warning("Instahyre apply: %s", exc)
+            _LOG.warning("%s apply: %s", self.label, exc)
         report.remaining = len(self.waiting())
         return report
 
@@ -194,11 +232,13 @@ class InstahyreApply:
         back after ``MAX_TRIES``."""
         why = first_line(exc)
         report.failed += 1
-        report.errors.append(f"{INSTAHYRE}: {posting.company}: {why}")
+        report.errors.append(f"{self.site}: {posting.company}: {why}")
         self._quiet_until = self.clock() + TROUBLE_WAIT
         tries = self._errors[posting.id] = self._errors.get(posting.id, 0) + 1
         if tries >= MAX_TRIES:
-            self.postings.mark_failed(posting.id, f"Couldn't apply on Instahyre: {why}")
+            self.postings.mark_failed(
+                posting.id, f"Couldn't apply on {self.label}: {why}"
+            )
             self._errors.pop(posting.id, None)
 
     def _settle(self, posting: Posting, attempt: Attempt, report: SyncReport) -> None:
@@ -206,14 +246,83 @@ class InstahyreApply:
         now = self.clock()
         if attempt.outcome in (APPLIED, ALREADY):
             self.postings.mark_applied(
-                posting.id, self.jobs, today=now.astimezone(self.zone).date(), now=now
+                posting.id, self.jobs, today=self._today(), now=now
             )
             report.written += 1
-            _LOG.info("Instahyre: applied to %s (%s)", posting.company, posting.title)
+            _LOG.info(
+                "%s: applied to %s (%s)%s",
+                self.label,
+                posting.company,
+                posting.title,
+                f"; {attempt.why}" if attempt.why else "",
+            )
         elif attempt.outcome in (DECLINED, CLOSED):
             self.postings.skip(posting.id, attempt.why, now=now)
-        elif attempt.outcome == FAILED:
+        elif attempt.outcome == COMPANY_SITE:
+            # Back to the catalogue, where a tailored resume can be sent.
+            self.postings.set_apply_link(posting.id, attempt.link, now=now)
+        elif attempt.outcome in (FAILED, NEEDS_YOU):
             self.postings.mark_failed(posting.id, attempt.why, now=now)
             report.failed += 1
         elif attempt.outcome != WOULD_APPLY:  # pragma: no cover - a new outcome
             raise ValueError(f"Unknown outcome {attempt.outcome!r}")
+
+
+class InstahyreApply(PortalApply):
+    """Instahyre's Apply now (#238)."""
+
+    site = INSTAHYRE
+
+    async def attempt(
+        self, browser: Browser, posting: Posting, *, dry_run: bool
+    ) -> Attempt:
+        return await instahyre_apply(
+            browser, posting.external_id, posting.url, dry_run=dry_run
+        )
+
+
+class NaukriApply(PortalApply):
+    """Naukri's Apply, and the recruiter's questions it may ask (#240):
+    ``write`` (Claude) answers them from the job profile and the resume."""
+
+    site = NAUKRI
+
+    def __init__(
+        self, db_path: str | Path, *, write: Writer | None = None, **kw
+    ) -> None:
+        super().__init__(db_path, **kw)
+        self.write = write
+        self.profiles = JobProfile(db_path)
+        self.resumes = Resumes(db_path)
+
+    async def attempt(
+        self, browser: Browser, posting: Posting, *, dry_run: bool
+    ) -> Attempt:
+        async def answer(fields: list[FormField]) -> dict[str, Proposal]:
+            return await self._answer(posting, fields)
+
+        return await naukri_apply(
+            browser,
+            posting.external_id,
+            posting.url,
+            answer=answer if self.write is not None else None,
+            dry_run=dry_run,
+        )
+
+    async def _answer(
+        self, posting: Posting, fields: list[FormField]
+    ) -> dict[str, Proposal]:
+        resume = self.resumes.for_job(posting.resume_id)
+        return await self.write(
+            WriteRequest(
+                company=posting.company,
+                title=posting.title,
+                fields=fields,
+                location=posting.location,
+                description=posting.description,
+                url=posting.url,
+                profile=self.profiles.get().for_applying(),
+                resume=resume.text if resume else "",
+                today=self._today().isoformat(),
+            )
+        )

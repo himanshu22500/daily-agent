@@ -97,7 +97,7 @@ _READY_FROM = (NEW, SCORED, APPROVED, FAILED)  # finalising a resume approves to
 _REOPEN_FROM = (READY, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
 _EXPIRE_FROM = (NEW, SCORED, APPROVED, READY)
-# Scored: an Instahyre job the Mac couldn't apply to (#238).
+# Scored: a job the Mac couldn't apply to on its site (#238, #240).
 _FAIL_FROM = (SCORED, APPROVED, READY, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
@@ -124,11 +124,14 @@ _ATS_HOSTS = (
 
 # --- sources -------------------------------------------------------------------- #
 MANUAL = "manual"
-# Sources whose jobs are applied to on the site itself, which sends the resume
-# on the reader's profile there (#238): no resume to pick or tailor, so they
-# skip Matches, Resume and Ready to apply, and the Mac applies to the good fits
-# itself (sources/instahyre_apply.py).
-SITE_APPLIED = frozenset({"instahyre"})
+# Sites whose own Apply sends the resume on the reader's profile there:
+# Instahyre (#238) and Naukri (#240). Their jobs have no resume to pick or
+# tailor, so they skip Matches, Resume and Ready to apply, and the Mac applies
+# to the good fits itself (sources/portal_apply.py). Not a Naukri job that
+# sends applicants to the company's own site (it has an apply link): that one
+# goes through the catalogue, where a tailored resume can be sent
+# (``Posting.applies_on_site``).
+SITE_APPLIED = frozenset({"instahyre", "naukri"})
 SOURCE_NAMES: dict[str, str] = {
     MANUAL: "Added by you",
     "linkedin": "LinkedIn",
@@ -265,6 +268,13 @@ class Posting:
     @property
     def scored(self) -> bool:
         return self.score is not None
+
+    @property
+    def applies_on_site(self) -> bool:
+        """Applied to on the site it came from, with the resume on the
+        reader's profile there (``SITE_APPLIED``): never a job with a link to
+        the company's own site."""
+        return self.source in SITE_APPLIED and not self.apply_url
 
     @property
     def unscorable(self) -> bool:
@@ -900,6 +910,28 @@ class JobPostings:
             raise KeyError(posting_id)
         back = SCORED if posting.scored else NEW
         return self._move(posting_id, back, (SKIPPED,), now, skip_reason="")
+
+    def set_apply_link(
+        self,
+        posting_id: str,
+        apply_url: str,
+        *,
+        now: datetime | None = None,
+    ) -> Posting:
+        """Where the job is applied to, found out later (#240: a Naukri job
+        that sends applicants to the company's site), and its apply kind
+        from the link. The state is kept."""
+        url = _url(apply_url, "The apply link", required=True)
+        kind = apply_kind_for(url)
+        with session_scope(self._engine) as session:
+            row = session.get(PostingRow, posting_id)
+            if row is None:
+                raise KeyError(posting_id)
+            row.apply_url = url
+            row.apply_kind = EXTERNAL if kind == UNKNOWN else kind
+            row.updated_at = _iso(_now(now))
+            session.add(row)
+        return self.get(posting_id)
 
     def mark_failed(
         self, posting_id: str, reason: str, *, now: datetime | None = None
