@@ -1570,7 +1570,31 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         tailor=_tailor_sync(settings, chosen),
         resume_prep=_resume_prep(settings, chosen),
         portal_apply=_portal_apply(settings, chosen),
+        chrome_apply=_chrome_apply(settings, chosen),
         drafts=_draft_sync(settings, chosen),
+    )
+
+
+def _chrome_apply(settings, model: str):
+    """Apply in my Chrome (#243): Claude in the reader's own Chrome, on the
+    Mac only (the server has no Chrome or screen)."""
+    import sys
+    from datetime import datetime as _dt
+
+    from .feed.chrome_apply import ChromeApply
+    from .feed.prep_progress import local_zone
+    from .sources.chrome_driver import ClaudeInChrome
+
+    if not settings.chrome_apply or sys.platform != "darwin":
+        return None
+    zone = local_zone(settings.timezone)
+    return ChromeApply(
+        settings.db,
+        ClaudeInChrome(model),
+        today=lambda: _dt.now(zone).date(),
+        workdir=Path.home() / ".local" / "state" / "daily-agent" / "chrome-apply",
+        notify=_telegram_notifier(settings),
+        feed_url=settings.feed_url,
     )
 
 

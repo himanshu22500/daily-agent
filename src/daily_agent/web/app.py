@@ -99,6 +99,7 @@ from ..feed.job_postings import (
 )
 from ..feed.job_fetch import JobFetcher, fetch_job
 from ..feed.job_profile import JobProfile, ProfileError, answer_pairs
+from ..feed.chrome_apply import ChromeApplyError, ChromeRuns
 from ..feed.job_applications import (
     REVIEW as APPLY_REVIEW,
     ApplicationError,
@@ -398,6 +399,7 @@ def create_app(
     job_mail = JobMailStore(db_path)  # applications updated from email (#196)
     job_boards = JobBoards(db_path)
     applications = Applications(db_path)  # applications the Mac sends (#197)
+    chrome_runs = ChromeRuns(db_path)  # Apply in my Chrome (#243)
     assistant = (
         questions.assistant.store
         if questions is not None and questions.assistant is not None
@@ -1371,6 +1373,8 @@ def create_app(
                 "postings": listed,
                 # Applications the Mac prepares and sends (#197).
                 "packets": applications.latest_for(p.id for p in listed),
+                # Apply in my Chrome (#243): the latest run per job.
+                "chrome": chrome_runs.latest_for(p.id for p in listed),
                 # The resume Claude picked per job (#215), by id.
                 "resumes_by_id": {r.id: r for r in resumes.all()},
                 # Resume tailoring plans (#216) and tailored drafts (#220).
@@ -1486,12 +1490,18 @@ def create_app(
                 await run_in_threadpool(
                     applications.cancel_open, posting_id, "You're changing the resume"
                 )
+                await run_in_threadpool(
+                    chrome_runs.cancel_open, posting_id, "You're changing the resume"
+                )
             elif do == "applied":
                 done = await run_in_threadpool(
                     lambda: postings.mark_applied(posting_id, jobs, today=today())
                 )
                 await run_in_threadpool(
                     applications.cancel_open, posting_id, "You applied yourself"
+                )
+                await run_in_threadpool(
+                    chrome_runs.cancel_open, posting_id, "You marked it applied"
                 )
                 return RedirectResponse(
                     f"/jobs?tab=applied#job-{done.id}", status_code=303
@@ -1502,20 +1512,52 @@ def create_app(
                 )
                 ask_wake.set()
                 return RedirectResponse(f"/jobs/{posting_id}/apply", status_code=303)
+            elif do in _CHROME_DO:  # Apply in my Chrome (#243)
+                done = await run_in_threadpool(
+                    _chrome_move, posting_id, do, str(form.get("note") or "")
+                )
+                ask_wake.set()
+                return RedirectResponse(
+                    f"/jobs?tab={_job_tab(done.state)}#job-{done.id}", status_code=303
+                )
             else:
                 return PlainTextResponse("Unknown action.", status_code=400)
         except KeyError:
             return PlainTextResponse("No such job.", status_code=404)
-        except (PostingError, JobError, ApplicationError) as exc:
+        except (PostingError, JobError, ApplicationError, ChromeApplyError) as exc:
             return _jobs_inbox(request, error=str(exc), status=400)
         if do == "skip":
             await run_in_threadpool(
                 applications.cancel_open, posting_id, "You skipped the job"
             )
+            await run_in_threadpool(
+                chrome_runs.cancel_open, posting_id, "You skipped the job"
+            )
         back = _safe_next(form.get("next"))
         if back == "/":
             back = f"/jobs?tab={_job_tab(done.state)}#job-{done.id}"
         return RedirectResponse(back, status_code=303)
+
+    _CHROME_DO = ("chrome", "chrome_continue", "chrome_submit", "chrome_stop")
+
+    def _chrome_move(posting_id: str, do: str, note: str):
+        """Start, continue, submit or stop applying in Chrome; the job."""
+        posting = postings.get(posting_id)
+        if posting is None:
+            raise KeyError(posting_id)
+        if do == "chrome":
+            if posting.state not in ("ready", "failed") or posting.applies_on_site:
+                raise ChromeApplyError(
+                    "Only a job that's ready to apply can be applied to in Chrome."
+                )
+            chrome_runs.request(posting_id)
+        elif do == "chrome_continue":
+            chrome_runs.proceed(posting_id, note)
+        elif do == "chrome_submit":
+            chrome_runs.submit(posting_id, note)
+        else:
+            chrome_runs.stop(posting_id)
+        return posting
 
     def _sent_as_is(posting) -> str:
         """The reason kept for a resume sent as is: the pick's own, if any."""

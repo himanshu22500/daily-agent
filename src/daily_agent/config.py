@@ -183,6 +183,11 @@ class Settings(BaseSettings):
     auto_apply_per_day: int = 10
     apply_review: bool = True
     apply_headless: bool = True
+    # Apply in my Chrome (#243): Claude fills applications in the reader's
+    # visible, logged-in Chrome (DAILY_AGENT_APPLY_CHROME_URL, default
+    # http://127.0.0.1:9333; DAILY_AGENT_APPLY_CHROME_PROFILE starts it if it's
+    # not up). Only on a Mac.
+    chrome_apply: bool = True
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

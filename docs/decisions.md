@@ -1644,6 +1644,20 @@ When Telegram delivery is requested, the application provisions private channels
 by insight type and records their IDs locally. It may reap only channels in that
 registry. Unrelated Telegram channels are outside its authority.
 
+## 2026-12-04 — Apply in my Chrome: Claude drives the reader's visible Chrome (#243)
+
+For a Ready-to-apply job, "Apply in my Chrome" has the Mac run `claude -p` with
+one MCP server only, the Playwright MCP attached over CDP to the reader's own
+visible, logged-in Chrome (`DAILY_AGENT_APPLY_CHROME_URL`, default
+`http://127.0.0.1:9333`, profile `DAILY_AGENT_APPLY_CHROME_PROFILE`). No shell,
+file or web tools. The reader watches. Claude never types passwords, OTPs or
+solves CAPTCHAs; it stops (`needs_you`) and the reader acts in the window, then
+taps Continue. It always stops before the final Submit until the reader taps
+Submit it. Each run is a fresh `claude -p` (no session persistence): the Chrome
+tab carries the state, plus a short progress note. One run at a time, in the
+background of the Ask loop. A run left running by a dead Mac is handed to the
+reader, never restarted (it may have submitted).
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per
