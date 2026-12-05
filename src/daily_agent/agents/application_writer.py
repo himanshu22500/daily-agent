@@ -241,6 +241,43 @@ _NOTICE_Q = re.compile(
     re.I,
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_LOCATION_Q = re.compile(
+    r"\blocation\b|relocat|willing to (work|move)|work from|based (in|out)|\bcity\b|\bcities\b",
+    re.I,
+)
+# One name per city, whatever the spelling.
+_CITY_NAMES = {
+    "bangalore": "bengaluru",
+    "bengaluru": "bengaluru",
+    "blr": "bengaluru",
+    "gurgaon": "gurugram",
+    "gurugram": "gurugram",
+    "bombay": "mumbai",
+    "mumbai": "mumbai",
+    "navi mumbai": "mumbai",
+    "madras": "chennai",
+    "calcutta": "kolkata",
+    "new delhi": "delhi",
+    "delhi ncr": "delhi",
+    "ncr": "delhi",
+    "noida": "noida",
+    "pune": "pune",
+    "hyderabad": "hyderabad",
+    "chennai": "chennai",
+    "kolkata": "kolkata",
+    "delhi": "delhi",
+    "ahmedabad": "ahmedabad",
+}
+
+
+def _cities(text: str) -> set[str]:
+    """The cities named in ``text``, by one name each."""
+    low = text.lower()
+    return {
+        name
+        for spelling, name in _CITY_NAMES.items()
+        if re.search(rf"\b{re.escape(spelling)}\b", low)
+    }
 
 
 def _years_text(years: float) -> str:
@@ -314,6 +351,21 @@ def standing_answer(field: FormField, profile: dict) -> Proposal | None:
         if field.kind == NUMBER:
             value = _years_text(days)
         return Proposal(field.key, value, False, "your notice period, from the profile")
+    if _LOCATION_Q.search(label) and field.kind in (SELECT, MULTISELECT):
+        mine = _cities(" ".join(map(str, profile.get("locations") or ())))
+        mine |= _cities(str(profile.get("current_city") or ""))
+        remote = bool(profile.get("remote_ok"))
+        picked = [
+            o
+            for o in field.options
+            if _cities(o) & mine or (remote and re.search(r"\bremote\b", o, re.I))
+        ]
+        if picked:
+            value = "\n".join(picked) if field.kind == MULTISELECT else picked[0]
+            return Proposal(
+                field.key, value, False, "your preferred cities, from the profile"
+            )
+        return None
     if _YEARS_Q.search(label):
         years = profile.get("years")
         try:

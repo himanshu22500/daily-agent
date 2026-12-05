@@ -143,6 +143,7 @@ class FakeNaukri:
         page=None,
         on_apply=None,
         after=None,
+        leaf_last=False,
     ):
         self.applied = applied
         self.closed = closed
@@ -157,6 +158,8 @@ class FakeNaukri:
         self.page = page
         self.on_apply = on_apply  # the Apply click's answers, instead
         self.after = after  # what the chat says after an answer, instead
+        # Naukri marks its last question as the leaf (seen 2026-12-05).
+        self.leaf_last = leaf_last
         self.calls: list[tuple] = []
         self.opened = 0
         self.at = 0  # the question the chat is showing
@@ -234,7 +237,8 @@ class FakeNaukri:
             return [Fetched(200, self.after)]
         self.at += 1
         if self.at < len(self.asks):
-            return [Fetched(200, said(self.asks[self.at]))]
+            leaf = self.leaf_last and self.at == len(self.asks) - 1
+            return [Fetched(200, said(self.asks[self.at], leaf=leaf))]
         self.applied = True
         leaf = said("Thank you for your responses.", leaf=True, isApply=True)
         return [Fetched(200, leaf), Fetched(200, applied_answer())]
@@ -663,3 +667,28 @@ def test_wired_only_where_a_session_was_saved_and_on(monkeypatch, tmp_path, db):
     ]
     settings.naukri_apply = False
     assert cli._naukri_apply(settings, "claude-code:opus") is None
+
+
+def test_the_last_question_marked_leaf_is_still_answered():
+    """Naukri sends the last question with isLeafNode: it must be answered,
+    or the application is never sent (Grid Dynamics, 2026-12-05)."""
+    questions = [
+        {
+            "questionId": "1",
+            "questionName": "Total Experience",
+            "questionType": "Text Box",
+            "isMandatory": True,
+            "answerOption": {},
+        },
+        {
+            "questionId": "2",
+            "questionName": "Current Location or Willing to Work in Below Location",
+            "questionType": "Check Box",
+            "isMandatory": True,
+            "answerOption": {"1": "Bangalore", "2": "Hyderabad"},
+        },
+    ]
+    fake = FakeNaukri(questions=questions, leaf_last=True, chips=True)
+    got = attempt(fake, answer=answers({"1": "3", "2": "Bangalore"}))
+    assert got.outcome == APPLIED
+    assert (choice("Bangalore"),) in fake.did("click")

@@ -1168,3 +1168,28 @@ def test_standing_answers_fill_what_claude_left(monkeypatch):
     assert got["a"].value == "3" and not got["a"].needs_you
     assert got["b"].needs_you  # still only the reader knows
     assert got["c"].value == "2"  # Claude's (answers bank) answer wins
+
+
+def test_location_questions_pick_the_preferred_cities():
+    from daily_agent.agents.application_writer import standing_answer
+
+    profile = {
+        "locations": ["Bengaluru", "Gurugram", "Mumbai"],
+        "current_city": "Mumbai",
+    }
+    multi = FormField(
+        "q",
+        "Current Location or Willing to Work in Below Location (Hybrid Model- 3 Days)",
+        MULTISELECT,
+        True,
+        ("Bangalore", "Hyderabad", "Chennai"),
+    )
+    assert standing_answer(multi, profile).value == "Bangalore"
+    one = FormField(
+        "q", "Preferred location", SELECT, True, ("Pune", "Gurgaon", "Noida")
+    )
+    assert standing_answer(one, profile).value == "Gurgaon"
+    none = FormField("q", "Preferred location", SELECT, True, ("Pune", "Chennai"))
+    assert standing_answer(none, profile) is None
+    remote = FormField("q", "Work location", SELECT, True, ("Office - Pune", "Remote"))
+    assert standing_answer(remote, {**profile, "remote_ok": True}).value == "Remote"
