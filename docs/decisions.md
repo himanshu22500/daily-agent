@@ -1886,8 +1886,9 @@ LinkedIn's job-alert emails (#195) bring about no jobs a day, and the reader
 wants 30+ applications a day. They approved a read-only, paced LinkedIn
 search. It uses LinkedIn's **public guest search**
 (`jobs-guest/jobs/api/seeMoreJobPostings/search`, what the logged-out jobs
-page loads more results from) and the guest job pages the alerts already
-read. **No login, no account, no cookies**: the reader's LinkedIn account
+page loads more results from), then reads each new job from its public
+page (the search card's own link, `in.linkedin.com/jobs/view/<slug>-<id>`,
+which the alerts' `parse_guest_page` reads as is). **No login, no account, no cookies**: the reader's LinkedIn account
 can't be restricted by it, because it's never involved.
 
 - Queries come from the job profile: each role in each city, plus remote in
@@ -1916,11 +1917,16 @@ which no header changes. So the search sends its requests through the system
 `curl` (`sources/curl_transport.py`, an httpx transport: the code stays httpx
 and the tests keep `httpx.MockTransport`). The email alerts' guest-page reads
 still use httpx and likely meet the same 429; moving them to the curl
-transport is a one-line follow-up. Requests go one at a time, 3-8 s apart,
-and the first 429 / 999, sign-in wall or challenge page
-stops the check, records the error in `job_sources`, and pauses the search
-for 6 hours. The worst case is the home IP being refused the logged-out
-pages for a while, not anything on the account.
+transport is a one-line follow-up. The guest `jobPosting/<id>` API kept
+answering 429 (even through curl) while the job's public page answered 200,
+so the search reads the public page. Requests go one at a time, 3-8 s
+apart, and the first 429 / 999, sign-in wall or challenge page stops the
+check, records the error in `job_sources`, and pauses the search for 6
+hours. After ~20 test requests in 40 minutes, LinkedIn refused this IP's
+second or third request at that pace; if that holds once the IP has cooled,
+the pace (`PAUSE`) or the per-check caps should come down. The worst case is
+the home IP being refused the logged-out pages for a while, not anything on
+the account.
 
 ## Collaboration
 

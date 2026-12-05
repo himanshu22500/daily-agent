@@ -26,7 +26,11 @@ from daily_agent.feed.job_postings import (
 from daily_agent.feed.job_profile import JobProfile, Profile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.sources.curl_transport import CurlTransport
-from daily_agent.sources.linkedin_alerts import LinkedInAlerts
+from daily_agent.sources.linkedin_alerts import (
+    LinkedInAlerts,
+    job_id_of,
+    parse_guest_page,
+)
 from daily_agent.sources.linkedin_search import (
     NAME,
     SEARCH_URL,
@@ -105,7 +109,7 @@ class FakeLinkedIn:
             key = (q["keywords"], q["location"], int(q["start"]))
             status, body = self.searches.get(key, (200, ""))
         else:
-            job = request.url.path.rsplit("/", 1)[1]
+            job = job_id_of(str(request.url)) or request.url.path.rsplit("/", 1)[1]
             status, body = self.jobs.get(job, (200, fixture("guest_onsite.html")))
         if status in (301, 302, 303):
             headers["location"] = body
@@ -121,7 +125,7 @@ class FakeLinkedIn:
                 q = r.url.params
                 out.append(f"search {q['keywords']} @ {q['location']} +{q['start']}")
             else:
-                out.append(r.url.path.rsplit("/", 1)[1])
+                out.append(job_id_of(str(r.url)) or r.url.path.rsplit("/", 1)[1])
         return out
 
 
@@ -174,6 +178,10 @@ def test_a_search_page_parses_into_cards():
     assert first.company == "Snapmint"
     assert first.location == "Bangalore Urban, Karnataka, India"
     assert (first.posted, first.listed_on) == ("22 hours ago", "2026-12-04")
+    # Its public page, without the tracking params.
+    assert first.link == (
+        "https://in.linkedin.com/jobs/view/software-engineer-ii-at-snapmint-4498567497"
+    )
     assert cards[2].company == "Rohde & Schwarz"  # entities decoded
     assert parse_search_page("") == [] and parse_search_page("<html></html>") == []
 
@@ -183,6 +191,15 @@ def test_a_card_without_its_urn_takes_the_id_from_its_link():
         'data-entity-urn="urn:li:jobPosting:4111111111"', ""
     )
     assert [c.job_id for c in parse_search_page(markup)] == ["4111111111"]
+
+
+def test_the_public_job_page_reads_like_the_guest_page():
+    job = parse_guest_page(fixture("guest_view.html"))
+    assert (job.title, job.company) == ("Software Engineer II", "Snapmint")
+    assert job.location == "Bangalore Urban, Karnataka, India"
+    assert job.posted == "23 hours ago" and job.apply_kind == EASY_APPLY
+    assert "Seniority level: Associate" in job.description
+    assert len(job.description) > 1000
 
 
 def test_roles_become_search_keywords():
@@ -295,6 +312,11 @@ def test_find_searches_filters_dedups_and_reads_jobs_in_full(db):
         "4000000001",
     ]
     assert sleeps == [5.0, 5.0]  # a pause before every request but the first
+    # Each job is read from its card's link, as a browser would open it.
+    assert (
+        str(linkedin.requests[1].url)
+        == "https://in.linkedin.com/jobs/view/x-4000000002"
+    )
     for request in linkedin.requests:
         assert "cookie" not in request.headers  # never sent back
         assert "Chrome/" in request.headers["user-agent"]
@@ -351,10 +373,7 @@ def test_by_default_requests_go_through_curl_like_a_browser(db, monkeypatch):
     assert found.external_id == "4000000001" and found.apply_kind == EXTERNAL
     search_url = ran[0][ran[0].index("--url") + 1]
     assert search_url.startswith(SEARCH_URL + "?keywords=Backend+Engineer")
-    assert (
-        ran[1][-1]
-        == "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4000000001"
-    )
+    assert ran[1][-1] == "https://in.linkedin.com/jobs/view/x-4000000001"  # the card's
     for command in ran:
         headers = [command[i + 1] for i, a in enumerate(command) if a == "--header"]
         assert any(h.startswith("User-Agent: Mozilla/5.0") for h in headers)

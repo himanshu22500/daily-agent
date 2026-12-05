@@ -634,13 +634,18 @@ class Throttled(Exception):
 _SIGN_IN = re.compile(r"authwall|login|signup|checkpoint", re.IGNORECASE)
 
 
-async def read_guest_page(client: httpx.AsyncClient, job_id: str) -> GuestJob | None:
+async def read_guest_page(
+    client: httpx.AsyncClient, job_id: str, *, url: str = ""
+) -> GuestJob | None:
     """A job's logged-out guest page (``None`` if it can't be read). Raises
-    ``Throttled`` on a 429 / 999, the sign-in wall, or no connection. Also
-    used by the LinkedIn search source (#257)."""
+    ``Throttled`` on a 429 / 999, the sign-in wall, or no connection. The
+    LinkedIn search (#257) passes ``url``, the job's public page (the same
+    markup, whole), instead of ``GUEST_URL``."""
     client.cookies.clear()  # never send cookies back
     try:
-        reply = await client.get(GUEST_URL.format(id=job_id), headers=GUEST_HEADERS)
+        reply = await client.get(
+            url or GUEST_URL.format(id=job_id), headers=GUEST_HEADERS
+        )
     except httpx.HTTPError as exc:
         raise Throttled(f"couldn't reach LinkedIn ({type(exc).__name__})") from exc
     if reply.status_code in THROTTLED:

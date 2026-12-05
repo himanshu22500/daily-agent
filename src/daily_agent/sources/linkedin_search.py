@@ -20,9 +20,11 @@ cookies, so the reader's LinkedIn account is never involved.
 - **Filter.** Results go through ``job_filter.prefilter`` (titles, cities,
   avoid words); jobs already in the inbox (this id, or the same job from
   elsewhere) are dropped; the newest ``max_new`` left are read in full from
-  the guest job page (``linkedin_alerts.read_guest_page``: the description,
-  and how it's applied to). Each new job costs a Claude score, hence the cap.
-  Searching stops once that many are waiting to be read.
+  the job's public page, the card's own link: the description, and how it's
+  applied to (``read_guest_page`` parses it; the guest ``jobPosting`` API
+  refused this IP in testing while the public page answered). Each new job
+  costs a Claude score, hence the cap. Searching stops once that many are
+  waiting to be read.
 - **Pacing.** One request at a time, 3-8 s apart (random), no cookies, with
   a browser's User-Agent, sent through the system's ``curl``
   (``CurlTransport``: LinkedIn refuses Python's own HTTP stack, whatever its
@@ -47,6 +49,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -205,18 +208,30 @@ class SearchCard:
     location: str = ""
     posted: str = ""  # "22 hours ago"
     listed_on: str = ""  # "2026-12-04"
+    link: str = ""  # its public page: https://in.linkedin.com/jobs/view/<slug>-<id>
 
 
 def _short(text: str) -> str:
     return text[:MAX_SHORT].strip()
 
 
-def _card_id(node: Node) -> str:
-    urn = _URN.search(node.attrs.get("data-entity-urn", ""))
-    if urn:
-        return urn.group(1)
+def _card_link(node: Node) -> str:
+    """The card's link to the job's public page, without tracking params."""
     link = next((n for n in node.walk() if n.tag == "a" and n.attrs.get("href")), None)
-    return job_id_of(link.attrs["href"]) if link is not None else ""
+    if link is None:
+        return ""
+    parts = urlsplit(link.attrs["href"])
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not (
+        host == "linkedin.com" or host.endswith(".linkedin.com")
+    ):
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def _card_id(node: Node, link: str) -> str:
+    urn = _URN.search(node.attrs.get("data-entity-urn", ""))
+    return urn.group(1) if urn else job_id_of(link)
 
 
 def parse_search_page(markup: str) -> list[SearchCard]:
@@ -227,7 +242,8 @@ def parse_search_page(markup: str) -> list[SearchCard]:
             "data-entity-urn"
         ):
             continue
-        job = _card_id(node)
+        link = _card_link(node)
+        job = _card_id(node, link)
         if not job or job in cards:
             continue
         when = next((n for n in node.walk() if n.tag == "time"), None)
@@ -238,6 +254,7 @@ def parse_search_page(markup: str) -> list[SearchCard]:
             location=_short(text_of(node.first("job-search-card__location"))),
             posted=text_of(when),
             listed_on=when.attrs.get("datetime", "") if when is not None else "",
+            link=link if job_id_of(link) == job else "",
         )
         if card.title:
             cards[job] = card
@@ -374,8 +391,9 @@ class LinkedInSearch:
                 follow_redirects=False,
                 headers=HEADERS,
             ) as client:
-                fresh = await self.search(client, picked, profile, run)
-                await self.read(client, fresh, found, run)
+                links: dict[str, str] = {}
+                fresh = await self.search(client, picked, profile, run, links)
+                await self.read(client, fresh, found, run, links)
         except Throttled as exc:
             run.stopped = _stop_reason(exc)
             _LOG.warning("LinkedIn search: %s", run.summary())
@@ -394,9 +412,11 @@ class LinkedInSearch:
         picked: list[Query],
         profile: Profile,
         run: SearchRun,
+        links: dict[str, str],
     ) -> list[NewPosting]:
         """The jobs ``picked`` find that fit the profile and aren't in the
-        inbox, as the search shows them: the newest ``max_new``."""
+        inbox, as the search shows them: the newest ``max_new``. Each job's
+        public page goes into ``links``."""
         seen: set[str] = set()
         fresh: list[NewPosting] = []
         for query in picked:
@@ -408,6 +428,7 @@ class LinkedInSearch:
                 run.pages += 1
                 listed = [self._posting(c) for c in cards if c.job_id not in seen]
                 seen.update(c.job_id for c in cards)
+                links.update((c.job_id, c.link) for c in cards if c.link)
                 run.listed += len(listed)
                 fits = prefilter(listed, profile, cap=len(listed))
                 run.unfit += len(listed) - len(fits)
@@ -427,12 +448,18 @@ class LinkedInSearch:
         fresh: list[NewPosting],
         found: list[NewPosting],
         run: SearchRun,
+        links: dict[str, str],
     ) -> None:
-        """Each of ``fresh`` with its guest job page read, into ``found``
-        (as it goes, so a stop keeps what was read)."""
+        """Each of ``fresh`` with its public job page read (the card's link,
+        as a browser would open it), into ``found`` as it goes, so a stop
+        keeps what was read."""
         for posting in fresh:
             await self._rest(run)
-            page = await read_guest_page(client, posting.external_id)
+            page = await read_guest_page(
+                client,
+                posting.external_id,
+                url=links.get(posting.external_id) or posting.url,
+            )
             if page is None or not page.usable:
                 run.gone += 1
                 continue
