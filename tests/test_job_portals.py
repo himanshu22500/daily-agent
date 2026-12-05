@@ -1,9 +1,11 @@
 """Naukri and Instahyre from the logged-in session (#236): reading each site's
 answers, telling a sign-out or a refusal apart, the two sources against a fake
 browser (lists, the profile pre-filter, known jobs, the read cap, closed jobs,
-stops), the day's wait after a stop, and the CLI wiring. Offline: the answers
-below are shaped like the sites' real ones (seen on 2026-12-04) with made-up
-values; tmp_path SQLite (or Postgres in CI)."""
+stops), Naukri's keyword searches (#256), the day's wait after a stop, and the
+CLI wiring. Offline: the answers below are shaped like the sites' real ones
+(seen on 2026-12-04) with made-up values; ``fixtures/naukri/search.json`` is a
+real search answer (2026-12-05) cut down, with made-up company names;
+tmp_path SQLite (or Postgres in CI)."""
 
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import json
 import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +27,7 @@ from daily_agent.feed.job_postings import (
     JobPostings,
     NewPosting,
 )
-from daily_agent.feed.job_profile import JobProfile
+from daily_agent.feed.job_profile import JobProfile, Profile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.sources import job_portals
 from daily_agent.sources.job_portals import (
@@ -33,10 +36,12 @@ from daily_agent.sources.job_portals import (
     NAUKRI,
     NAUKRI_RECOM_API,
     NAUKRI_RECOMMENDED,
+    NAUKRI_SEARCH_CAPTURE,
     STOPPED_WAIT,
     Fetched,
     InstahyreSource,
     Loaded,
+    NaukriSearch,
     NaukriSource,
     PortalStopped,
     fetch_stop,
@@ -48,6 +53,8 @@ from daily_agent.sources.job_portals import (
     naukri_full,
     naukri_jobs,
     naukri_listed,
+    naukri_searches,
+    naukri_turn,
     ordinary_user_agent,
     page_stop,
     portal_sources,
@@ -56,6 +63,9 @@ from daily_agent.sources.job_portals import (
 
 NOW = datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 4)
+SEARCH_ANSWER = json.loads(
+    (Path(__file__).parent / "fixtures" / "naukri" / "search.json").read_text()
+)
 
 
 @pytest.fixture
@@ -385,6 +395,7 @@ async def _no_sleep(_seconds):
 
 
 def naukri(db, fake, **kw):
+    kw.setdefault("searches", 0)  # the searches' own tests turn them on
     return NaukriSource(db, browser=fake, sleep=_no_sleep, **kw)
 
 
@@ -577,6 +588,240 @@ def test_instahyre_logged_out_answer_raises(db):
         asyncio.run(instahyre(db, fake).find(since=None))
 
 
+# --- Naukri's keyword searches (#256) -------------------------------------------- #
+def test_naukri_search_answer_reads_like_recommendations():
+    found = naukri_jobs([SEARCH_ANSWER])
+    assert [p.external_id for p in found] == [
+        "051226015953",
+        "041226026420",
+        "021226503075",
+        "021226000104",
+    ]  # newest first
+    first = found[0]
+    assert (first.source, first.title, first.company, first.location) == (
+        NAUKRI,
+        "Generative AI Engineer",
+        "Beta Systems",
+        "Remote",
+    )
+    assert first.url == (
+        "https://www.naukri.com/job-listings-generative-ai-engineer-beta-systems"
+        "-india-2-to-5-years-051226015953"
+    )
+    assert "Experience: 2-5 Yrs" in first.description
+    assert "Salary: 15-30 Lacs PA" in first.description
+
+
+def test_search_url_is_the_one_naukris_search_box_opens():
+    city = NaukriSearch("Backend Engineer", "bengaluru")
+    assert city.url(years=3) == (
+        "https://www.naukri.com/backend-engineer-jobs-in-bengaluru"
+        "?k=backend%20engineer&l=bengaluru&experience=3&jobAge=3"
+    )
+    remote = NaukriSearch("AI Engineer", remote=True)
+    assert remote.url(years=3.5, days=1) == (
+        "https://www.naukri.com/ai-engineer-jobs"
+        "?k=ai%20engineer&experience=3&jobAge=1&wfhType=2"
+    )
+    anywhere = NaukriSearch("Node Developer").url()
+    assert (
+        anywhere
+        == "https://www.naukri.com/node-developer-jobs?k=node%20developer&jobAge=3"
+    )
+
+
+def test_searches_come_from_the_profiles_roles_cities_and_remote():
+    profile = Profile(
+        roles=[
+            "Software Engineer",
+            "Backend Engineer",
+            "SDE2",  # = Software Engineer: searched once
+            "Golang Developer",
+            "Developer",  # too broad to search alone
+        ],
+        locations=["Bangalore", "Gurugram", "Bengaluru", "Remote"],
+        years=3,
+    )
+    searches = naukri_searches(profile)
+    keywords = list(dict.fromkeys(s.keyword for s in searches))
+    # The roles first; then the backend / AI keywords that fit them ("Developer"
+    # fits them all), the same role spelt differently only once.
+    assert keywords == [
+        "Software Engineer",
+        "Backend Engineer",
+        "Golang Developer",
+        "Java Backend Developer",
+        "Node Developer",
+        "Python Developer",
+        "AI Engineer",
+        "LLM Engineer",
+        "Generative AI Engineer",
+    ]
+    # Each keyword in each city (Bangalore = Bengaluru), then remote: "Remote"
+    # in the cities counts as remote being fine.
+    assert searches[:3] == [
+        NaukriSearch("Software Engineer", "bengaluru"),
+        NaukriSearch("Software Engineer", "gurugram"),
+        NaukriSearch("Software Engineer", remote=True),
+    ]
+    assert len(searches) == 9 * 3
+
+
+def test_extra_keywords_only_when_they_fit_the_roles_and_arent_avoided():
+    narrow = Profile(roles=["Backend Engineer"], remote_ok=True, avoid=["Java"])
+    assert naukri_searches(narrow) == [NaukriSearch("Backend Engineer", remote=True)]
+    with_ai = Profile(roles=["Backend Engineer", "AI Engineer (LLM)"])
+    keywords = [s.keyword for s in naukri_searches(with_ai)]
+    # No cities and remote not ticked: anywhere. Brackets are notes, not words.
+    assert keywords == [
+        "Backend Engineer",
+        "AI Engineer",
+        "Java Backend Developer",
+        "Generative AI Engineer",
+    ]
+    assert naukri_searches(with_ai)[0] == NaukriSearch("Backend Engineer")
+    assert naukri_searches(Profile(locations=["Mumbai"], remote_ok=True)) == []
+
+
+def test_searches_take_turns_round_the_list():
+    searches = list(range(10))
+    assert naukri_turn(searches, 4, 0) == [0, 1, 2, 3]
+    assert naukri_turn(searches, 4, 1) == [4, 5, 6, 7]
+    assert naukri_turn(searches, 4, 2) == [8, 9, 0, 1]
+    assert naukri_turn(searches, 20, 7) == searches
+    assert naukri_turn(searches, 0, 3) == []
+    assert naukri_turn([], 4, 3) == []
+
+
+def _search_profile(db):
+    JobProfile(db).save(
+        {
+            "roles": "Backend Engineer, AI Engineer",
+            "locations": "Bengaluru",
+            "remote_ok": "1",
+            "years": "3",
+        }
+    )
+
+
+def _slot_clock(slot, every=timedelta(hours=2)):
+    """A clock at check ``slot`` of the searches' turns."""
+    moment = datetime.fromtimestamp(slot * every.total_seconds() + 60, timezone.utc)
+    return lambda: moment
+
+
+def test_naukri_check_runs_its_turn_of_searches_through_the_same_path(db):
+    _search_profile(db)
+    # The turns: Backend Engineer in Bengaluru / remote, AI Engineer in
+    # Bengaluru / remote, then the extras that fit. Slot 1 of 2 a check: AI.
+    blr_job = n_job("041226000010", "AI Engineer", "Delta", days_ago=0)
+    rec_job = n_job("031226000001", "Backend Engineer", "Acme", days_ago=1)
+    known = SEARCH_ANSWER["jobDetails"][2]
+    JobPostings(db).add(naukri_listed(known), now=NOW)  # already in the inbox
+    pages = {
+        r"/ai-engineer-jobs-in-bengaluru\?": Loaded(
+            "https://www.naukri.com/ai-engineer-jobs-in-bengaluru",
+            "Ai Engineer Jobs In Bengaluru",
+            captured=[recom(blr_job, clusters=())],
+        ),
+        r"/ai-engineer-jobs\?.*wfhType=2": Loaded(
+            "https://www.naukri.com/ai-engineer-jobs",
+            "Ai Engineer Jobs",
+            captured=[SEARCH_ANSWER],
+        ),
+    }
+    fake = naukri_fake(home_jobs=[rec_job], pages=pages)
+    source = naukri(db, fake, searches=2, clock=_slot_clock(1))
+    found = asyncio.run(source.find(since=None))
+    searched = [c for c in fake.calls if c[0] == "goto" and "-jobs" in c[1]]
+    assert [(c[1].split("?")[0], c[2]) for c in searched] == [
+        ("https://www.naukri.com/ai-engineer-jobs-in-bengaluru", NAUKRI_SEARCH_CAPTURE),
+        ("https://www.naukri.com/ai-engineer-jobs", NAUKRI_SEARCH_CAPTURE),
+    ]
+    assert "experience=3&jobAge=3" in searched[0][1]
+    # Recommended and searched jobs together, one source, known ones dropped,
+    # each read in full from its own page.
+    assert {p.external_id for p in found} == {
+        "031226000001",
+        "041226000010",
+        "051226015953",
+        "041226026420",
+        "021226503075",
+    }
+    assert {p.source for p in found} == {NAUKRI}
+    assert all("We build payments." in p.description for p in found)
+    run = source.last_run
+    assert (run.listed, run.searched, run.known, run.read) == (6, 2, 1, 5)
+    assert "6 listed (with 2 searches)" in run.summary()
+    # The next check takes the next turn.
+    source.clock = _slot_clock(2)
+    fake.calls.clear()
+    asyncio.run(source.find(since=None))
+    later = [c[1] for c in fake.calls if c[0] == "goto" and "-jobs" in c[1]]
+    assert [u.split("?")[0] for u in later] == [
+        "https://www.naukri.com/java-backend-developer-jobs-in-bengaluru",
+        "https://www.naukri.com/java-backend-developer-jobs",
+    ]
+
+
+def test_search_reads_are_capped_with_the_rest(db):
+    _search_profile(db)
+    pages = {
+        r"/ai-engineer-jobs\?": Loaded(
+            "https://www.naukri.com/ai-engineer-jobs", "Jobs", captured=[SEARCH_ANSWER]
+        ),
+        r"-jobs(-in-[a-z]+)?\?": Loaded("https://www.naukri.com/x-jobs", "Jobs"),
+    }
+    source = naukri(
+        db, naukri_fake(pages=pages), searches=2, reads=2, clock=_slot_clock(1)
+    )
+    found = asyncio.run(source.find(since=None))
+    assert [p.external_id for p in found] == ["051226015953", "041226026420"]
+    assert (source.last_run.fit, source.last_run.read) == (4, 2)
+
+
+def test_a_failed_search_is_skipped_but_a_block_stops_the_check(db):
+    _search_profile(db)
+    rec_job = n_job("031226000001", "Backend Engineer", "Acme")
+    fake = naukri_fake(home_jobs=[rec_job])
+    original = fake.goto
+
+    async def goto(url, *, capture=""):
+        if "/backend-engineer-jobs-in-bengaluru?" in url:
+            raise TimeoutError("Timeout 45000ms exceeded")
+        if "/backend-engineer-jobs?" in url:
+            fake.calls.append(("goto", url, capture))
+            return Loaded(url, "Backend Engineer Jobs", captured=[recom(clusters=())])
+        return await original(url, capture=capture)
+
+    fake.goto = goto
+    source = naukri(db, fake, searches=2, clock=_slot_clock(0))
+    found = asyncio.run(source.find(since=None))
+    assert [p.external_id for p in found] == ["031226000001"]
+    assert source.last_run.searched == 1
+    # A search page Naukri blocks ends the check, as any other page does.
+    blocked = naukri_fake(
+        home_jobs=[rec_job],
+        pages={
+            r"-jobs-in-bengaluru\?": Loaded("https://www.naukri.com/", "Access Denied")
+        },
+    )
+    with pytest.raises(PortalStopped, match="Naukri refused the check"):
+        asyncio.run(
+            naukri(db, blocked, searches=2, clock=_slot_clock(0)).find(since=None)
+        )
+
+
+def test_no_searches_when_off_or_without_roles(db):
+    rec_job = n_job("031226000001", "Backend Engineer", "Acme")
+    fake = naukri_fake(home_jobs=[rec_job])
+    JobProfile(db).save({"locations": "Bengaluru", "remote_ok": "1"})
+    asyncio.run(naukri(db, fake, searches=4).find(since=None))  # no roles
+    _search_profile(db)
+    asyncio.run(naukri(db, fake, searches=0).find(since=None))  # off
+    assert not [c for c in fake.calls if c[0] == "goto" and "-jobs" in c[1]]
+
+
 # --- in the jobs inbox ------------------------------------------------------------ #
 def _sync(db, sources, clock):
     async def never(_request):
@@ -615,23 +860,34 @@ def test_stop_is_recorded_and_waits_a_day_then_a_login_check_clears_it(db):
 
 
 def test_portal_sources_are_both_sites_every_n_hours(db):
-    sources = portal_sources(db, hours=2, reads=5, browser=FakeBrowser())
+    sources = portal_sources(db, hours=2, reads=5, searches=3, browser=FakeBrowser())
     assert [s.name for s in sources] == [NAUKRI, INSTAHYRE]
     assert all(s.interval == timedelta(hours=2) and s.reads == 5 for s in sources)
+    assert sources[0].searches == 3
     assert portal_sources(db, hours=0)[0].every == timedelta(minutes=30)
+    # The defaults (#256): every 2 h, 25 full posts, 4 searches.
+    naukri_default = portal_sources(db)[0]
+    assert naukri_default.every == timedelta(hours=2)
+    assert (naukri_default.reads, naukri_default.searches) == (25, 4)
 
 
 # --- CLI wiring -------------------------------------------------------------------- #
 def test_portals_are_wired_only_where_a_session_was_saved(monkeypatch, tmp_path, db):
     settings = SimpleNamespace(
-        db=db, job_portals=True, job_portal_hours=3.0, job_portal_reads=8
+        db=db,
+        job_portals=True,
+        job_portal_hours=3.0,
+        job_portal_reads=8,
+        naukri_searches=2,
     )
     monkeypatch.setattr(job_portals, "PROFILE_DIR", tmp_path / "missing")
     assert cli._portal_sources(settings) == []
     saved = tmp_path / "jobs-browser"
     saved.mkdir()
     monkeypatch.setattr(job_portals, "PROFILE_DIR", saved)
-    assert [s.name for s in cli._portal_sources(settings)] == [NAUKRI, INSTAHYRE]
+    wired = cli._portal_sources(settings)
+    assert [s.name for s in wired] == [NAUKRI, INSTAHYRE]
+    assert wired[0].searches == 2
     settings.job_portals = False
     assert cli._portal_sources(settings) == []
 

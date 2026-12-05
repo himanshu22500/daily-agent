@@ -1,0 +1,124 @@
+{
+ "noOfJobs": 76,
+ "jobDetails": [
+  {
+   "title": "GenAI / Agentic AI Engineer",
+   "jobId": "041226026420",
+   "companyName": "Acme AI Labs",
+   "footerPlaceholderLabel": "1 Day Ago",
+   "tagsAndSkills": "Generation,Python,Artificial Intelligence",
+   "placeholders": [
+    {
+     "type": "experience",
+     "label": "3-4 Yrs"
+    },
+    {
+     "type": "salary",
+     "label": "Not disclosed"
+    },
+    {
+     "type": "location",
+     "label": "Remote"
+    }
+   ],
+   "jdURL": "/job-listings-genai-agentic-ai-engineer-acme-ai-labs-bengaluru-3-to-4-years-041226026420",
+   "jobDescription": "GenAI / Agentic AI Engineer\nExp- 3–4 years total; 1.5+ years hands-on with LLMs, RAG or agents in  production or serious POCs Engagement \nShift- US\n\nFull Time Contract Opportunity\nFully Remote\n\nDomain-\nBanking / BFSI – Anti-Money Laundering",
+   "createdDate": 1796382824240,
+   "mode": "jp",
+   "experienceText": "Associate level",
+   "minimumExperience": "3",
+   "maximumExperience": "4",
+   "companyApplyJob": false
+  },
+  {
+   "title": "Generative AI Engineer",
+   "jobId": "051226015953",
+   "companyName": "Beta Systems",
+   "footerPlaceholderLabel": "Few Hours Ago",
+   "tagsAndSkills": "Artificial Intelligence,Languages,Intelligence,Python,System,Generation,Large",
+   "placeholders": [
+    {
+     "type": "experience",
+     "label": "2-5 Yrs"
+    },
+    {
+     "type": "salary",
+     "label": "15-30 Lacs PA"
+    },
+    {
+     "type": "location",
+     "label": "Remote"
+    }
+   ],
+   "jdURL": "/job-listings-generative-ai-engineer-beta-systems-india-2-to-5-years-051226015953",
+   "jobDescription": "Strong practical experience developing AI Agents,Agentic AI workflows,and multi-agent systems<br><br>Experience with agent orchestration,task delegation,agent routing,tool / function calling,and multi-step workflow execution<br><br>Develop RAG and knowledge retrieval capabilities using embeddings and vector databases to support agent workflows where required",
+   "createdDate": 1796475684112,
+   "mode": "jp",
+   "experienceText": "Associate level",
+   "minimumExperience": "2",
+   "maximumExperience": "5",
+   "companyApplyJob": false
+  },
+  {
+   "title": "AI Engineer - Work from Home & Immediate joiners are needed",
+   "jobId": "021226000104",
+   "companyName": "Beta Systems",
+   "footerPlaceholderLabel": "3 Days Ago",
+   "tagsAndSkills": "Python,API,Generation,Artificial Intelligence",
+   "placeholders": [
+    {
+     "type": "experience",
+     "label": "2-5 Yrs"
+    },
+    {
+     "type": "salary",
+     "label": "Not disclosed"
+    },
+    {
+     "type": "location",
+     "label": "Remote"
+    }
+   ],
+   "jdURL": "/job-listings-ai-engineer-work-from-home-immediate-joiners-are-needed-beta-systems-india-2-to-5-years-021226000104",
+   "jobDescription": "Strong practical experience developing AI Agents,Agentic AI workflows,and multi-agent systems<br><br>Experience with agent orchestration,task delegation,agent routing,tool / function calling,and multi-step workflow execution<br><br>Develop RAG and knowledge retrieval capabilities using embeddings and vector databases to support agent workflows where required",
+   "createdDate": 1796151858512,
+   "mode": "jp",
+   "experienceText": "Associate level",
+   "minimumExperience": "2",
+   "maximumExperience": "5",
+   "companyApplyJob": false
+  },
+  {
+   "title": "AI / LLM Engineer",
+   "jobId": "021226503075",
+   "companyName": "Gamma Soft",
+   "footerPlaceholderLabel": "3 Days Ago",
+   "tagsAndSkills": "Artificial Intelligence,Review,Gemini,Parsing,GIT,Python,AWS,React.js",
+   "placeholders": [
+    {
+     "type": "experience",
+     "label": "2-5 Yrs"
+    },
+    {
+     "type": "salary",
+     "label": "Not disclosed"
+    },
+    {
+     "type": "location",
+     "label": "Remote"
+    }
+   ],
+   "jdURL": "/job-listings-ai-llm-engineer-gamma-soft-remote-2-to-5-years-021226503075",
+   "jobDescription": "Experience . 2 to 5 years . Job Type . Full time .",
+   "createdDate": 1796210202000,
+   "mode": "crawled",
+   "experienceText": "Associate level",
+   "minimumExperience": "2",
+   "maximumExperience": "5",
+   "companyApplyJob": true,
+   "applyRedirectUrl": "https://careers.gamma-soft.example/ai-llm-engineer/"
+  }
+ ],
+ "isLoggedIn": true,
+ "variantName": "reg_algo_1"
+}
