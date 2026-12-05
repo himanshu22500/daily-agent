@@ -1727,6 +1727,25 @@ company's notes holds Claude's fit, the strengths to lead with, the gaps to
 prepare for, the resume sent, and every Q&A (replaced, never duplicated; the
 reader's own notes kept). The answers also go to the answers bank.
 
+## 2026-12-05 — The matcher takes AI-engineering roles; 3 years stretches to posts asking up to 5 (#260)
+
+Live data from Dec 3–5: 50 of 113 jobs scored under 60, mostly for "the post
+wants 4–6 years, you have 3", and AI roles weren't treated as the reader's
+field. The reader wants 30+ applications a day, with a backend + AI
+engineering profile. Decisions:
+
+- **Roles.** Backend, full-stack and AI engineering that builds software
+  (LLM apps, RAG, agents, evals, AI platform / ML infra) all fit, whatever
+  the stack. Frontend-only, mobile-only, QA, and research / model-training
+  roles are below 50. Data engineering, analytics and MLOps-only roles are
+  partial fits (50–69).
+- **Years.** The profile gets `stretch_years` (default 2; form: "Apply to
+  posts asking up to this many years more"). The matcher sees only
+  `max_post_years` = years + stretch. A post whose minimum is at or under it
+  is never pushed below 60 for years alone. Above it, or a Staff / Principal
+  / Architect / Director / Manager title, is below 50. The reader chose
+  "up to 5 years" with 3 years of experience.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

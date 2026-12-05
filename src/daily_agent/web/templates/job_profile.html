@@ -17,6 +17,7 @@
     <div class="fields">
       <label class="field field-wide"><span>Roles you want (comma-separated)</span><input name="roles" value="{{ val(f, 'roles') }}" maxlength="2000" placeholder="Backend engineer, SDE-2, Platform engineer"></label>
       <label class="field"><span>Years of experience</span><input name="years" value="{{ val(f, 'years') }}" inputmode="decimal" maxlength="5" placeholder="3.5"></label>
+      <label class="field"><span>Apply to posts asking up to this many years more</span><input name="stretch_years" value="{{ val(f, 'stretch_years') }}" inputmode="decimal" maxlength="5" placeholder="2"></label>
       <label class="field"><span>Level</span><input name="level" value="{{ val(f, 'level') }}" maxlength="200" placeholder="Mid-level (SDE-2)"></label>
       <label class="field field-wide"><span>Cities (comma-separated)</span><input name="locations" value="{{ val(f, 'locations') }}" maxlength="2000" placeholder="Bengaluru, Gurugram"></label>
       <label class="check"><input type="checkbox" name="remote_ok" value="1"{% if val(f, 'remote_ok') %} checked{% endif %}> Remote is fine</label>

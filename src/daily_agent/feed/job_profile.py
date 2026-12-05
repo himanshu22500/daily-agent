@@ -31,6 +31,8 @@ from .job_postings import company_name
 ROW_ID = "me"
 MAX_SHORT, MAX_ITEMS, MAX_ANSWERS = 200, 30, 50
 MAX_ANSWER = 2000
+# Years above the reader's that a post may ask for and still fit (#260).
+DEFAULT_STRETCH = 2.0
 # The applicant's contact details (#197): what application forms always ask.
 CONTACT_FIELDS = (
     "full_name",
@@ -69,6 +71,9 @@ class Profile:
     roles: list[str] = field(default_factory=list)  # "Backend engineer", "SDE-2"
     years: float | None = None  # years of experience
     level: str = ""  # "Mid-level (SDE-2)"
+    # How many years above ``years`` a post may ask for and still be a fit
+    # (#260): with 3 years and the default 2, posts asking up to 5 do.
+    stretch_years: float | None = None
     locations: list[str] = field(default_factory=list)  # cities
     remote_ok: bool = False
     hybrid_ok: bool = False
@@ -108,15 +113,28 @@ class Profile:
             return ""
         return f"{self.years:g}"
 
+    @property
+    def stretch(self) -> float:
+        return DEFAULT_STRETCH if self.stretch_years is None else self.stretch_years
+
+    @property
+    def max_post_years(self) -> float | None:
+        """The most years a post may ask for and still be a fit (#260)."""
+        return None if self.years is None else self.years + self.stretch
+
     def for_matcher(self) -> dict:
         """What Claude sees when it scores a job (no screening answers,
         contact details or timestamps; CTC stays, since pay fit is part of
-        the match)."""
+        the match). ``max_post_years`` is the years ceiling the matcher
+        holds posts to (#260)."""
         data = asdict(self)
         data.pop("answers")
         data.pop("updated_at")
+        data.pop("stretch_years")
         for name in CONTACT_FIELDS:
             data.pop(name)
+        top = self.max_post_years
+        data["max_post_years"] = None if top is None else round(top, 1)
         return data
 
     def for_applying(self) -> dict:
@@ -140,6 +158,9 @@ class Profile:
         form = {
             "roles": ", ".join(self.roles),
             "years": self.years_label,
+            "stretch_years": ""
+            if self.stretch_years is None
+            else f"{self.stretch_years:g}",
             "level": self.level,
             "locations": ", ".join(self.locations),
             "remote_ok": "1" if self.remote_ok else "",
@@ -287,6 +308,7 @@ def clean_profile(form: dict) -> Profile:
     return Profile(
         roles=_items(form.get("roles"), "Roles"),
         years=_years(form.get("years")),
+        stretch_years=_years(form.get("stretch_years")),
         level=_short(form.get("level"), "Level"),
         locations=_items(form.get("locations"), "Cities"),
         remote_ok=_flag(form.get("remote_ok")),
