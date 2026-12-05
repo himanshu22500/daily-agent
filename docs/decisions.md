@@ -1908,9 +1908,16 @@ can't be restricted by it, because it's never involved.
 
 Risks: guest endpoints aren't an API, and LinkedIn may change the markup
 (the parser then finds no jobs; nothing breaks) or rate-limit the IP. Limits
-are per IP and appeared after a handful of requests while building this
-(curl got the same 429). So requests go one at a time, 3-8 s apart, with a
-browser User-Agent, and the first 429 / 999, sign-in wall or challenge page
+are per IP. While building this, LinkedIn refused Python's own HTTP stack
+outright: httpx got a 429 (a JavaScript challenge) for a search that `curl`,
+with the same Chrome User-Agent and headers, got 200 for a second later, even
+with httpx over HTTP/2. It tells them apart by the TLS / HTTP/2 handshake,
+which no header changes. So the search sends its requests through the system
+`curl` (`sources/curl_transport.py`, an httpx transport: the code stays httpx
+and the tests keep `httpx.MockTransport`). The email alerts' guest-page reads
+still use httpx and likely meet the same 429; moving them to the curl
+transport is a one-line follow-up. Requests go one at a time, 3-8 s apart,
+and the first 429 / 999, sign-in wall or challenge page
 stops the check, records the error in `job_sources`, and pauses the search
 for 6 hours. The worst case is the home IP being refused the logged-out
 pages for a while, not anything on the account.

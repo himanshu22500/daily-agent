@@ -25,9 +25,11 @@ from daily_agent.feed.job_postings import (
 )
 from daily_agent.feed.job_profile import JobProfile, Profile
 from daily_agent.feed.job_sync import JobSync
+from daily_agent.sources.curl_transport import CurlTransport
 from daily_agent.sources.linkedin_alerts import LinkedInAlerts
 from daily_agent.sources.linkedin_search import (
     NAME,
+    SEARCH_URL,
     STOPPED,
     STOPPED_WAIT,
     LinkedInSearch,
@@ -312,6 +314,51 @@ def test_find_searches_filters_dedups_and_reads_jobs_in_full(db):
     run = search.last_run
     assert (run.listed, run.unfit, run.known, run.read) == (6, 3, 1, 2)
     assert "1 search(es), 1 page(s), 6 job(s)" in run.summary()
+
+
+def test_by_default_requests_go_through_curl_like_a_browser(db, monkeypatch):
+    """LinkedIn refuses Python's own HTTP stack, so the requests go through
+    the system's curl, with Chrome's User-Agent and no cookies."""
+    from daily_agent.sources import curl_transport
+
+    ran: list[tuple[str, ...]] = []
+
+    class Done:
+        returncode = 0
+
+        def __init__(self, out: bytes) -> None:
+            self.out = out
+
+        async def communicate(self, data=None):
+            return self.out, b""
+
+    async def fake_curl(*command, **kw):
+        ran.append(command)
+        url = command[command.index("--url") + 1]
+        body = (
+            page(card("4000000001", "Backend Engineer"))
+            if "/search?" in url
+            else fixture("guest_offsite.html")
+        )
+        head = "HTTP/2 200 \r\ncontent-type: text/html; charset=utf-8\r\n"
+        return Done(f"{head}set-cookie: bcookie=v2\r\n\r\n{body}".encode())
+
+    monkeypatch.setattr(curl_transport.asyncio, "create_subprocess_exec", fake_curl)
+    one_query(db)
+    search = LinkedInSearch(db, sleep=lambda s: asyncio.sleep(0), clock=lambda: NOW)
+    assert isinstance(search.transport, CurlTransport)
+    (found,) = asyncio.run(search.find(since=None))
+    assert found.external_id == "4000000001" and found.apply_kind == EXTERNAL
+    search_url = ran[0][ran[0].index("--url") + 1]
+    assert search_url.startswith(SEARCH_URL + "?keywords=Backend+Engineer")
+    assert (
+        ran[1][-1]
+        == "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4000000001"
+    )
+    for command in ran:
+        headers = [command[i + 1] for i, a in enumerate(command) if a == "--header"]
+        assert any(h.startswith("User-Agent: Mozilla/5.0") for h in headers)
+        assert not any(h.lower().startswith("cookie") for h in headers)
 
 
 def test_full_pages_are_followed_up_to_the_cap_and_known_pages_end_it(db):

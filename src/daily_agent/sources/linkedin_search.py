@@ -23,9 +23,10 @@ cookies, so the reader's LinkedIn account is never involved.
   the guest job page (``linkedin_alerts.read_guest_page``: the description,
   and how it's applied to). Each new job costs a Claude score, hence the cap.
   Searching stops once that many are waiting to be read.
-- **Pacing.** One request at a time, 3-8 s apart (random), a browser's
-  User-Agent (python-httpx's own got a 429 challenge in testing) and no
-  cookies. A 429 / 999, the sign-in wall or a challenge page stops the check
+- **Pacing.** One request at a time, 3-8 s apart (random), no cookies, with
+  a browser's User-Agent, sent through the system's ``curl``
+  (``CurlTransport``: LinkedIn refuses Python's own HTTP stack, whatever its
+  headers). A 429 / 999, the sign-in wall or a challenge page stops the check
   at once (``SourceStopped``): the jobs already read are kept, the stop is
   recorded in ``job_sources``, and the next check waits ``STOPPED_WAIT``.
 
@@ -58,6 +59,7 @@ from ..feed.job_postings import (
     city_of,
 )
 from ..feed.job_profile import JobProfile, Profile
+from .curl_transport import CurlTransport
 from .linkedin_alerts import (
     GUEST_HEADERS,
     JOB_URL,
@@ -84,7 +86,7 @@ POSTED_WITHIN = "r86400"  # f_TPR: the last 24 hours
 LEVELS = "3,4"  # f_E: associate, mid-senior
 REMOTE_ONLY = "2"  # f_WT: remote
 COUNTRY = "India"  # where remote jobs are searched (the reader is in India)
-# An ordinary browser; still no cookies.
+# An ordinary browser's request headers; still no cookies.
 HEADERS = {
     **GUEST_HEADERS,
     "User-Agent": (
@@ -330,7 +332,7 @@ class LinkedInSearch:
         self.per_check = max(1, per_check)
         self.pages = max(1, pages)
         self.max_new = max(0, max_new)
-        self.transport = transport
+        self.transport = transport or CurlTransport(timeout=TIMEOUT)
         self.sleep = sleep
         self.pause = pause
         self.clock = clock
