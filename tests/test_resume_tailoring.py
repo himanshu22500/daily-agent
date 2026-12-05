@@ -26,7 +26,7 @@ from daily_agent.agents.resume_tailor import (
 from daily_agent.db_copy import STORE_MODULES, store_tables
 from daily_agent.feed.job_postings import JobPostings
 from daily_agent.feed.job_profile import JobProfile
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ResumeWork
 from daily_agent.feed.resume import Resumes
 from daily_agent.feed.resume_tailoring import (
     DONE,
@@ -276,15 +276,11 @@ def test_nothing_is_tailored_without_a_resume(db):
     assert sync.store.get(p.id).state == FAILED and seen == []
 
 
-def test_the_ask_loop_tailors(db):
+def test_the_resume_loop_tailors(db):
     _setup(db, 88)
     seen: list = []
-
-    async def answer(request):
-        return "x"
-
     sync = TailorSync(db, _tailor(seen), today=lambda: TODAY)
-    report = asyncio.run(QuestionSync(db, answer, tailor=sync).run_once())
+    report = asyncio.run(ResumeWork(tailor=sync).run_once())
     assert report.written == 1 and len(seen) == 1
 
 

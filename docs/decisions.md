@@ -1842,6 +1842,44 @@ engineering profile. Decisions:
   / Architect / Director / Manager title, is below 50. The reader chose
   "up to 5 years" with 3 years of experience.
 
+## 2026-12-05 — The job pipeline has its own loops; scoring in parallel; the plan limit pauses Claude (#259)
+
+All background model work on the Mac used to run in one serial loop
+(`QuestionSync.run_once`), one `claude -p` at a time, so an Ask answer could
+wait behind a tailored resume build (several Opus calls, minutes) and
+scoring waited behind tailoring. The goal is 30+ applications a day.
+
+- **Loops.** The Ask loop keeps questions, mock interviews, the assistant,
+  company research and messages. The job pipeline runs beside it in
+  `feed/job_loops.py`, each loop with its own wake event in the web app:
+  `jobs` (find + score), `resumes` (decide → plan → build → drafts, in that
+  order), `applying` (Greenhouse / Lever / Ashby, Naukri / Instahyre on-site,
+  then application mail), and `quick`: starting Apply in my Chrome runs and
+  "Save to my resumes folder" (no Claude). Those two are what the reader
+  waits for, so they never queue behind a resume build or an application
+  pass; a folder copy is claimed once, so the resume loop may also do it.
+  Every web action wakes the loop that does its work. The loops start only
+  where `claude` exists, like the Ask loop (#114). `daily-agent questions
+  answer` now runs only the Ask work.
+- **One opener of the jobs browser.** Finding (Naukri / Instahyre sources)
+  and applying on those sites now run in different loops but share one
+  Chrome profile, which Chrome refuses to open twice ("ProcessSingleton").
+  `job_portals.chrome()` wraps each browser in a per-profile asyncio lock
+  (`sources/browser_lock.py`); whoever comes second waits.
+- **Parallel scoring.** `JobSync` scores up to `DAILY_AGENT_JOB_SCORE_PARALLEL`
+  (default 2) claimed postings at once with a semaphore.
+- **Plan limit.** A `claude` failure that says the plan's limit was hit (a 429,
+  "hit your … limit", "usage limit", "resets <time>") raises `PlanLimitError`
+  with the reset time read from the message (30 min when it can't be read)
+  and pauses a process-wide gate (`claude_code.PLAN_GATE`). While paused,
+  every Claude call fails fast without starting `claude`. Job scoring, resume
+  prep, tailoring, drafts and Ask answers put the item back without counting
+  an attempt (questions wait until the reset); the Naukri apply waits until
+  the reset without counting a try. One log line on pause, one on resume.
+  Not covered yet: Greenhouse / Lever / Ashby application prep (retried
+  after its claim expires), mock interviews, the assistant, research and
+  mail still count the failure as before.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

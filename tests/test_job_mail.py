@@ -83,7 +83,7 @@ from daily_agent.feed.job_search import (
     JobError,
     JobSearch,
 )
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ApplyWork
 from daily_agent.sources import gmail as gmail_module
 from daily_agent.sources.gmail import Gmail, MailItem
 from daily_agent.web.app import create_app
@@ -963,16 +963,12 @@ def test_the_timeline_shows_changes_from_email(db):
     assert "They went with others." in page and "Applied → Rejected" in page
 
 
-def test_the_ask_loop_runs_it(db):
+def test_the_applying_loop_runs_it(db):
     swiggy = JobSearch(db).save_company({"name": "Swiggy"})
     sync = make_sync(
         db, [mail("m1", "Sorry")], {"Sorry": verdict(REJECTION, swiggy.id)}
     )
-
-    async def answer(request):
-        return "x"
-
-    report = asyncio.run(QuestionSync(db, answer, job_mail=sync).run_once())
+    report = asyncio.run(ApplyWork(job_mail=sync).run_once())
     assert report.written == 1
     assert JobSearch(db).company(swiggy.id).stage == REJECTED
 
@@ -980,7 +976,7 @@ def test_the_ask_loop_runs_it(db):
 def test_it_is_wired_only_where_gmail_is_connected(db):
     plain = Settings(_env_file=None, db_path=db, gmail_refresh_token="")
     assert cli._job_mail_sync(plain, "claude-code:x") is None
-    assert cli._question_sync(plain).job_mail is None
+    assert cli._job_loops(plain).applying.job_mail is None
     connected = Settings(
         _env_file=None,
         db_path=db,
@@ -993,7 +989,7 @@ def test_it_is_wired_only_where_gmail_is_connected(db):
     sync = cli._job_mail_sync(connected, "claude-code:x")
     assert isinstance(sync, JobMailSync) and isinstance(sync.gmail, Gmail)
     assert str(sync.zone) == "Asia/Kolkata" and sync.feed_url == "https://feed.example"
-    assert isinstance(cli._question_sync(connected).job_mail, JobMailSync)
+    assert isinstance(cli._job_loops(connected).applying.job_mail, JobMailSync)
 
 
 def test_the_table_is_copied():

@@ -10,7 +10,7 @@ it fits the JD. A plan is asked for in two ways:
 - **By hand.** "Tailor resume" / "Tailor again" on a job, optionally with
   another resume.
 
-The Mac's Ask loop claims pending rows (a claim older than ``CLAIM_TTL``
+The Mac's resume loop claims pending rows (a claim older than ``CLAIM_TTL``
 was left by a crashed run and is taken again) and runs Claude. A failure is
 retried up to ``MAX_ATTEMPTS`` times and then stays failed until asked
 again. An earlier plan stays visible while a new one is made.
@@ -28,6 +28,7 @@ from pathlib import Path
 from sqlalchemy import Text, update
 from sqlmodel import Column, Field, SQLModel, select
 
+from ..agents.claude_code import PlanLimitError
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_tailor import Plan, TailorRequest
 from ..db import create_tables, make_engine, session_scope
@@ -202,6 +203,18 @@ class TailorStore:
                 )
             )
 
+    def release(self, posting_id: str) -> None:
+        """Pending again without counting the try (the Claude plan's limit was
+        hit, #259)."""
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(TailorRow)
+                .where(TailorRow.posting_id == posting_id)
+                .where(TailorRow.state == RUNNING)
+                .where(TailorRow.attempts > 0)
+                .values(state=PENDING, claimed_at=None, attempts=TailorRow.attempts - 1)
+            )
+
     def fail(
         self, posting_id: str, error: str, *, now: datetime, final: bool = False
     ) -> None:
@@ -320,6 +333,10 @@ class TailorSync:
             request, resume_id = made
             try:
                 plan = await self.tailor(request)
+            except PlanLimitError as exc:  # not this job's fault: no try counted
+                self.store.release(posting_id)
+                report.errors.append(f"tailor {posting.company}: {first_line(exc)}")
+                continue
             except Exception as exc:  # noqa: BLE001 - retried, then shown
                 error = first_line(exc)
                 self.store.fail(posting_id, error, now=self.clock())

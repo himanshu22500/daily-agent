@@ -81,7 +81,7 @@ from daily_agent.feed.job_postings import (
 from daily_agent.feed.job_profile import JobProfile, ProfileError
 from daily_agent.feed.job_search import APPLIED as STAGE_APPLIED
 from daily_agent.feed.job_search import JobSearch
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ApplyWork
 from daily_agent.feed.resume import Resumes
 from daily_agent.web.app import create_app
 
@@ -752,15 +752,11 @@ def test_only_approved_ats_jobs_are_queued(db):
     assert run(sync).queued == 0 and not drivers
 
 
-def test_the_ask_loop_runs_the_applications(db):
+def test_the_applying_loop_runs_the_applications(db):
     setup_profile(db)
     posting = approved(db)
     sync, _, _ = make_sync(db)
-
-    async def answer(request):
-        return "x"
-
-    report = asyncio.run(QuestionSync(db, answer, apply=sync).run_once())
+    report = asyncio.run(ApplyWork(apply=sync).run_once())
     assert report.written == 1
     assert sync.applications.latest(posting.id).state == REVIEW
 

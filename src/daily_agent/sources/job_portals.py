@@ -71,6 +71,7 @@ from ..feed.job_postings import (
 )
 from ..feed.job_profile import JobProfile, Profile
 from .ats_boards import html_text
+from .browser_lock import locked
 
 _LOG = logging.getLogger(__name__)
 
@@ -459,7 +460,8 @@ async def _fetched(response) -> Fetched:
 
 
 def chrome(*, headless: bool = True, profile_dir: Path | None = None) -> BrowserFactory:
-    return lambda: ChromeBrowser(profile_dir, headless=headless)
+    # One opener of the profile at a time: finding and applying share it (#259).
+    return lambda: locked(ChromeBrowser(profile_dir, headless=headless))
 
 
 # --- stops ---------------------------------------------------------------------- #

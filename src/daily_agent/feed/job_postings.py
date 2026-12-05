@@ -846,6 +846,17 @@ class JobPostings:
                 .values(score_error=str(error)[:300], updated_at=_iso(_now(now)))
             )
 
+    def release_score_claim(self, posting_id: str) -> None:
+        """Put a claimed posting back without counting the attempt: the
+        Claude plan's limit was hit (#259), which says nothing about the job."""
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(PostingRow)
+                .where(PostingRow.id == posting_id)
+                .where(PostingRow.score_attempts > 0)
+                .values(claimed_at=None, score_attempts=PostingRow.score_attempts - 1)
+            )
+
     # --- the reader's moves ---------------------------------------------------------- #
     def _move(
         self,

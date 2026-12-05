@@ -107,6 +107,7 @@ from ..feed.job_applications import (
     application_target,
 )
 from ..feed.job_apply import retry as retry_application
+from ..feed.job_loops import APPLYING, JOBS, LOOPS, QUICK, RESUMES, JobLoops
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
 from ..feed.prep import PrepStore, PrepSync
@@ -328,6 +329,8 @@ def create_app(
     questions: QuestionSync | None = None,
     question_loop: bool = False,
     question_poll_seconds: float = 15.0,
+    job_loops: JobLoops | None = None,
+    job_loop: bool = False,
     work_insights: bool = True,
     home: str = FOR_YOU,
     follow_up_after_days: int = 4,
@@ -349,6 +352,10 @@ def create_app(
     with ``questions`` and ``question_loop`` the server also answers them,
     checking for new ones every ``question_poll_seconds`` (issue #119). The
     same loop runs mock-interview turns (``questions.interviews``, #133).
+    With ``job_loops`` and ``job_loop`` the job pipeline runs beside it in
+    loops of its own (find and score, resumes, applying, and a quick one for
+    Apply in my Chrome and folder copies; #259), at the same poll interval,
+    each woken by the reader's actions.
 
     ``prep_mix`` is the share of a For you edition that is interview prep
     while the reader's Prep mode switch is on (issue #132).
@@ -418,6 +425,10 @@ def create_app(
     wake = asyncio.Event()
     ig_wake = asyncio.Event()
     ask_wake = asyncio.Event()
+    # The job pipeline's loops (#259), each woken when the reader acts.
+    job_wakes = {stage: asyncio.Event() for stage in LOOPS}
+    find_wake, resume_wake = job_wakes[JOBS], job_wakes[RESUMES]
+    apply_wake, quick_wake = job_wakes[APPLYING], job_wakes[QUICK]
 
     def post_media(key: str):
         """What to show for an Instagram story (None for anything else)."""
@@ -1454,7 +1465,7 @@ def create_app(
         except PostingError as exc:
             return _jobs_inbox(request, error=str(exc), form=form, status=400)
         if added is not None:
-            ask_wake.set()  # the Mac starts on its resume on its next pass
+            resume_wake.set()  # the Mac starts on its resume on its next pass
         if found is None:  # added and deleted meanwhile; nothing to show
             return RedirectResponse("/jobs", status_code=303)
         return RedirectResponse(
@@ -1510,13 +1521,13 @@ def create_app(
                 await run_in_threadpool(
                     retry_application, applications, postings, posting_id
                 )
-                ask_wake.set()
+                apply_wake.set()
                 return RedirectResponse(f"/jobs/{posting_id}/apply", status_code=303)
             elif do in _CHROME_DO:  # Apply in my Chrome (#243)
                 done = await run_in_threadpool(
                     _chrome_move, posting_id, do, str(form.get("note") or "")
                 )
-                ask_wake.set()
+                quick_wake.set()  # started at once
                 return RedirectResponse(
                     f"/jobs?tab={_job_tab(done.state)}#job-{done.id}", status_code=303
                 )
@@ -1576,7 +1587,7 @@ def create_app(
             return _jobs_inbox(
                 request, board_error=str(exc), board_form=form, status=400
             )
-        ask_wake.set()  # the Mac reads the new board on its next pass
+        find_wake.set()  # the Mac reads the new board on its next pass
         return RedirectResponse(f"/jobs?boards=1#board-{board.id}", status_code=303)
 
     async def jobs_board(request: Request) -> Response:
@@ -1707,8 +1718,10 @@ def create_app(
             return PlainTextResponse("No draft yet.", status_code=404)
         except DraftError as exc:
             return _tailor_page(request, posting, error=str(exc), status=400)
-        if do != "discard":
-            ask_wake.set()  # the Mac picks it up on its next pass
+        if do == "export":
+            quick_wake.set()  # copied to the folder at once, even mid-build
+        elif do != "discard":
+            resume_wake.set()  # the Mac picks it up on its next pass
         return RedirectResponse(here, status_code=303)
 
     def job_resume_file(request: Request) -> Response:
@@ -1794,7 +1807,7 @@ def create_app(
                 )
             except ApplicationError as exc:
                 return _apply_page(request, posting, error=str(exc), status=400)
-            ask_wake.set()
+            apply_wake.set()
             return RedirectResponse(back, status_code=303)
         if do not in ("save", "send"):
             return PlainTextResponse("Unknown action.", status_code=400)
@@ -1831,7 +1844,7 @@ def create_app(
             except ProfileError as exc:
                 return _apply_page(request, posting, error=str(exc), status=400)
         if do == "send":
-            ask_wake.set()  # the Mac's own server sends it right away
+            apply_wake.set()  # the Mac's own server sends it right away
             return RedirectResponse(back + "?saved=sent", status_code=303)
         return RedirectResponse(back + "?saved=1", status_code=303)
 
@@ -2458,6 +2471,13 @@ def create_app(
                     sync_forever(questions, ask_wake, idle=question_poll_seconds)
                 )
             )
+        if job_loops is not None and job_loop:
+            for stage, sync in job_loops.loops():
+                tasks.append(
+                    asyncio.create_task(
+                        sync_forever(sync, job_wakes[stage], idle=question_poll_seconds)
+                    )
+                )
         try:
             yield
         finally:

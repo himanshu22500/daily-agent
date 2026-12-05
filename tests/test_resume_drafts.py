@@ -32,7 +32,7 @@ from daily_agent.feed.job_postings import READY as READY_TO_APPLY
 from daily_agent.feed.job_postings import JobPostings
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ResumeWork
 from daily_agent.feed.resume import Resumes
 from daily_agent.feed.resume_drafts import (
     BUILD,
@@ -336,15 +336,11 @@ def test_tailored_resumes_go_after_base_ones_for_the_matcher(db):
     assert base.made_for == ""
 
 
-def test_the_ask_loop_builds(db):
+def test_the_resume_loop_builds(db):
     base, posting = _setup(db)
     DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
-
-    async def answer(request):
-        return "x"
-
     seen: list = []
-    report = asyncio.run(QuestionSync(db, answer, drafts=_sync(db, seen)).run_once())
+    report = asyncio.run(ResumeWork(drafts=_sync(db, seen)).run_once())
     assert report.written == 1 and len(seen) == 1
 
 

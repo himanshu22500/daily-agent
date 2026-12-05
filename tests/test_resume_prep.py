@@ -31,7 +31,7 @@ from daily_agent.agents.resume_tailor import parse_plan
 from daily_agent.db_copy import STORE_MODULES
 from daily_agent.feed.job_postings import APPROVED, JobPostings
 from daily_agent.feed.job_profile import JobProfile
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ResumeWork
 from daily_agent.feed.resume import Resumes
 from daily_agent.feed.resume_drafts import (
     BUILD,
@@ -96,10 +96,8 @@ async def _tailor(request):
 
 
 def _loop(db, prep):
-    """The Ask loop's resume steps: prep, plans, drafts."""
-    return QuestionSync(
-        db,
-        lambda request: "x",
+    """The resume loop: prep, plans, drafts (#259)."""
+    return ResumeWork(
         resume_prep=prep,
         tailor=TailorSync(
             db, _tailor, today=lambda: TODAY, clock=lambda: NOW, auto=False

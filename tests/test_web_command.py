@@ -47,6 +47,7 @@ def test_without_claude_nothing_is_written_in_the_background(started, tmp_path):
     # conftest points DAILY_AGENT_CLAUDE_BIN at a path that doesn't exist.
     kwargs, output = started()
     assert kwargs["video_loop"] is False and kwargs["prep_loop"] is False
+    assert kwargs["question_loop"] is False and kwargs["job_loop"] is False
     assert "No claude CLI here" in output
 
 
@@ -57,6 +58,9 @@ def test_with_claude_the_settings_decide(started, tmp_path, monkeypatch):
     monkeypatch.setenv("DAILY_AGENT_CLAUDE_BIN", str(fake))
     kwargs, output = started()
     assert kwargs["video_loop"] is True and kwargs["prep_loop"] is True
+    # The job pipeline's own loops (#259) run where the Ask loop does.
+    assert kwargs["question_loop"] is True and kwargs["job_loop"] is True
+    assert kwargs["job_loops"].jobs is not None
     assert "No claude CLI" not in output
     monkeypatch.setenv("DAILY_AGENT_WEB_PREP_SYNC", "false")
     kwargs, _ = started()

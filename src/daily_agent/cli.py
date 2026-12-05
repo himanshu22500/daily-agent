@@ -757,6 +757,9 @@ def web(
             questions=_question_sync(settings),
             question_loop=settings.web_ask_sync and writes,
             question_poll_seconds=settings.web_ask_poll_seconds,
+            # The job pipeline, in loops beside the Ask loop (#259).
+            job_loops=_job_loops(settings),
+            job_loop=settings.web_ask_sync and writes,
         ),
         host=bind,
         port=listen,
@@ -1542,7 +1545,9 @@ def _telegram_notifier(settings):
 
 
 def _question_sync(settings, model: str | None = None) -> QuestionSync:
-    """Answers to Ask questions, plus mock-interview turns (issue #133)."""
+    """Answers to Ask questions, plus mock-interview turns (issue #133), the
+    assistant, company research and messages. The job pipeline has loops of
+    its own (``_job_loops``, #259)."""
     from .agents.mock_interviewer import interview_turn
     from .agents.question_answerer import answer_question
     from .feed.mock_interviews import InterviewSync
@@ -1564,14 +1569,31 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
         assistant=_assistant_sync(settings, chosen),
         messages=_message_sync(settings),
         research=_research_sync(settings, chosen),
+    )
+
+
+def _job_loops(settings, model: str | None = None):
+    """The job pipeline on the Mac (#259), in loops beside the Ask loop: find
+    and score; resumes (decide, plan, build, save); applying (ATS, Naukri,
+    Instahyre, and application mail); quick (Apply in my Chrome starts and
+    "Save to my resumes folder")."""
+    from .feed.job_loops import ApplyWork, JobLoops, QuickWork, ResumeWork
+
+    chosen = model or settings.ask_model
+    drafts = _draft_sync(settings, chosen)
+    return JobLoops(
         jobs=_job_sync(settings, chosen),
-        apply=_apply_sync(settings, chosen),
-        job_mail=_job_mail_sync(settings, chosen),
-        tailor=_tailor_sync(settings, chosen),
-        resume_prep=_resume_prep(settings, chosen),
-        portal_apply=_portal_apply(settings, chosen),
-        chrome_apply=_chrome_apply(settings, chosen),
-        drafts=_draft_sync(settings, chosen),
+        resumes=ResumeWork(
+            resume_prep=_resume_prep(settings, chosen),
+            tailor=_tailor_sync(settings, chosen),
+            drafts=drafts,
+        ),
+        applying=ApplyWork(
+            apply=_apply_sync(settings, chosen),
+            portal_apply=_portal_apply(settings, chosen),
+            job_mail=_job_mail_sync(settings, chosen),
+        ),
+        quick=QuickWork(chrome_apply=_chrome_apply(settings, chosen), drafts=drafts),
     )
 
 
@@ -1611,7 +1633,7 @@ def _chrome_apply(settings, model: str):
 
 
 def _draft_sync(settings, model: str):
-    """Tailored resumes written and saved as PDFs (#220), in the Ask loop on
+    """Tailored resumes written and saved as PDFs (#220), in the resume loop on
     the Mac, and copied to the resumes folder there (#228). Chrome loads only
     when a resume is saved."""
     from datetime import datetime as _dt
@@ -1660,7 +1682,7 @@ def _resume_prep(settings, model: str):
 
 
 def _tailor_sync(settings, model: str):
-    """Resume tailoring plans per job (#216), made in the Ask loop on the Mac."""
+    """Resume tailoring plans per job (#216), made in the resume loop on the Mac."""
     from datetime import datetime as _dt
 
     from .agents.resume_tailor import tailor_resume
@@ -1719,7 +1741,7 @@ def _research_sync(settings, model: str):
 
 
 def _job_sync(settings, model: str):
-    """The jobs inbox (#192): find jobs and score them, in the Ask loop on the
+    """The jobs inbox (#192): find jobs and score them, in the jobs loop on the
     Mac. Sources plug in here (LinkedIn alerts, job boards: later issues)."""
     from datetime import datetime as _dt
 
@@ -1745,12 +1767,13 @@ def _job_sync(settings, model: str):
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
         auto_approve=settings.job_auto_approve_score,  # #258
+        parallel=settings.job_score_parallel,
     )
 
 
 def _apply_sync(settings, model: str, *, headless: bool | None = None):
     """Applications for approved Greenhouse / Lever / Ashby jobs (#197),
-    prepared and sent on the Mac in the Ask loop. Playwright loads only when
+    prepared and sent on the Mac in the applying loop. Playwright loads only when
     a form is opened, so the feed server never imports it."""
     from datetime import datetime as _dt
 
@@ -1834,7 +1857,7 @@ def _naukri_apply(settings, model: str, *, headless: bool = True):
 
 
 def _portal_apply(settings, model: str) -> list:
-    """The sites the Mac applies on, in the Ask loop (#238, #240)."""
+    """The sites the Mac applies on, in the applying loop (#238, #240)."""
     sites = (_instahyre_apply(settings), _naukri_apply(settings, model))
     return [site for site in sites if site is not None]
 
@@ -2549,7 +2572,7 @@ def jobs_login(
     ),
 ) -> None:
     """Log in to Naukri and Instahyre once, in the jobs browser on this Mac
-    (#236). Its session is what `jobs portals` and the Ask loop read jobs with;
+    (#236). Its session is what `jobs portals` and the jobs loop read jobs with;
     run this again whenever a site signs you out."""
     from .sources.job_portals import PROFILE_DIR, open_for_login
 
@@ -2649,7 +2672,7 @@ def jobs_instahyre_apply(
     limit: int = typer.Option(3, help="Try at most N jobs."),
     show: bool = typer.Option(False, "--show", help="Show the browser window."),
 ) -> None:
-    """Apply to waiting Instahyre jobs on Instahyre now (#238); the Ask loop
+    """Apply to waiting Instahyre jobs on Instahyre now (#238); the applying loop
     does this by itself. --dry-run clicks nothing."""
     settings = get_settings()
     _apply_on_site(
@@ -2670,7 +2693,7 @@ def jobs_naukri_apply(
     model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
 ) -> None:
     """Apply to waiting Naukri jobs on Naukri now (#240), Claude answering the
-    recruiter's questions; the Ask loop does this by itself. --dry-run clicks
+    recruiter's questions; the applying loop does this by itself. --dry-run clicks
     nothing."""
     settings = get_settings()
     _apply_on_site(

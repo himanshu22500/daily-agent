@@ -20,6 +20,12 @@ Every call is locked down, because prompts carry untrusted transcript text:
 Images (issue #107) are sent as base64 image blocks in a single
 ``--input-format stream-json`` user message, so the model can read them
 without being given any tool to open files.
+
+The Claude plan's usage limit (issue #259): a reply saying the limit was hit
+("You've hit your 5-hour limit · resets 4:40am (Asia/Calcutta)", or a bare 429)
+raises ``PlanLimitError`` with the reset time, and pauses ``PLAN_GATE`` until
+then. While it's paused every call fails fast with ``PlanLimitError`` without
+starting ``claude``, so the background loops wait instead of burning attempts.
 """
 
 from __future__ import annotations
@@ -27,12 +33,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Sequence
+from zoneinfo import ZoneInfo
+
+_LOG = logging.getLogger(__name__)
 
 PREFIX = "claude-code:"
 DEFAULT_TIMEOUT_SECONDS = 300.0
@@ -58,6 +70,185 @@ IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 
 class ClaudeCodeError(RuntimeError):
     """``claude -p`` failed, timed out, or returned no usable output."""
+
+
+class PlanLimitError(ClaudeCodeError):
+    """The Claude plan's usage limit was hit: no call works until ``resets_at``.
+
+    Work that counts attempts puts the item back without counting one."""
+
+    def __init__(self, message: str, *, resets_at: datetime) -> None:
+        super().__init__(message)
+        self.resets_at = resets_at
+
+
+# --- the plan's usage limit (#259) ------------------------------------------------ #
+# How long to pause when the reply doesn't say when the limit resets, and the
+# longest pause believed (a weekly limit resets within 7 days).
+PLAN_LIMIT_WAIT = timedelta(minutes=30)
+MAX_PLAN_WAIT = timedelta(days=8)
+_RESET_MARGIN = timedelta(minutes=1)  # resume just after the reset, not before
+
+_LIMIT_HIT = re.compile(
+    r"hit your\b[^.\n]{0,40}\blimit"
+    r"|\b(?:usage|5-hour|weekly|session|daily|plan|opus|sonnet)\s+limit\b",
+    re.IGNORECASE,
+)
+# "resets 4:40am (Asia/Calcutta)", "resets 3pm", "resets Dec 7, 4am (UTC)",
+# "resets at 16:00".
+_RESETS = re.compile(
+    r"\bresets\s+(?:at\s+)?"
+    r"(?:(?P<month>[A-Za-z]{3})[a-z]*\.?\s+(?P<day>\d{1,2}),?\s+(?:at\s+)?)?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<half>[ap])?\.?m?\.?"
+    r"(?:\s*\((?P<zone>[^)]+)\))?",
+    re.IGNORECASE,
+)
+_EPOCH = re.compile(r"\|\s*(\d{10})\b")  # "Claude AI usage limit reached|1764900000"
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
+
+def is_plan_limit(text: str, status: Any = None) -> bool:
+    """Whether a failed call's message (or HTTP ``status``) says the plan's
+    usage limit was hit."""
+    if str(status or "").strip() == "429":
+        return True
+    return bool(_LIMIT_HIT.search(text) or (_RESETS.search(text) and "limit" in text))
+
+
+# Old zone names Claude Code may print (it reads the zone from the OS), and the
+# current name of each: a system without the old links (CI's Ubuntu) has only
+# the current one.
+_ZONE_ALIASES = {
+    "asia/calcutta": "Asia/Kolkata",
+    "asia/katmandu": "Asia/Kathmandu",
+    "asia/saigon": "Asia/Ho_Chi_Minh",
+    "asia/rangoon": "Asia/Yangon",
+    "asia/dacca": "Asia/Dhaka",
+    "europe/kiev": "Europe/Kyiv",
+}
+
+
+def _zone(name: str | None, now: datetime) -> tzinfo:
+    if name:
+        name = name.strip()
+        for candidate in (name, _ZONE_ALIASES.get(name.lower(), "")):
+            if not candidate:
+                continue
+            try:
+                return ZoneInfo(candidate)
+            except (KeyError, ValueError):  # ZoneInfoNotFoundError is a KeyError
+                continue
+    return now.astimezone().tzinfo or timezone.utc  # this machine's zone
+
+
+def plan_reset(text: str, *, now: datetime) -> datetime | None:
+    """When the limit resets, read from the message (UTC); ``None`` if it
+    doesn't say, or says something unbelievable."""
+    epoch = _EPOCH.search(text)
+    if epoch:
+        moment = datetime.fromtimestamp(int(epoch.group(1)), tz=timezone.utc)
+    else:
+        found = _RESETS.search(text)
+        if not found:
+            return None
+        hour, minute = int(found["hour"]), int(found["minute"] or 0)
+        half = (found["half"] or "").lower()
+        if half:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if half == "p" else 0)
+        if hour > 23 or minute > 59:
+            return None
+        zone = _zone(found["zone"], now)
+        local = now.astimezone(zone)
+        if found["month"]:
+            month = found["month"].lower()
+            if month not in _MONTHS:
+                return None
+            try:
+                moment = datetime(
+                    local.year,
+                    _MONTHS.index(month) + 1,
+                    int(found["day"]),
+                    hour,
+                    minute,
+                    tzinfo=zone,
+                )
+            except ValueError:
+                return None
+            if moment < local - timedelta(days=1):  # "Jan 2" read on Dec 30
+                moment = moment.replace(year=local.year + 1)
+        else:
+            moment = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if moment <= local:
+                moment += timedelta(days=1)
+    moment = moment.astimezone(timezone.utc)
+    if not now < moment <= now + MAX_PLAN_WAIT:
+        return None
+    return moment + _RESET_MARGIN
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _shown(moment: datetime) -> str:
+    """A reset time for the log, in this machine's zone."""
+    return moment.astimezone().strftime("%H:%M %Z (%Y-%m-%d)")
+
+
+class PlanGate:
+    """Process-wide pause for Claude calls while the plan's limit holds.
+
+    ``limit_hit`` pauses it (one log line); ``check`` raises ``PlanLimitError``
+    while paused, and logs one line when the pause is over."""
+
+    def __init__(self, clock=_now) -> None:
+        self.clock = clock
+        self._until: datetime | None = None
+
+    def paused_until(self, now: datetime | None = None) -> datetime | None:
+        """The reset time while paused; ``None`` once it's passed."""
+        until = self._until
+        if until is None:
+            return None
+        if (now or self.clock()) < until:
+            return until
+        self._until = None
+        _LOG.warning("Claude plan limit has reset: resuming Claude work.")
+        return None
+
+    def limit_hit(
+        self, detail: str, *, text: str = "", now: datetime | None = None
+    ) -> PlanLimitError:
+        """Pause until the reset that ``detail`` (or the whole reply,
+        ``text``) names, else for ``PLAN_LIMIT_WAIT``; the error to raise."""
+        moment = now or self.clock()
+        until = plan_reset(f"{detail}\n{text}", now=moment) or moment + PLAN_LIMIT_WAIT
+        current = self.paused_until(moment)
+        if current is None:
+            _LOG.warning(
+                "Claude plan limit hit (%s): pausing Claude work until %s.",
+                detail[:120],
+                _shown(until),
+            )
+        if current is None or until > current:
+            self._until = until
+        return PlanLimitError(detail, resets_at=self._until or until)
+
+    def check(self, now: datetime | None = None) -> None:
+        """Raise ``PlanLimitError`` while paused."""
+        until = self.paused_until(now)
+        if until is not None:
+            raise PlanLimitError(
+                f"Claude plan limit: paused until {_shown(until)}", resets_at=until
+            )
+
+    def reset(self) -> None:
+        self._until = None
+
+
+PLAN_GATE = PlanGate()
 
 
 @dataclass(frozen=True)
@@ -215,7 +406,10 @@ def parse_output(stdout: bytes, *, want_structured: bool) -> ClaudeResult:
     if data.get("is_error") or data.get("subtype") not in (None, "success"):
         status = data.get("api_error_status")
         detail = message.splitlines()[0][:200] if message else "unknown error"
-        raise ClaudeCodeError(f"claude error{f' {status}' if status else ''}: {detail}")
+        error = f"claude error{f' {status}' if status else ''}: {detail}"
+        if is_plan_limit(message, status):  # pauses every Claude call (#259)
+            raise PLAN_GATE.limit_hit(error, text=message)
+        raise ClaudeCodeError(error)
     structured = data.get("structured_output")
     if want_structured and structured is None:
         raise ClaudeCodeError("claude returned no structured output")
@@ -239,8 +433,10 @@ async def run_claude(
 ) -> ClaudeResult:
     """One locked-down ``claude -p`` call; the prompt goes in on stdin.
 
-    ``images`` are shown to the model before the prompt.
+    ``images`` are shown to the model before the prompt. While the plan's
+    limit holds (``PLAN_GATE``), raises ``PlanLimitError`` without calling.
     """
+    PLAN_GATE.check()
     for image in images:
         if image.media_type not in IMAGE_TYPES:
             raise ValueError(f"unsupported image type {image.media_type!r}")
@@ -275,9 +471,13 @@ async def run_claude(
             raise ClaudeCodeError(f"claude timed out after {timeout:.0f}s") from exc
     if not stdout.strip():
         detail = stderr.decode(errors="replace").strip().splitlines()
-        raise ClaudeCodeError(
+        error = (
             f"claude exited {proc.returncode}: {(detail or ['no output'])[-1][:200]}"
         )
+        tail = "\n".join(detail[-5:])
+        if is_plan_limit(tail):
+            raise PLAN_GATE.limit_hit(error, text=tail)
+        raise ClaudeCodeError(error)
     result = parse_output(stdout, want_structured=json_schema is not None)
     SPEND.calls += 1
     SPEND.cost_usd += result.cost_usd
