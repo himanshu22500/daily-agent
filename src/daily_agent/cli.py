@@ -1756,6 +1756,10 @@ def _job_sync(settings, model: str):
     # LinkedIn's guest pages are read from the home IP, never the server.
     if settings.gmail_refresh_token:
         sources.append(_linkedin_alerts(settings))
+    # LinkedIn's public job search (#257), logged out: also from the home IP
+    # only, so only where claude runs (the Mac), never the server.
+    if settings.linkedin_search and claude_available():
+        sources.append(_linkedin_search(settings))
     sources.extend(_portal_sources(settings))
     return JobSync(
         settings.db,
@@ -1875,6 +1879,19 @@ def _linkedin_alerts(settings):
             settings.gmail_refresh_token,
         ),
         JobPostings(settings.db),
+    )
+
+
+def _linkedin_search(settings):
+    """LinkedIn's public job search, logged out, for the job profile (#257)."""
+    from .sources.linkedin_search import LinkedInSearch
+
+    return LinkedInSearch(
+        settings.db,
+        every=timedelta(hours=settings.linkedin_search_hours),
+        per_check=settings.linkedin_search_queries,
+        pages=settings.linkedin_search_pages,
+        max_new=settings.linkedin_search_new,
     )
 
 
