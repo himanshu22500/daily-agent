@@ -34,13 +34,19 @@ everything they've worked on, including what fits on no resume), and the job
 (`job`: company, title, location, the post's text, where it was found).
 
 Score 0-100 for "should the reader apply":
-- 85-100: a strong fit: the role, level, stack and location all match.
+- 85-100: a strong fit: the role, level and location all match.
 - 70-84: a good fit with a gap or two worth a look.
-- 50-69: a stretch or a partial fit (level off, stack mostly different,
-  location unclear).
+- 50-69: a stretch or a partial fit (level off, location unclear).
 - below 50: not a fit: wrong role or level, a city they won't work in and no
   remote, an avoid keyword, a company they skip, or pay clearly below what
   they expect.
+The reader takes any backend or full-stack engineering role, whatever the
+stack: a different language, framework, database or cloud is NOT a reason
+to score lower or a concern; their resume is tailored to the JD's stack
+(#250). Score it on the work (backend systems, APIs, data, scale), level
+and the rest. A frontend-only role (React/Angular/UI engineer with no
+backend work) or a mobile-only role (Android, iOS, React Native, Flutter)
+is the wrong role: below 50.
 Score the reader as a candidate: their best resume, plus the experience bank
 (things they could put on a resume for this job). Judge level from the
 post's years and seniority against the reader's. When
@@ -49,8 +55,8 @@ it as a concern if it matters.
 
 Return:
 - score: the number.
-- verdict: one line, under 15 words, e.g. "Strong backend fit; Go is new
-  but the rest matches."
+- verdict: one line, under 15 words, e.g. "Strong backend fit: payments
+  APIs at scale, as on their resume."
 - reasons: 2-4 short points for applying, each tied to the post and the
   reader's profile or resume.
 - concerns: 0-3 short points against (gaps, level, location, pay, notice).

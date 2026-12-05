@@ -4,22 +4,21 @@ A job the reader approves is in the **Resume** stage (#232) until its resume
 is final. ``ResumePrep`` does that work in the Ask loop, so the reader only
 reviews:
 
-1. **Decide.** Claude looks at every resume (including ones tailored for other
-   jobs) and the experience bank, picks the best for the JD, and decides
-   whether to send it **as is** (``agents/resume_choice.py``).
-2. **As is** → the job moves to Ready to apply with that resume and Claude's
-   reason. Nothing else happens.
-3. **Tailor** → the pick becomes the job's resume and a tailoring plan for it
-   is asked for (``resume_tailoring``), unless one is already there. Once the
-   plan is done, the resume is **built with every edit Claude recommends**
-   (gaps stay out: they aren't true yet; ``approved_from_plan``), so a
-   finished draft waits for the reader's review and Finalise.
+1. **Pick.** Claude looks at every resume (including ones tailored for other
+   jobs) and the experience bank, and picks the best base for the JD
+   (``agents/resume_choice.py``).
+2. **Always tailor** (#250). The pick becomes the job's resume and a
+   tailoring plan for it is asked for (``resume_tailoring``), unless one is
+   already there. Once the plan is done, the resume is **built with every
+   edit Claude recommends** (``approved_from_plan``), so a finished draft
+   waits next to the original. The reader decides: send the original as is,
+   or Finalise the tailored one. The prep never moves a job to Ready to
+   apply itself, even when Claude thinks the original would do.
 
 **New resumes.** Each decision remembers which resumes existed then. When the
 set changes (a tailored resume was finalised for another job), a job still
 waiting here is decided again, unless the reader has started on it. A new
-pick means a new plan and build. The same pick keeps the draft. "As is" moves
-the job on.
+pick means a new plan and build. The same pick keeps the draft.
 
 **The reader comes first.** If the reader acts first, the job is left to
 them (``READER``) and never touched again:
@@ -48,7 +47,7 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_choice import Choice, ChoiceRequest
 from ..db import create_tables, make_engine, session_scope
-from .job_postings import APPROVED, JobPostings, PostingError
+from .job_postings import APPROVED, JobPostings
 from .resume import Resumes
 from .resume_drafts import (
     SAVE,
@@ -67,7 +66,7 @@ _LOG = logging.getLogger(__name__)
 PENDING, RUNNING = "pending", "running"  # a decision is wanted / being made
 PLANNING = "planning"  # tailor: waiting for the plan
 BUILT = "built"  # tailor: the build was queued with every recommended edit
-AS_IS = "as_is"  # sent as is: the job is ready to apply
+AS_IS = "as_is"  # sent as is: the job is ready to apply (before #250)
 FAILED = "failed"
 READER = "reader"  # the reader took over; left alone from here
 _WORKING = (PLANNING, BUILT)  # decided "tailor"; may be decided again
@@ -312,20 +311,6 @@ class ResumePrep:
             return
         values = {"resume_id": choice.resume_id, "why": choice.why}
         values["resume_set"] = fingerprint
-        if choice.as_is:
-            try:
-                self.postings.mark_ready(
-                    posting_id, choice.resume_id, choice.why, now=now
-                )
-            except PostingError:
-                self.store.set(posting_id, READER, now=now)
-                return
-            if before is not None and before.built_with:
-                if self._ours(posting_id, before):
-                    self.drafts.discard(posting_id)  # an earlier build, unused
-            self.store.set(posting_id, AS_IS, now=now, **values)
-            report.written += 1
-            return
         self.postings.set_resume(posting_id, choice.resume_id, choice.why, now=now)
         same_build = (  # built before (the row keeps what it built with)
             before is not None
@@ -387,17 +372,10 @@ class ResumePrep:
             try:
                 self.drafts.build(row.posting_id, row.resume_id, approved, now=now)
             except DraftError as exc:  # no edits, or a build is running
-                state = READER
+                values = {}
                 if "Tick at least one" in str(exc):  # the plan changes nothing
-                    why = row.why or "Claude's plan had nothing to change"
-                    try:
-                        self.postings.mark_ready(
-                            row.posting_id, row.resume_id, why, now=now
-                        )
-                        state = AS_IS
-                    except PostingError:
-                        pass
-                self.store.set(row.posting_id, state, now=now)
+                    values["why"] = "Claude's plan had nothing to change"
+                self.store.set(row.posting_id, READER, now=now, **values)
                 continue
             self.store.set(
                 row.posting_id,

@@ -855,3 +855,12 @@ def test_the_job_card_says_which_resume_to_send(db):
     page = TestClient(create_app(db)).get("/jobs").text
     assert f'href="/resume/{cv.id}.pdf"' in page and "Backend" in page
     assert "Kafka matches the JD" in page
+
+
+def test_the_matcher_ignores_the_stack_but_not_frontend_or_mobile_only():
+    # #250: any backend / full-stack role, whatever the stack.
+    from daily_agent.agents.job_matcher import SYSTEM_PROMPT
+
+    assert "whatever the" in SYSTEM_PROMPT and "NOT a reason" in SYSTEM_PROMPT
+    assert "frontend-only role" in SYSTEM_PROMPT
+    assert "mobile-only role" in SYSTEM_PROMPT

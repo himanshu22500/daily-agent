@@ -1690,6 +1690,27 @@ Location questions with city options pick the profile's preferred cities,
 matched across spellings (Bangalore/Bengaluru, Gurgaon/Gurugram,
 Bombay/Mumbai), or Remote when the profile allows it.
 
+## 2026-12-05 — Every Resume-stage job is tailored; the JD's stack goes in (#250)
+
+The reader asked for a tailored resume on every job that reaches Resume, next
+to the original pick, so they choose which to send. `ResumePrep` still asks
+Claude for the best base resume but ignores its as-is verdict: it always plans
+and builds a tailored draft, and never moves a job to Ready to apply on its
+own. The job card offers "Send the original as is" next to the tailored draft's
+Finalise. Jobs already moved to Ready by the old as-is rule are left alone.
+
+The reader is open to any backend or full-stack role whatever the stack, and
+avoids frontend-only and mobile-only roles. So: (1) the matcher no longer
+scores a different stack lower and scores frontend-only or mobile-only roles
+below 50; (2) tailoring puts the JD's missing tech (language, framework,
+database, cloud, tooling) into the resume: Skills, the headline, and
+alongside the closest real work, as *stretch* edits that name the real work
+they map to (`built_on`) and what to learn before the interview (`defend`).
+This replaces the earlier "technologies they never touched are gaps" line,
+at the reader's request. Employers, titles, dates, degrees and certifications
+are still never invented, and the work in each bullet stays real. Gaps are now
+only what a line can't cover (years, a degree, an untouched domain).
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per
