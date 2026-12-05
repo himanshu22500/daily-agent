@@ -1711,6 +1711,22 @@ at the reader's request. Employers, titles, dates, degrees and certifications
 are still never invented, and the work in each bullet stays real. Gaps are now
 only what a line can't cover (years, a degree, an untouched domain).
 
+## 2026-12-05 — Answer to get shortlisted; every answer lands in the job's notes (#254)
+
+Applying used to stop on any question the profile didn't literally answer.
+The reader's goal is to get shortlisted at scale, so open-ended questions
+(examples, "how have you used AI", "why this role") are written from the
+resume and experience bank (true, specific, real numbers); needs_you is kept
+for facts that can't be known (referral names, IDs, attestations, dates). The
+Chrome bot now gets the resume's text and the experience bank, and returns
+every question it answered.
+
+`application_answers` keeps what each application said (Chrome, Naukri,
+Greenhouse/Lever/Ashby). Once applied, an "Application notes" block in the
+company's notes holds Claude's fit, the strengths to lead with, the gaps to
+prepare for, the resume sent, and every Q&A (replaced, never duplicated; the
+reader's own notes kept). The answers also go to the answers bank.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

@@ -42,6 +42,7 @@ from sqlalchemy import Text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..db import create_tables, make_engine, session_scope
+from .application_notes import ApplicationNotes
 from .job_postings import APPLIED as JOB_APPLIED
 from .job_postings import FAILED as JOB_FAILED
 from .job_postings import READY, JobPostings
@@ -370,6 +371,8 @@ class DriveRequest:
     profile: dict  # the job profile, answers bank included
     resume_path: Path  # the final resume, as a file Claude can upload
     resume_label: str
+    resume_text: str = ""  # the resume as text (Claude can't open the PDF)
+    bank: str = ""  # the experience bank: more true detail to draw on
     tab_url: str = ""  # the tab an earlier run left off on
     progress: str = ""  # what earlier runs did
     note: str = ""  # what the reader said when they tapped Continue / Submit
@@ -383,6 +386,8 @@ class Outcome:
     message: str  # for the reader: what it needs, or what happened
     progress: str = ""  # what's done so far (for the next run)
     tab_url: str = ""
+    # The screening questions it answered on the form: (question, answer).
+    answers: tuple[tuple[str, str], ...] = ()
 
 
 Driver = Callable[[DriveRequest], Awaitable[Outcome]]
@@ -416,6 +421,7 @@ class ChromeApply:
         self.profile = JobProfile(self.db_path)
         self.resumes = Resumes(self.db_path)
         self.jobs = JobSearch(self.db_path)
+        self.notes = ApplicationNotes(self.db_path)
 
     @property
     def busy(self) -> bool:
@@ -500,6 +506,8 @@ class ChromeApply:
             profile=self.profile.get().for_applying(),
             resume_path=path,
             resume_label=resume.label,
+            resume_text=resume.text or "",
+            bank=self.resumes.bank(),
             tab_url=run.tab_url,
             progress=run.progress,
             note=run.note,
@@ -519,6 +527,11 @@ class ChromeApply:
             tab_url=outcome.tab_url,
             now=self.clock(),
         )
+        if outcome.answers and posting is not None:
+            try:
+                self.notes.record(posting.id, outcome.answers, "Chrome")
+            except Exception as exc:  # noqa: BLE001 - the notes are a nice-to-have
+                _LOG.warning("Application answers for %s: %s", posting.id, exc)
         if done is None or done.state != state or posting is None:
             return  # stopped meanwhile
         name = f"{posting.title} at {posting.company}"
@@ -526,6 +539,7 @@ class ChromeApply:
         if state == APPLIED:
             if posting.state != JOB_APPLIED:
                 self.postings.mark_applied(posting.id, self.jobs, today=self.today())
+            self.notes.applied(posting.id, (), "Chrome", today=self.today())
             self._ping(
                 f"Applied in your Chrome: {name}. It's on your Companies board.\n{link}"
             )

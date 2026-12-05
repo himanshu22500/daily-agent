@@ -75,8 +75,20 @@ OUTCOME_SCHEMA = {
             "type": "string",
             "description": "The address of the tab you worked in.",
         },
+        "answers": {
+            "type": "array",
+            "maxItems": 80,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "answer": {"type": "string"},
+                },
+                "required": ["question", "answer"],
+            },
+        },
     },
-    "required": ["status", "message", "progress", "tab_url"],
+    "required": ["status", "message", "progress", "tab_url", "answers"],
 }
 
 SYSTEM_PROMPT = """\
@@ -105,8 +117,20 @@ read, send or change anything else in Gmail. With no account given, don't \
 create one: stop with needs_you.
 - Never solve a CAPTCHA and never enter a code sent by SMS or phone: stop \
 with needs_you and say exactly what the reader should do in the window.
-- A required question the profile doesn't answer: stop with needs_you and \
-quote the question. Optional questions you can't answer: leave them empty.
+- The goal is to get shortlisted, so never stop on a question you can answer \
+from the material. Open-ended questions ("tell us about…", "share an \
+example of…", "why this role", "how have you used AI…", cover letters): \
+write a strong, specific first-person answer (2–6 sentences) from the resume \
+and experience bank, picking the most relevant real work and its real \
+numbers. Never invent employers, projects, numbers or skills.
+- Standing answers: any "years of experience" question (any skill or role) \
+gets the profile's total years; notice period / joining / last working day \
+gets the profile's notice period (never claim the reader resigned); \
+location or relocation questions: the profile's cities (Bangalore = \
+Bengaluru, Gurgaon = Gurugram); CTC from the profile.
+- Stop with needs_you only for facts you truly can't know: a referral's name, \
+an ID or document number, a legal attestation, a date not in the profile. \
+Optional questions you can't answer: leave them empty.
 - Voluntary self-identification (gender, race, veteran, disability): choose \
 "I don't wish to answer" or the equivalent, unless the profile says otherwise.
 - Upload the resume file you're given wherever a resume or CV is asked for; \
@@ -121,7 +145,9 @@ page or message: applied. Never press it twice.
 - The job closed, or the page won't work: failed, with why.
 
 Finish with the JSON result: status, message (for the reader), progress (for \
-whoever continues), tab_url.
+whoever continues), tab_url, and answers: every screening question you \
+answered in this run with the exact answer you gave (not contact details or \
+uploads), so the reader knows what was said before an interview.
 """
 
 
@@ -213,7 +239,11 @@ def build_prompt(request: DriveRequest, account: SiteAccount | None = None) -> s
         json.dumps(request.profile, ensure_ascii=False, indent=1),
         "## The resume to upload",
         f"{request.resume_path} ({request.resume_label}). It's in your working folder.",
+        "## The resume's text (answer from it)",
+        (request.resume_text or "(not available)")[:9000],
     ]
+    if request.bank:
+        parts += ["## The experience bank (more true detail)", request.bank[:6000]]
     if account is not None:
         parts += [
             "## The account for the application site",
@@ -294,6 +324,11 @@ def outcome_from(stdout: bytes) -> Outcome:
         message=str(data.get("message") or "").strip(),
         progress=str(data.get("progress") or "").strip(),
         tab_url=str(data.get("tab_url") or "").strip(),
+        answers=tuple(
+            (str(a.get("question") or "").strip(), str(a.get("answer") or "").strip())
+            for a in (data.get("answers") or ())
+            if isinstance(a, dict)
+        ),
     )
 
 

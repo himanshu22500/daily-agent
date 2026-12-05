@@ -1035,6 +1035,8 @@ class Attempt:
     outcome: str
     why: str = ""
     link: str = ""
+    # The recruiter's questions answered on the way: (question, answer).
+    answers: tuple[tuple[str, str], ...] = ()
 
 
 def offer_status(body: object) -> int | None:

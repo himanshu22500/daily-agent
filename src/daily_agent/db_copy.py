@@ -25,6 +25,7 @@ from .db import make_engine
 # Every module that defines a store table. Importing them registers the tables.
 STORE_MODULES = (
     "assistant",
+    "application_notes",
     "channel_registry",
     "chrome_apply",
     "code_practice",

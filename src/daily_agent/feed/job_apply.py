@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..agents.application_writer import Proposal, WriteRequest
+from .application_notes import ApplicationNotes
 from .job_applications import (
     APPLIED as SENT,
     CANCELLED,
@@ -264,6 +265,7 @@ class ApplySync:
         self.profiles = JobProfile(db_path)
         self.resumes = Resumes(db_path)
         self.jobs = JobSearch(db_path)
+        self.notes = ApplicationNotes(db_path)
         self.driver = driver
         self.write = write
         self.today = today
@@ -560,6 +562,12 @@ class ApplySync:
             now=self.clock(),
         )
         self.postings.mark_applied(posting.id, self.jobs, today=self.today())
+        self.notes.applied(
+            posting.id,
+            [(f.label, f.value) for f in app.fields if f.value and bankable(f)],
+            app.ats_label,
+            today=self.today(),
+        )
         self._ping(
             f"Applied: {posting.title} at {posting.company}, on {app.ats_label}. "
             f"It's on your Companies board.\n{self._link(posting.id)}"

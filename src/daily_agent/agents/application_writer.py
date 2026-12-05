@@ -51,12 +51,17 @@ Return one answer per field key:
     sentence; a long question two to five sentences in the first person.
   - A cover letter or "why this company / role" field: a short note (under
     150 words) tied to this job and to what the resume shows.
-- needs_you: true when only the reader can answer it from what you have:
-  facts that aren't in the profile, the answers bank or the resume (a
-  referral's name, a specific date, a salary they never gave, details of
-  work the resume doesn't mention, a legal attestation). Leave value empty
-  then. Never guess or invent experience, numbers, employers, degrees, dates
-  or skills; a smaller true answer is better than a bigger made-up one.
+- needs_you: true only for facts you truly can't know from the material: a
+  referral's name, an ID or document number, a specific date that isn't
+  there, a salary they never gave, a legal attestation. Leave value empty
+  then. The goal is to get shortlisted, so open-ended questions ("describe",
+  "share an example", "how have you used AI", "why this role", "explain your
+  experience with X") are never needs_you: answer them in the first person
+  from the resume and answers bank, choosing the most relevant real work and
+  its real numbers. A question naming a skill the resume doesn't show gets
+  the closest true experience. Never guess or invent experience, numbers,
+  employers, degrees, dates or skills; a smaller true answer is better than
+  a bigger made-up one.
 - note: one short line on where the answer came from or what's missing
   ("from your answers bank", "resume: Node.js at Acme", "your graduation
   year isn't in the resume").
