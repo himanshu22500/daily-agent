@@ -115,12 +115,29 @@ def is_plan_limit(text: str, status: Any = None) -> bool:
     return bool(_LIMIT_HIT.search(text) or (_RESETS.search(text) and "limit" in text))
 
 
+# Old zone names Claude Code may print (it reads the zone from the OS), and the
+# current name of each: a system without the old links (CI's Ubuntu) has only
+# the current one.
+_ZONE_ALIASES = {
+    "asia/calcutta": "Asia/Kolkata",
+    "asia/katmandu": "Asia/Kathmandu",
+    "asia/saigon": "Asia/Ho_Chi_Minh",
+    "asia/rangoon": "Asia/Yangon",
+    "asia/dacca": "Asia/Dhaka",
+    "europe/kiev": "Europe/Kyiv",
+}
+
+
 def _zone(name: str | None, now: datetime) -> tzinfo:
     if name:
-        try:
-            return ZoneInfo(name.strip())
-        except (KeyError, ValueError):  # ZoneInfoNotFoundError is a KeyError
-            pass
+        name = name.strip()
+        for candidate in (name, _ZONE_ALIASES.get(name.lower(), "")):
+            if not candidate:
+                continue
+            try:
+                return ZoneInfo(candidate)
+            except (KeyError, ValueError):  # ZoneInfoNotFoundError is a KeyError
+                continue
     return now.astimezone().tzinfo or timezone.utc  # this machine's zone
 
 
