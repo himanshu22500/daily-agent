@@ -50,6 +50,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 from ..agents.application_writer import Proposal, WriteRequest
+from ..feed.application_notes import ApplicationNotes
 from ..feed.job_applications import FormField
 from ..feed.job_postings import (
     APPLIED as STATE_APPLIED,
@@ -125,6 +126,7 @@ class PortalApply:
     ) -> None:
         self.postings = JobPostings(db_path)
         self.jobs = JobSearch(db_path)
+        self.notes = ApplicationNotes(db_path)  # what was answered, for interviews
         self.browser = browser or chrome()
         self.min_score = min_score
         self.per_run = max(1, per_run)
@@ -247,6 +249,9 @@ class PortalApply:
         if attempt.outcome in (APPLIED, ALREADY):
             self.postings.mark_applied(
                 posting.id, self.jobs, today=self._today(), now=now
+            )
+            self.notes.applied(
+                posting.id, attempt.answers, self.label, today=self._today()
             )
             report.written += 1
             _LOG.info(

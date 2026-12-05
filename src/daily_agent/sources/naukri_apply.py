@@ -330,7 +330,8 @@ async def naukri_apply(
     _open, after = await _state(browser, job_id, url)
     applied = after is not None and bool(_text(after.get("applyDate")))
     if applied or any(applied_in(g.body, job_id) for g in sent):  # the page may lag
-        return Attempt(APPLIED, _answered(answered, values))
+        said = tuple((f.label, values[f.key]) for f in answered if values.get(f.key))
+        return Attempt(APPLIED, _answered(answered, values), answers=said)
     return Attempt(FAILED, why or "Naukri didn't show it as applied")
 
 
