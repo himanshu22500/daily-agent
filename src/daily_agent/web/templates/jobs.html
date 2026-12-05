@@ -100,7 +100,7 @@
       <div class="co-main">
         <a class="job-title" href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a>
         <span class="job-company">{{ p.company }}{% if p.location %} <span class="dim">· {{ p.location }}</span>{% endif %}</span>
-        <span class="job-meta">{{ p.source_label }} · found {{ p.found_at|ago_long }}{% if p.posted_at %} · posted {{ p.posted_at|ago_long }}{% endif %}</span>
+        <span class="job-meta">{{ p.source_label }} · found {{ p.found_at|ago_long }}{% if p.posted_at %} · posted {{ p.posted_at|ago_long }}{% endif %}{% if p.auto_approved and p.state not in ("new", "scored") %} · <span title="Scored high enough to be approved by itself">approved automatically</span>{% endif %}</span>
       </div>
     </div>
     {% if p.verdict %}<p class="job-verdict"><span class="spark" aria-hidden="true">✦</span> {{ p.verdict }}</p>{% endif %}
@@ -115,6 +115,8 @@
     {% if cv and p.state in ("ready", "failed") and not p.applies_on_site %}
     <p class="job-resume small is-final"><span aria-hidden="true">✓</span> Final resume: <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">📄 {{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% if d and d.exported_current and d.saved_resume_id == cv.id %}<p class="small dim job-folder">📁 <code class="export-path">{{ d.exported_to }}</code></p>{% endif %}
+    {% set fin = preps.get(p.id) %}
+    {% if fin and fin.finalised %}<p class="small dim job-folder"><span class="spark" aria-hidden="true">✦</span> {% if fin.error %}Original sent automatically: {{ fin.error }}{% else %}Tailored resume finalised automatically{% endif %}</p>{% endif %}
     {% elif cv and p.state in ("scored", "approved") %}
     <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
     {% endif %}
@@ -188,11 +190,19 @@
       {% elif cr.state == "confirm" %}
       <p><strong>Filled in, ready to submit.</strong> {{ cr.message }}</p>
       <p class="dim small">Check the form in the Chrome window, then Submit it.</p>
-      {% elif cr.state == "failed" %}
+      {% endif %}
+      {% if cr.guesses and cr.state in ("needs_you", "confirm") %}
+      <p class="small"><strong>Claude guessed {{ cr.guesses|length }} answer{{ "" if cr.guesses|length == 1 else "s" }}</strong>, so it didn't submit by itself. Check {{ "it" if cr.guesses|length == 1 else "them" }} in the form:</p>
+      <ul class="small job-guesses">
+        {% for q, a in cr.guesses %}<li>{{ q }} <span class="dim">→</span> {{ a }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if cr.state == "failed" %}
       <p class="form-error small">Couldn't apply in Chrome: {{ cr.message }}</p>
       {% elif cr.state == "stopped" %}
       <p class="dim small">Applying in Chrome stopped. {{ cr.message }}</p>
       {% endif %}
+      {% if cr.auto_queued %}<p class="dim small"><span class="spark" aria-hidden="true">✦</span> Queued automatically</p>{% endif %}
       {% if cr.state in ("needs_you", "confirm") %}
       <form method="post" action="/jobs/{{ p.id }}" class="chrome-form">
         <label class="field field-wide"><span>Note for Claude (optional)</span><input name="note" maxlength="2000" placeholder="{{ 'Done, I signed in' if cr.state == 'needs_you' else 'Change the notice period to 30 days first' }}"></label>
@@ -208,7 +218,7 @@
     </div>
     {% endif %}
     {% if p.state == "applied" %}
-    <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if app and app.state == "applied" %} by your Mac · <a href="/jobs/{{ p.id }}/apply">What was sent</a>{% endif %}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
+    <p class="job-tracked">Applied {{ p.updated_at|ago_long }}{% if app and app.state == "applied" %} by your Mac · <a href="/jobs/{{ p.id }}/apply">What was sent</a>{% elif cr and cr.state == "applied" %} in your Chrome{% if cr.auto_submitted %}, submitted automatically{% endif %}{% endif %}{% if p.company_id and company_of(p.company_id) %} · <a href="/companies/{{ p.company_id }}">Track it in Companies →</a>{% endif %}</p>
     {% endif %}
     {% if p.description %}
     <details class="brief job-post"><summary>The job post</summary><div class="brief-text">{{ p.description|truncate(6000) }}</div></details>

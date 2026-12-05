@@ -1581,13 +1581,21 @@ def _chrome_apply(settings, model: str):
     import sys
     from datetime import datetime as _dt
 
-    from .feed.chrome_apply import ChromeApply
+    from .feed.chrome_apply import ChromeApply, submit_policy
+    from .feed.job_applications import SUBMIT as APPLY_SUBMIT
+    from .feed.job_applications import application_target
+    from .feed.job_apply import apply_mode
     from .feed.prep_progress import local_zone
     from .sources.chrome_driver import ClaudeInChrome
 
     if not settings.chrome_apply or sys.platform != "darwin":
         return None
     zone = local_zone(settings.timezone)
+    # When the Greenhouse / Lever / Ashby lane (#197) submits by itself, the
+    # jobs it takes are never queued here too (one application per job).
+    skip = None
+    if apply_mode(settings.auto_apply) == APPLY_SUBMIT:
+        skip = lambda posting: application_target(posting) is not None  # noqa: E731
     return ChromeApply(
         settings.db,
         ClaudeInChrome(model),
@@ -1595,6 +1603,10 @@ def _chrome_apply(settings, model: str):
         workdir=Path.home() / ".local" / "state" / "daily-agent" / "chrome-apply",
         notify=_telegram_notifier(settings),
         feed_url=settings.feed_url,
+        auto=settings.chrome_apply_auto,
+        per_day=settings.chrome_apply_per_day,
+        submit=submit_policy(settings.chrome_apply_submit),
+        skip=skip,
     )
 
 
@@ -1625,7 +1637,8 @@ def _draft_sync(settings, model: str):
 
 def _resume_prep(settings, model: str):
     """Approved jobs' resumes settled on the Mac (#233): Claude picks the best
-    resume and sends it as is, or plans and builds a tailored one. None when
+    resume and plans and builds a tailored one, finalised by itself once it
+    reads correctly (#258, DAILY_AGENT_AUTO_FINALISE). None when
     DAILY_AGENT_AUTO_TAILOR is off."""
     if not settings.auto_tailor:
         return None
@@ -1634,12 +1647,15 @@ def _resume_prep(settings, model: str):
     from .agents.resume_choice import choose_resume
     from .feed.prep_progress import local_zone
     from .feed.resume_prep import ResumePrep
+    from .sources.resume_pdf import html_to_pdf
 
     zone = local_zone(settings.timezone)
     return ResumePrep(
         settings.db,
         lambda request: choose_resume(model, request),
         today=lambda: _dt.now(zone).date(),
+        auto_finalise=settings.auto_finalise,  # #258
+        to_pdf=html_to_pdf,  # an HTML draft is printed for the parse check
     )
 
 
@@ -1728,6 +1744,7 @@ def _job_sync(settings, model: str):
         score=lambda request: match_job(model, request),
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
+        auto_approve=settings.job_auto_approve_score,  # #258
     )
 
 

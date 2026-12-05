@@ -12,27 +12,40 @@ reviews:
    already there. Once the plan is done, the resume is **built with every
    edit Claude recommends** (``approved_from_plan``), so a finished draft
    waits next to the original. The reader decides: send the original as is,
-   or Finalise the tailored one. The prep never moves a job to Ready to
-   apply itself, even when Claude thinks the original would do.
+   or Finalise the tailored one. Without ``auto_finalise`` the prep never
+   moves a job to Ready to apply itself, even when Claude thinks the
+   original would do.
+
+3. **Finalise by itself** (#258, ``auto_finalise``). Once the built draft
+   reads correctly in resume parsers (``resume_check``), the prep finalises
+   it the way the reader's Finalise does (``DraftStore.save``: My resumes,
+   the resumes folder, the job's resume, Ready to apply). If the plan, the
+   build or that check fails, or the save does, it sends Claude's pick as
+   is instead (``mark_ready``), so no job waits here. Either way the row
+   ends ``FINAL`` (``error`` says why the original went, if it did).
 
 **New resumes.** Each decision remembers which resumes existed then. When the
 set changes (a tailored resume was finalised for another job), a job still
 waiting here is decided again, unless the reader has started on it. A new
-pick means a new plan and build. The same pick keeps the draft.
+pick means a new plan and build. The same pick keeps the draft. With
+``auto_finalise`` only the reader's own resumes count for this, not those
+tailored to a job: one is made for every job, and each would have every job
+here decided again.
 
 **The reader comes first.** If the reader acts first, the job is left to
 them (``READER``) and never touched again:
 - sends it as is or builds a draft by hand;
-- revises or finalises the built draft;
+- revises, finalises or discards the built draft;
 - moves a ready job back with "Change the resume".
 
 One row per job in ``resume_prep``. A decision that fails is retried up to
-``MAX_ATTEMPTS`` times, then shown. ``DAILY_AGENT_AUTO_TAILOR=false`` turns
-this off.
+``MAX_ATTEMPTS`` times, then shown (with ``auto_finalise``, the pick goes as
+is). ``DAILY_AGENT_AUTO_TAILOR=false`` turns this off.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -47,15 +60,23 @@ from sqlmodel import Column, Field, SQLModel, select
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_choice import Choice, ChoiceRequest
 from ..db import create_tables, make_engine, session_scope
-from .job_postings import APPROVED, JobPostings
+from . import resume_check
+from .job_postings import APPROVED, JobPostings, PostingError
 from .resume import Resumes
+from .resume_drafts import BUILD as DRAFT_BUILD
+from .resume_drafts import BUILDING as DRAFT_BUILDING
+from .resume_drafts import FAILED as DRAFT_FAILED
+from .resume_drafts import READY as DRAFT_READY
 from .resume_drafts import (
     SAVE,
     SAVED,
     SAVING,
+    Draft,
     DraftError,
     DraftStore,
+    Printer,
     approved_from_plan,
+    render_html,
 )
 from .resume_tailoring import FAILED as PLAN_FAILED
 from .resume_tailoring import TailorStore
@@ -69,6 +90,8 @@ BUILT = "built"  # tailor: the build was queued with every recommended edit
 AS_IS = "as_is"  # sent as is: the job is ready to apply (before #250)
 FAILED = "failed"
 READER = "reader"  # the reader took over; left alone from here
+FINALISING = "finalising"  # auto: the built draft is being saved (#258)
+FINAL = "final"  # auto: the job is ready to apply; error = why not tailored
 _WORKING = (PLANNING, BUILT)  # decided "tailor"; may be decided again
 CLAIM_TTL = timedelta(minutes=20)
 MAX_ATTEMPTS = 3
@@ -107,6 +130,11 @@ class Prep:
     @property
     def deciding(self) -> bool:
         return self.state in (PENDING, RUNNING)
+
+    @property
+    def finalised(self) -> bool:
+        """Moved to Ready to apply by the prep itself (#258)."""
+        return self.state == FINAL
 
 
 def _prep(row: PrepRow) -> Prep:
@@ -225,7 +253,13 @@ class ResumePrep:
         today: Callable[[], date],
         per_run: int = PER_RUN,
         clock: Callable[[], datetime] = now_utc,
+        auto_finalise: bool = False,
+        to_pdf: Printer | None = None,
     ) -> None:
+        # Finalise built drafts (or send the pick as is) by itself (#258);
+        # ``to_pdf`` prints an HTML draft for the parse check.
+        self.auto_finalise = auto_finalise
+        self.to_pdf = to_pdf
         self.store = PrepStore(db_path)
         self.postings = JobPostings(db_path)
         self.resumes = Resumes(db_path)
@@ -262,7 +296,7 @@ class ResumePrep:
             if row is None:
                 self.store.request(posting.id, now=now)
                 queued += 1
-            elif row.state == AS_IS:  # sent as is, then moved back by the reader
+            elif row.state in (AS_IS, FINAL):  # ready, then moved back by the reader
                 self.store.set(posting.id, READER, now=now)
             elif row.state in _WORKING and not self._ours(posting.id, row):
                 self.store.set(posting.id, READER, now=now)
@@ -375,6 +409,9 @@ class ResumePrep:
                 values = {}
                 if "Tick at least one" in str(exc):  # the plan changes nothing
                     values["why"] = "Claude's plan had nothing to change"
+                    if self.auto_finalise:  # nothing to tailor: send the pick
+                        self._send_pick(row, values["why"], now=now)
+                        continue
                 self.store.set(row.posting_id, READER, now=now, **values)
                 continue
             self.store.set(
@@ -388,16 +425,152 @@ class ResumePrep:
             report.queued += built
         return built
 
+    # --- finalising by itself (#258) ------------------------------------------------ #
+    async def finalise(self, report: SyncReport | None = None) -> int:
+        """With ``auto_finalise``: finalise each built draft that reads
+        correctly, else send Claude's pick as is; follow the saves under
+        way. Returns how many jobs moved on (or were queued to)."""
+        if not self.auto_finalise:
+            return 0
+        with session_scope(self.store._engine) as session:
+            rows = session.exec(
+                select(PrepRow).where(PrepRow.state.in_((BUILT, FINALISING, FAILED)))
+            ).all()
+        moved = 0
+        for row in rows:
+            try:
+                moved += await self._finalise(row)
+            except Exception as exc:  # noqa: BLE001 - one job, never the loop
+                if report is not None:
+                    report.failed += 1
+                    report.errors.append(
+                        f"finalise {row.posting_id}: {first_line(exc)}"
+                    )
+                _LOG.warning("Finalising the resume of %s: %s", row.posting_id, exc)
+        if report is not None:
+            report.written += moved
+        return moved
+
+    async def _finalise(self, row: PrepRow) -> int:
+        now = self.clock()
+        posting = self.postings.get(row.posting_id)
+        draft = self.drafts.get(row.posting_id)
+        if row.state == FINALISING:
+            return self._follow_save(row, posting, draft, now=now)
+        if posting is None or posting.state != APPROVED:
+            # Sent, skipped or applied meanwhile (by the reader): theirs.
+            self.store.set(row.posting_id, READER, now=now)
+            return 0
+        if row.state == FAILED:  # no pick, plan or build to wait for
+            return self._send_pick(row, f"couldn't tailor it ({row.error})", now=now)
+        if draft is None or not self._ours(row.posting_id, row):
+            self.store.set(row.posting_id, READER, now=now)  # discarded or revised
+            return 0
+        if draft.state in (DRAFT_BUILD, DRAFT_BUILDING):
+            return 0  # still being written
+        if draft.state == DRAFT_FAILED or not draft.has_version:
+            why = (
+                f"the tailored resume couldn't be built ({draft.error or 'no version'})"
+            )
+            return self._send_pick(row, why, now=now)
+        if draft.state != DRAFT_READY:
+            return 0
+        try:
+            problem = await self._unreadable(draft)
+        except Exception as exc:  # noqa: BLE001 - can't vouch for it: the pick goes
+            why = f"couldn't check the tailored resume ({first_line(exc)})"
+            return self._send_pick(row, why, now=self.clock())
+        if problem:
+            why = f"the tailored resume doesn't read correctly in resume parsers: {problem}"
+            return self._send_pick(row, why, now=self.clock())
+        try:
+            self.drafts.save(row.posting_id, "", now=self.clock())  # the Finalise
+        except (DraftError, KeyError):
+            return 0  # changed meanwhile; looked at again next pass
+        self.store.set(row.posting_id, FINALISING, now=self.clock())
+        return 1
+
+    def _follow_save(self, row: PrepRow, posting, draft: Draft | None, *, now) -> int:
+        """A save the prep queued: done (``FINAL``), still going, or failed
+        (then the pick goes as is)."""
+        if posting is None:
+            self.store.set(row.posting_id, READER, now=now)
+            return 0
+        saved = draft is not None and draft.state == SAVED and draft.saved_resume_id
+        if posting.state != APPROVED:
+            mine = saved and posting.resume_id == draft.saved_resume_id
+            self.store.set(row.posting_id, FINAL if mine else READER, now=now)
+            return 0
+        if draft is None or draft.notes:  # discarded or revised by the reader
+            self.store.set(row.posting_id, READER, now=now)
+            return 0
+        if draft.saving:
+            return 0
+        if saved:  # saved, but the job didn't move: move it with that resume
+            try:
+                self.postings.mark_ready(
+                    row.posting_id,
+                    draft.saved_resume_id,
+                    "Tailored to this job",
+                    now=now,
+                )
+            except PostingError:
+                self.store.set(row.posting_id, READER, now=now)
+                return 0
+            self.store.set(row.posting_id, FINAL, now=now)
+            return 1
+        why = f"finalising the tailored resume failed ({draft.error or draft.state})"
+        return self._send_pick(row, why, now=now)
+
+    def _send_pick(self, row: PrepRow, why: str, *, now: datetime) -> int:
+        """Claude's pick is final as is (the reader's "Send it as is"); ``why``
+        the tailored one isn't is kept on the row."""
+        posting = self.postings.get(row.posting_id)
+        if posting is None:
+            return 0
+        reason = posting.resume_why or "Sent as is"
+        try:
+            self.postings.mark_ready(row.posting_id, row.resume_id, reason, now=now)
+        except PostingError:  # moved meanwhile: the reader's call
+            self.store.set(row.posting_id, READER, now=now)
+            return 0
+        self.store.set(row.posting_id, FINAL, now=now, error=why[:300])
+        return 1
+
+    async def _unreadable(self, draft: Draft) -> str:
+        """What resume parsers would get wrong in the built draft ("" if it
+        reads correctly; #226). An HTML draft is printed first, when there's
+        a printer; without one it isn't checked here."""
+        if draft.tex:
+            from ..sources.latex_resume import Source, detex, hrefs
+
+            pdf = self.drafts.blob(draft.posting_id, "pdf")
+            if pdf is None:
+                return "the compiled PDF is missing"
+            body = Source(draft.tex_file, draft.tex).body
+            problems = await asyncio.to_thread(
+                resume_check.check, pdf, expected=detex(body), links=hrefs(body)
+            )
+        elif draft.doc is not None and self.to_pdf is not None:
+            pdf = await self.to_pdf(render_html(draft.doc))
+            problems = await asyncio.to_thread(resume_check.check, pdf)
+        else:
+            return ""
+        bad = resume_check.blocking(problems)
+        return resume_check.summary(bad) if bad else ""
+
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         report = SyncReport()
         everyone = self.resumes.all()
         if not everyone:
             return report
-        fingerprint = resume_set(r.id for r in everyone)
+        counted = [r for r in everyone if not (self.auto_finalise and r.made_for)]
+        fingerprint = resume_set(r.id for r in counted)
         report.queued += self.queue(fingerprint)
         self.advance(report)
         for posting_id in self.store.claim(
             now=self.clock(), limit=limit or self.per_run
         ):
             await self.decide(posting_id, fingerprint, report)
+        await self.finalise(report)
         return report
