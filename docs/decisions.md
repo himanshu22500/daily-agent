@@ -1668,6 +1668,18 @@ resignation date. Claude's prompt says so, and `with_standing_answers` fills
 these after Claude's reply wherever it left them empty or needs_you, for
 Naukri questionnaires and ATS forms alike. An answers-bank answer Claude gave
 still wins.
+## 2026-12-05 — Apply in my Chrome makes job-site accounts itself (#246)
+
+The reader asked the Chrome bot not to stop at Workday's Create Account. Where
+the application site wants an account and has no Google sign-in, Claude signs
+in, creates the account, or resets the password, with the profile's email and
+a password the Mac makes per site (host) and keeps in the macOS login Keychain
+(service `daily-agent-apply`), never in the DB or on the server. It's given
+only for that site; never for LinkedIn, Google or the job boards. Verification
+and reset links are opened from Gmail in the reader's Chrome (only that email).
+CAPTCHAs and SMS codes still hand over. Chrome's own "Save password" bubble
+lets the reader keep it in Google Password Manager (Claude can't click
+browser UI). `DAILY_AGENT_APPLY_CREATE_ACCOUNTS=false` restores stopping.
 
 ## Collaboration
 
