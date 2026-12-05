@@ -26,9 +26,9 @@ DESCRIPTION_CHARS = 6000
 SYSTEM_PROMPT = """\
 You score how well one job fits the reader, a software engineer in India
 looking for a new job. You get their job profile (`profile`: roles wanted,
-experience and level, cities and remote/hybrid, expected and current CTC,
-notice period, work authorization, must-have and avoid keywords, companies
-to skip), their resumes (`resumes`: each with an id, a name like "Backend"
+experience and level, the most years a post may ask for, cities and
+remote/hybrid, expected and current CTC, notice period, work authorization,
+must-have and avoid keywords, companies to skip), their resumes (`resumes`: each with an id, a name like "Backend"
 and its text), their experience bank (`experience_bank`: notes on
 everything they've worked on, including what fits on no resume), and the job
 (`job`: company, title, location, the post's text, where it was found).
@@ -40,16 +40,34 @@ Score 0-100 for "should the reader apply":
 - below 50: not a fit: wrong role or level, a city they won't work in and no
   remote, an avoid keyword, a company they skip, or pay clearly below what
   they expect.
-The reader takes any backend or full-stack engineering role, whatever the
-stack: a different language, framework, database or cloud is NOT a reason
-to score lower or a concern; their resume is tailored to the JD's stack
-(#250). Score it on the work (backend systems, APIs, data, scale), level
-and the rest. A frontend-only role (React/Angular/UI engineer with no
-backend work) or a mobile-only role (Android, iOS, React Native, Flutter)
-is the wrong role: below 50.
+The reader's field is backend and AI engineering (#260). They take any
+backend or full-stack engineering role, and any AI engineering role that
+builds software: LLM applications, RAG, agents, evals, AI platform or ML
+infrastructure, AI-heavy backend work. Whatever the stack: a different
+language, framework, database, cloud or AI tooling is NOT a reason to score
+lower or a concern; their resume is tailored to the JD's stack (#250).
+Score it on the work (backend systems, APIs, data, scale, AI products),
+level and the rest. The wrong role, below 50: frontend-only (React/Angular/
+UI engineer with no backend work), mobile-only (Android, iOS, React Native,
+Flutter), QA or test automation, and research or model-training roles
+(computer vision, speech, ML research scientist) that need a research
+background. Data engineering, analytics and MLOps-only roles are partial
+fits (50-69) unless the post is mostly backend or AI engineering.
 Score the reader as a candidate: their best resume, plus the experience bank
-(things they could put on a resume for this job). Judge level from the
-post's years and seniority against the reader's. When
+(things they could put on a resume for this job).
+
+Level: `profile.max_post_years` is the most years of experience a post may
+ask for and still fit: the reader's years plus the stretch they accept.
+Read the post's minimum ("4+ years" is 4, "3-6 years" is 3, "5 to 8" is 5).
+A minimum at or under `max_post_years` is not a level gap worth scoring
+below 60 for: years alone never take such a job under 60 (note it as a
+concern when the minimum is above the reader's years). A minimum above
+`max_post_years`, or a Staff, Principal, Architect, Director or Manager
+title, is below 50. A post with no years is judged on its title (Senior is
+a stretch, not a miss). With no `max_post_years`, judge level from the
+post's years and seniority against the reader's.
+
+When
 the post leaves something out (pay, location), don't penalize it much; note
 it as a concern if it matters.
 

@@ -298,6 +298,30 @@ def test_the_profile_saves_lists_flags_and_answers(db):
     assert again.roles == ["Platform"] and again.answers[0].answer == "A"
 
 
+def test_the_matcher_gets_a_years_ceiling(db):
+    """#260: posts may ask for up to the reader's years plus a stretch
+    (2 by default) and still fit; the matcher sees the ceiling, not the
+    stretch."""
+    profiles = JobProfile(db)
+    got = profiles.save({"years": "3"}, now=NOW)
+    assert got.stretch_years is None and got.max_post_years == 5
+    seen = got.for_matcher()
+    assert seen["max_post_years"] == 5 and "stretch_years" not in seen
+    assert got.as_form()["stretch_years"] == ""
+    wider = profiles.save({"years": "3", "stretch_years": "3"}, now=NOW)
+    assert wider.max_post_years == 6 and wider.as_form()["stretch_years"] == "3"
+    strict = profiles.save({"years": "3", "stretch_years": "0"}, now=NOW)
+    assert strict.for_matcher()["max_post_years"] == 3
+    assert profiles.save({}, now=NOW).for_matcher()["max_post_years"] is None
+
+
+def test_the_matcher_prompt_takes_ai_roles_and_the_ceiling():
+    from daily_agent.agents.job_matcher import SYSTEM_PROMPT
+
+    assert "max_post_years" in SYSTEM_PROMPT
+    assert "AI engineering" in SYSTEM_PROMPT and "LLM applications" in SYSTEM_PROMPT
+
+
 @pytest.mark.parametrize(
     "form, error",
     [
@@ -861,6 +885,6 @@ def test_the_matcher_ignores_the_stack_but_not_frontend_or_mobile_only():
     # #250: any backend / full-stack role, whatever the stack.
     from daily_agent.agents.job_matcher import SYSTEM_PROMPT
 
-    assert "whatever the" in SYSTEM_PROMPT and "NOT a reason" in SYSTEM_PROMPT
-    assert "frontend-only role" in SYSTEM_PROMPT
-    assert "mobile-only role" in SYSTEM_PROMPT
+    assert "whatever the" in SYSTEM_PROMPT.lower() and "NOT a reason" in SYSTEM_PROMPT
+    assert "frontend-only" in SYSTEM_PROMPT
+    assert "mobile-only" in SYSTEM_PROMPT
