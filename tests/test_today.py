@@ -136,6 +136,12 @@ def test_cards_seen_and_not_due_yet_leave_the_count(db):
 
 @pytest.fixture
 def client(db) -> TestClient:
+    # The pages use the real date: give Blinkit a round that's always ahead,
+    # or "Coming up" empties once the fixture's fixed dates pass.
+    jobs = JobSearch(db)
+    blinkit = next(c for c in jobs.companies() if c.name == "Blinkit")
+    soon = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT10:30")
+    jobs.save_round(blinkit.id, {"kind": "hiring-manager", "at": soon})
     return TestClient(create_app(db, interview_date="2099-01-01"))
 
 
