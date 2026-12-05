@@ -20,6 +20,7 @@ from daily_agent.agents import claude_code, cover_illustrator, headline_writer
 from daily_agent.agents.claude_code import (
     ClaudeCodeError,
     ImageInput,
+    PlanLimitError,
     inline_refs,
     is_claude_code,
     model_alias,
@@ -167,8 +168,9 @@ async def test_unsupported_image_types_are_refused(fake):
 
 async def test_errors_surface_as_claude_code_errors(fake, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "error")
-    with pytest.raises(ClaudeCodeError, match="429: Usage limit reached$"):
+    with pytest.raises(PlanLimitError, match="429: Usage limit reached$"):
         await run_claude("x", model="claude-code:sonnet", system_prompt="s")
+    claude_code.PLAN_GATE.reset()  # a 429 pauses every call (#259)
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "crash")
     with pytest.raises(ClaudeCodeError, match="exited 2: boom: not signed in"):
         await run_claude("x", model="claude-code:sonnet", system_prompt="s")

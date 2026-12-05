@@ -1,7 +1,7 @@
 """Find jobs and score them, on the Mac (#192).
 
 ``JobSync.run_once`` is one pass of the jobs inbox's background work, run in
-the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
+its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
 
 1. **Find.** Each ``JobSource`` whose ``interval`` has passed is asked for
    jobs since its last good check; what it returns is stored with
@@ -13,7 +13,9 @@ the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
    (``agents/job_matcher.py``); Claude also picks the resume to send (#215). Below ``min_score`` a job is skipped (it
    stays under Skipped). A company on the profile's skip list is skipped
    without asking Claude. Nothing is scored while there's neither a profile
-   nor a resume to score against.
+   nor a resume to score against. Up to ``parallel`` are scored at once
+   (#259). When the Claude plan's limit is hit (``PlanLimitError``) the
+   posting is put back without counting the attempt.
 3. **Approve** (#258). A match scored at least ``auto_approve`` (0 = off) is
    approved automatically (``JobPostings.auto_approve``), so the resume prep
    picks it up; never a company on the skip list.
@@ -21,11 +23,13 @@ the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime
 from pathlib import Path
 
+from ..agents.claude_code import PlanLimitError
 from ..agents.job_matcher import Match, MatchRequest, ResumeText
 from .job_postings import JobPostings, JobSource, Posting, PostingError
 from .job_profile import JobProfile, Profile
@@ -35,6 +39,7 @@ from .story_queue import SyncReport, first_line, now_utc
 _LOG = logging.getLogger(__name__)
 
 PER_RUN = 3
+PARALLEL = 2  # Claude calls scoring at once
 
 Scorer = Callable[[MatchRequest], Awaitable[Match]]
 
@@ -51,6 +56,7 @@ class JobSync:
         today: Callable[[], date],
         min_score: int = 60,
         per_run: int = PER_RUN,
+        parallel: int = PARALLEL,
         clock: Callable[[], datetime] = now_utc,
         auto_approve: int = 0,
     ) -> None:
@@ -63,6 +69,7 @@ class JobSync:
         self.today = today
         self.min_score = min_score
         self.per_run = max(1, per_run)
+        self.parallel = max(1, parallel)
         self.clock = clock
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
@@ -149,7 +156,7 @@ class JobSync:
         )
 
     async def score_new(self, *, limit: int) -> SyncReport:
-        """Claim and score up to ``limit`` new postings."""
+        """Claim and score up to ``limit`` new postings, ``parallel`` at once."""
         report = SyncReport()
         profile = self.profiles.get()
         # The default first, then the reader's base resumes, then ones
@@ -162,7 +169,9 @@ class JobSync:
         default_id = everyone[0].id if everyone else ""
         if profile.is_empty and not everyone and not experience:
             return report  # nothing to score against; /jobs asks for a profile
-        for posting in self.postings.claim_for_scoring(now=self.clock(), limit=limit):
+        slots = asyncio.Semaphore(self.parallel)
+
+        async def score_one(posting: Posting) -> None:
             if profile.skips(posting.company):
                 try:
                     self.postings.skip(
@@ -172,13 +181,18 @@ class JobSync:
                     )
                 except PostingError:
                     pass  # the reader moved it meanwhile; their call stands
-                continue
+                return
             try:
-                match = await self.score(
-                    self.request_for(
-                        posting, profile, resumes=resumes, experience=experience
+                async with slots:
+                    match = await self.score(
+                        self.request_for(
+                            posting, profile, resumes=resumes, experience=experience
+                        )
                     )
-                )
+            except PlanLimitError as exc:  # not the job's fault: no attempt
+                self.postings.release_score_claim(posting.id)
+                report.errors.append(f"score {posting.company}: {first_line(exc)}")
+                return
             except Exception as exc:  # noqa: BLE001 - retried after CLAIM_TTL
                 error = first_line(exc)
                 self.postings.score_failed(posting.id, error, now=self.clock())
@@ -187,7 +201,7 @@ class JobSync:
                     f"score {posting.company} ({posting.title}): {error}"
                 )
                 _LOG.warning("Scoring job %s: %s", posting.id, exc)
-                continue
+                return
             self.postings.score(
                 posting.id,
                 match.score,
@@ -200,5 +214,13 @@ class JobSync:
                 now=self.clock(),
             )
             report.written += 1
+
+        claimed = self.postings.claim_for_scoring(now=self.clock(), limit=limit)
+        done = await asyncio.gather(
+            *(score_one(posting) for posting in claimed), return_exceptions=True
+        )
+        for outcome in done:  # every one finished; then a bug surfaces
+            if isinstance(outcome, BaseException):
+                raise outcome
         report.remaining = self.postings.waiting_for_score(now=self.clock())
         return report

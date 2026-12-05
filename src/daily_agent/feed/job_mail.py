@@ -1,6 +1,6 @@
 """Applications update themselves from email (#196).
 
-On the Mac, in the Ask loop (``QuestionSync.job_mail``), and only where
+On the Mac, in the applying loop (``JobLoops.applying``), and only where
 Gmail is connected:
 
 1. **Scan.** Every ``INTERVAL``, ``Gmail.search`` for mail since the last

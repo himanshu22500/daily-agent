@@ -4,7 +4,7 @@ One ``claude -p`` call per job, no tools, with a JSON schema: given the
 reader's job profile, their resumes, their experience bank and the job post,
 a score from 0 to 100, a one-line verdict, 2-4 reasons and 0-3 concerns, and
 which of their resumes to send (#215) with a one-line why. It runs on the
-Mac in the Ask loop (``feed/job_sync.py``) on the Ask model.
+Mac in the jobs loop (``feed/job_sync.py``) on the Ask model.
 
 The job post comes from the web or an email, so it is untrusted: the prompt
 says it's data, and the call has no tools to act on anything it says.

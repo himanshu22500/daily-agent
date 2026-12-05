@@ -140,6 +140,8 @@ class Settings(BaseSettings):
     # itself (never a Naukri / Instahyre on-site job or a skipped company).
     # 0 = off.
     job_auto_approve_score: int = 70
+    # How many jobs Claude scores at once on the Mac (#259).
+    job_score_parallel: int = 2
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0

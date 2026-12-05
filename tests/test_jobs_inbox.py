@@ -52,7 +52,7 @@ from daily_agent.feed.job_profile import JobProfile, ProfileError
 from daily_agent.feed.job_search import APPLIED as STAGE_APPLIED
 from daily_agent.feed.job_search import JobSearch
 from daily_agent.feed.job_sync import JobSync
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import JobLoops
 from daily_agent.feed.resume import Resumes
 from daily_agent.sources.gmail import Gmail
 from daily_agent.web.app import create_app
@@ -575,7 +575,7 @@ def test_nothing_is_scored_without_a_profile_or_resume(db):
     assert sync.postings.waiting_for_score(now=NOW) == 1
 
 
-def test_the_ask_loop_scores_jobs(db):
+def test_the_jobs_loop_scores_jobs(db):
     JobProfile(db).save({"roles": "Backend"})
     seen: list = []
     sync = JobSync(
@@ -585,11 +585,7 @@ def test_the_ask_loop_scores_jobs(db):
         today=lambda: TODAY,
     )
     sync.postings.add(job(1))
-
-    async def answer(request):
-        return "x"
-
-    report = asyncio.run(QuestionSync(db, answer, jobs=sync).run_once())
+    report = asyncio.run(JobLoops(jobs=sync).run_once())
     assert report.written == 1
     assert sync.postings.by_state(SCORED)[0].score == 75
 

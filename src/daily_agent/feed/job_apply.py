@@ -1,7 +1,7 @@
 """Apply for jobs ready to apply to on Greenhouse, Lever and Ashby forms, on the Mac (#197).
 
 The last step of the job-hunt autopilot's *apply*. ``ApplySync.run_once`` is
-one pass, run in the Ask loop (``QuestionSync.apply``) where ``claude`` is:
+one pass, run in the applying loop (``JobLoops.applying``) where ``claude`` is:
 
 1. **Queue.** Every job ready to apply to (approved, with its resume final,
    #232) with an apply kind of ``ats`` on Greenhouse, Lever or Ashby

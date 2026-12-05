@@ -5,7 +5,7 @@ On a job's tailoring page (#216), the reader ticks the edits they want
 and ticks gaps they've since closed. **Build** stores that as the job's
 draft (``resume_drafts``, one per posting) in state ``build``.
 
-The Mac's Ask loop (``DraftSync``) does the work:
+The Mac's resume loop (``DraftSync``, ``feed/job_loops.py``) does the work:
 
 - ``build`` → Claude writes the whole resume (``agents/resume_writer.py``)
   → ``ready``. The page previews it (``resume_doc.html``).
@@ -45,6 +45,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import Integer, Text, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
+from ..agents.claude_code import PlanLimitError
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_writer import TexRequest, WriteRequest
 from ..db import column_names, create_tables, make_engine, session_scope
@@ -605,6 +606,17 @@ class DraftStore:
                 .values(claimed_at=None, error="", updated_at=iso(now), **values)
             )
 
+    def release(self, posting_id: str) -> None:
+        """Queued again without counting the try (the Claude plan's limit was
+        hit, #259)."""
+        with session_scope(self._engine) as session:
+            row = session.get(DraftRow, posting_id)
+            if row is None or row.state not in _RUNNING:
+                return
+            row.state, row.claimed_at = _RUNNING[row.state], None
+            row.attempts = max(0, row.attempts - 1)
+            session.add(row)
+
     def fail(
         self, posting_id: str, error: str, *, now: datetime, final: bool = False
     ) -> None:
@@ -680,11 +692,17 @@ class DraftSync:
             today=self.today().isoformat(),
         )
 
-    async def run_once(self, *, limit: int | None = None) -> SyncReport:
+    async def run_exports(self) -> SyncReport:
+        """Copy the resumes asked for to the resumes folder (#228). Quick and
+        without Claude, so the job pipeline's quick loop runs it too (#259)."""
         report = SyncReport()
-        if self.export_dir is not None:  # quick, so before any Claude work
+        if self.export_dir is not None:
             for posting_id, asked_at in self.store.claim_exports(now=self.clock()):
                 await self._export(posting_id, asked_at, report)
+        return report
+
+    async def run_once(self, *, limit: int | None = None) -> SyncReport:
+        report = await self.run_exports()  # quick, so before any Claude work
         for posting_id, phase in self.store.claim(now=self.clock(), limit=limit or 2):
             draft = self.store.get(posting_id)
             posting = self.postings.get(posting_id)
@@ -700,6 +718,10 @@ class DraftSync:
                     await self._build(draft, posting)
                 else:
                     await self._save(draft, posting)
+            except PlanLimitError as exc:  # not this job's fault: no try counted
+                self.store.release(posting_id)
+                report.errors.append(f"resume {phase} {posting.company}: {exc}")
+                continue
             except Exception as exc:  # noqa: BLE001 - retried, then shown
                 error = first_line(exc)
                 self.store.fail(posting_id, error, now=self.clock())

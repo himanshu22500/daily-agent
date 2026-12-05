@@ -6,8 +6,8 @@ resume can't be picked or tailored. Those jobs skip Matches, Resume and Ready
 to apply (``Posting.applies_on_site``). A Naukri job that sends applicants to
 the company's own site isn't one of them: it goes through the catalogue.
 
-In the Ask loop on the Mac, ``InstahyreApply`` and ``NaukriApply`` each take
-their site's jobs that:
+In the applying loop on the Mac (``JobLoops.applying``), ``InstahyreApply``
+and ``NaukriApply`` each take their site's jobs that:
 
 - Claude scored at least ``min_score``, or
 - the reader approved (or that are ready) anyway.
@@ -34,7 +34,9 @@ has the job as applied.
 Limits:
 - At most ``per_run`` jobs per pass and ``per_day`` per site per local day, a
   few seconds apart.
-- A job that keeps erroring is handed back after ``MAX_TRIES``.
+- A job that keeps erroring is handed back after ``MAX_TRIES``. When the
+  Claude plan's limit is hit (``PlanLimitError``, #259) the site waits until
+  it resets, and no try is counted.
 - ``DAILY_AGENT_INSTAHYRE_APPLY=false`` / ``DAILY_AGENT_NAUKRI_APPLY=false``
   turns a site off. Its jobs then wait, counted on /jobs.
 """
@@ -50,6 +52,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 from ..agents.application_writer import Proposal, WriteRequest
+from ..agents.claude_code import PlanLimitError
 from ..feed.application_notes import ApplicationNotes
 from ..feed.job_applications import FormField
 from ..feed.job_postings import (
@@ -215,6 +218,10 @@ class PortalApply:
                         self.postings.record_check(
                             self.site, now=self.clock(), error=str(exc)
                         )
+                        break
+                    except PlanLimitError as exc:  # wait for the reset; no try
+                        report.errors.append(f"{self.site}: {first_line(exc)}")
+                        self._quiet_until = exc.resets_at
                         break
                     except Exception as exc:  # noqa: BLE001 - this job; others wait
                         self._errored(posting, exc, report)

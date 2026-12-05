@@ -14,7 +14,12 @@ same item is answered with the earlier answer in view. A Telegram message that
 fails to send is tried again a few times; the answer is in the feed either way.
 
 Mock interviews on interview-prep cards (#133, ``mock_interviews``) live in
-the same Ask box, and the same loop works through their turns.
+the same Ask box, and the same loop works through their turns. So do the
+assistant, company research and messages; the job pipeline runs in loops of
+its own (``job_loops``, #259), so an answer never waits behind a resume build.
+
+When the Claude plan's limit is hit (``PlanLimitError``) a question goes back
+in the queue until the limit resets, without counting an attempt.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from urllib.parse import quote
 
 from sqlmodel import Field, SQLModel, func, select
 
+from ..agents.claude_code import PlanLimitError
 from ..agents.question_answerer import AskRequest
 from ..db import create_tables, make_engine, session_scope
 from .headlines import plain
@@ -123,8 +129,9 @@ class Question:
 
     @property
     def retrying(self) -> bool:
-        """Waiting to be tried again after a failed attempt."""
-        return self.state == PENDING and self.attempts > 0
+        """Waiting to be tried again after a failed attempt (or until the
+        Claude plan's limit resets, #259)."""
+        return self.state == PENDING and (self.attempts > 0 or bool(self.error))
 
     @property
     def is_open(self) -> bool:
@@ -336,7 +343,9 @@ class QuestionSync:
     """Answer queued questions with Claude and send the Telegram messages.
 
     With ``interviews``, each pass also works through mock-interview turns
-    (#133), so one background loop serves the whole Ask box.
+    (#133), so one background loop serves the whole Ask box; with
+    ``assistant``, ``research`` and ``messages`` it runs those too. The job
+    pipeline has loops of its own (``feed/job_loops.py``, #259).
     """
 
     def __init__(
@@ -352,14 +361,6 @@ class QuestionSync:
         assistant: AssistantSync | None = None,
         messages=None,
         research=None,
-        jobs=None,
-        apply=None,
-        job_mail=None,
-        tailor=None,
-        drafts=None,
-        resume_prep=None,
-        portal_apply=None,
-        chrome_apply=None,
     ) -> None:
         self.store = QuestionStore(db_path)
         self.feed = WebFeed(db_path)
@@ -374,20 +375,6 @@ class QuestionSync:
         self.assistant = assistant  # the in-app assistant (#173), same loop
         self.messages = messages  # message channels on this Mac (#174)
         self.research = research  # company research from the web (#187)
-        self.jobs = jobs  # find jobs and score them (#192)
-        self.apply = apply  # apply for approved ATS jobs (#197)
-        self.job_mail = job_mail  # applications updated from email (#196)
-        self.tailor = tailor  # resume tailoring plans per job (#216)
-        self.drafts = drafts  # tailored resumes built and saved (#220)
-        self.resume_prep = resume_prep  # approved jobs' resumes settled (#233)
-        # Jobs applied to on their site: Instahyre (#238), Naukri (#240).
-        if portal_apply is None:
-            portal_apply = []
-        elif not isinstance(portal_apply, (list, tuple)):
-            portal_apply = [portal_apply]
-        self.portal_apply = list(portal_apply)
-        # Apply in the reader's own Chrome (#243): runs in the background.
-        self.chrome_apply = chrome_apply
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         """Send messages still owed, then answer up to ``limit`` questions (and
@@ -416,48 +403,6 @@ class QuestionSync:
             report.written += found.written
             report.failed += found.failed
             report.errors.extend(found.errors)
-        if self.jobs is not None:
-            matched = await self.jobs.run_once()
-            report.written += matched.written
-            report.failed += matched.failed
-            report.remaining += matched.remaining
-            report.errors.extend(matched.errors)
-        if self.resume_prep is not None:  # before tailoring: it asks for plans
-            prepped = await self.resume_prep.run_once()
-            report.written += prepped.written
-            report.failed += prepped.failed
-            report.errors.extend(prepped.errors)
-        if self.tailor is not None:
-            tailored = await self.tailor.run_once()
-            report.written += tailored.written
-            report.failed += tailored.failed
-            report.errors.extend(tailored.errors)
-        if self.resume_prep is not None:  # a plan just made is built this pass
-            self.resume_prep.advance()
-        if self.drafts is not None:
-            built = await self.drafts.run_once()
-            report.written += built.written
-            report.failed += built.failed
-            report.errors.extend(built.errors)
-        if self.apply is not None:
-            applied = await self.apply.run_once()
-            report.written += applied.written
-            report.failed += applied.failed
-            report.errors.extend(applied.errors)
-        if self.chrome_apply is not None:
-            started = await self.chrome_apply.run_once()
-            report.failed += started.failed
-        for site in self.portal_apply:
-            sent = await site.run_once()
-            report.written += sent.written
-            report.failed += sent.failed
-            report.errors.extend(sent.errors)
-        if self.job_mail is not None:
-            mailed = await self.job_mail.run_once()
-            report.written += mailed.written
-            report.failed += mailed.failed
-            report.remaining += mailed.remaining
-            report.errors.extend(mailed.errors)
         if self.messages is not None:
             moved = await self.messages.run_once()
             report.written += moved.written
@@ -509,6 +454,10 @@ class QuestionSync:
             return
         try:
             answer = await self.answer(request)
+        except PlanLimitError as exc:  # answered once the limit resets (#259)
+            self.store.defer(row.id, exc.resets_at, error=first_line(exc))
+            report.errors.append(f"{question.question[:60]}: {first_line(exc)}")
+            return
         except Exception as exc:  # noqa: BLE001 - one question never stops the rest
             error = first_line(exc)
             if self.store.fail_attempt(row.id, error, now=self.clock()):

@@ -42,7 +42,7 @@ from daily_agent.feed.job_postings import (
 from daily_agent.feed.job_postings import APPLIED as JOB_APPLIED
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
-from daily_agent.feed.questions import QuestionSync
+from daily_agent.feed.job_loops import ResumeWork
 from daily_agent.feed.resume import Resumes
 from daily_agent.feed.resume_drafts import SAVED, DraftStore, DraftSync
 from daily_agent.feed.resume_prep import (
@@ -179,9 +179,7 @@ def _lane(db, swe, *, to_pdf=_readable, write=None, plan_fails=False, **over):
             raise RuntimeError("claude exited 1")
         return parse_plan(REPLY)
 
-    loop = QuestionSync(
-        db,
-        lambda request: "x",
+    loop = ResumeWork(
         resume_prep=prep,
         tailor=TailorSync(
             db, tailor, today=lambda: TODAY, clock=lambda: NOW, auto=False

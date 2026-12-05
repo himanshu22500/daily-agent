@@ -57,6 +57,7 @@ from pathlib import Path
 from sqlalchemy import Text, update
 from sqlmodel import Column, Field, SQLModel, select
 
+from ..agents.claude_code import PlanLimitError
 from ..agents.job_matcher import ResumeText
 from ..agents.resume_choice import Choice, ChoiceRequest
 from ..db import create_tables, make_engine, session_scope
@@ -230,6 +231,17 @@ class PrepStore:
                 )
             )
 
+    def release(self, posting_id: str) -> None:
+        """Pending again without counting the try (Claude plan limit, #259)."""
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(PrepRow)
+                .where(PrepRow.posting_id == posting_id)
+                .where(PrepRow.state == RUNNING)
+                .where(PrepRow.attempts > 0)
+                .values(state=PENDING, claimed_at=None, attempts=PrepRow.attempts - 1)
+            )
+
     def fail(self, posting_id: str, error: str, *, now: datetime) -> None:
         """Try again later, or stop with the error after ``MAX_ATTEMPTS``."""
         row = self._raw(posting_id)
@@ -331,6 +343,10 @@ class ResumePrep:
         before = self.store._raw(posting_id)
         try:
             choice = await self.choose(self.request_for(posting))
+        except PlanLimitError as exc:  # not this job's fault: no try counted
+            self.store.release(posting_id)
+            report.errors.append(f"resume choice {posting.company}: {exc}")
+            return
         except Exception as exc:  # noqa: BLE001 - retried, then shown
             error = first_line(exc)
             self.store.fail(posting_id, error, now=self.clock())

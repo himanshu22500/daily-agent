@@ -40,6 +40,17 @@ def _no_real_claude(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _plan_limit_not_paused():
+    # The Claude plan-limit pause (#259) is process-wide: one test's fake 429
+    # must not make the next test's Claude calls fail fast.
+    from daily_agent.agents.claude_code import PLAN_GATE
+
+    PLAN_GATE.reset()
+    yield
+    PLAN_GATE.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_job_site_session(monkeypatch, tmp_path_factory):
     # The Mac's saved Naukri / Instahyre session (#236) would make any CLI test
     # that builds the jobs inbox open real Chrome on the real sites.
