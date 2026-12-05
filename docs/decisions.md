@@ -1658,6 +1658,17 @@ tab carries the state, plus a short progress note. One run at a time, in the
 background of the Ask loop. A run left running by a dead Mac is handed to the
 reader, never restarted (it may have submitted).
 
+## 2026-12-05 — Standing answers: experience and notice questions never stall (#248)
+
+The reader's instruction: any "years of experience" question, whatever the
+skill or role, is answered with their total years from the job profile;
+notice-period / joining / "last working day" questions with the profile's
+notice period ("15 days notice period; can join within 15 days"), never a
+resignation date. Claude's prompt says so, and `with_standing_answers` fills
+these after Claude's reply wherever it left them empty or needs_you, for
+Naukri questionnaires and ATS forms alike. An answers-bank answer Claude gave
+still wins.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

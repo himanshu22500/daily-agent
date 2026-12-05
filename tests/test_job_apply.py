@@ -52,6 +52,7 @@ from daily_agent.feed.job_applications import (
     SELECT,
     SEND,
     SUBMIT,
+    TEXT,
     TEXTAREA,
     ApplicationError,
     Applications,
@@ -1081,3 +1082,89 @@ def test_the_playwright_driver_on_a_local_form(tmp_path):
             await driver.close()
 
     asyncio.run(go())
+
+
+# --- standing answers (2026-12-05) -------------------------------------------- #
+def test_years_questions_get_total_experience():
+    from daily_agent.agents.application_writer import standing_answer
+
+    profile = {"years": 3.0, "notice_period": "15"}
+    for label in (
+        "How many years of experience do you have as Full Stack Developer ?",
+        "How many years of experience do you have in Fine Tuning and Name the technologies you worked with ?",
+        "Total experience (in years)",
+        "Relevant exp in Python (yrs)",
+    ):
+        got = standing_answer(FormField("q", label, TEXT, True), profile)
+        assert got is not None and got.value == "3" and not got.needs_you, label
+    choice = FormField(
+        "q", "Years of experience in React", SELECT, True, ("0-1", "2-4 years", "5+")
+    )
+    assert standing_answer(choice, profile).value == "2-4 years"
+    assert standing_answer(FormField("q", "Why us?", TEXT, True), profile) is None
+    assert (
+        standing_answer(FormField("q", "Years of experience", TEXT, True), {}) is None
+    )
+
+
+def test_notice_questions_get_the_notice_period():
+    from daily_agent.agents.application_writer import standing_answer
+
+    profile = {"years": 3, "notice_period": "15"}
+    lwd = FormField(
+        "q",
+        "If you are serving Notice Period what is your last working day?",
+        TEXT,
+        True,
+    )
+    got = standing_answer(lwd, profile)
+    assert got.value == "15 days notice period; can join within 15 days"
+    pick = FormField(
+        "q",
+        "What is your notice period?",
+        SELECT,
+        True,
+        ("Immediate", "15 Days or less", "1 Month", "2 Months"),
+    )
+    assert standing_answer(pick, profile).value == "15 Days or less"
+    assert (
+        standing_answer(lwd, {"notice_period": "Immediate"}).value == "Immediate joiner"
+    )
+    assert (
+        standing_answer(
+            FormField("q", "Notice period (days)", "number", True), profile
+        ).value
+        == "15"
+    )
+
+
+def test_standing_answers_fill_what_claude_left(monkeypatch):
+    fields = [
+        FormField(
+            "a",
+            "How many years of experience do you have as Full Stack Developer ?",
+            TEXT,
+            True,
+        ),
+        FormField("b", "Your referral's name", TEXT, True),
+        FormField("c", "Years of experience in Go", TEXT, True),
+    ]
+    raw = {
+        "answers": [
+            {"key": "a", "value": "", "needs_you": True, "note": "not in resume"},
+            {"key": "b", "value": "", "needs_you": True, "note": "unknown"},
+            {"key": "c", "value": "2", "needs_you": False, "note": "answers bank"},
+        ]
+    }
+
+    async def fake_run_claude(prompt, **kwargs):
+        return ClaudeResult(text="", structured=raw, cost_usd=0.0)
+
+    monkeypatch.setattr(application_writer, "run_claude", fake_run_claude)
+    request = application_writer.WriteRequest(
+        company="Cognizant", title="FSD", fields=fields, profile={"years": 3.0}
+    )
+    got = asyncio.run(application_writer.write_answers("claude-code:opus", request))
+    assert got["a"].value == "3" and not got["a"].needs_you
+    assert got["b"].needs_you  # still only the reader knows
+    assert got["c"].value == "2"  # Claude's (answers bank) answer wins

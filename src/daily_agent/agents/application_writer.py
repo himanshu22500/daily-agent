@@ -15,11 +15,13 @@ and the call has no tools to act on anything they say.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from ..feed.job_applications import (
     CHECKBOX,
     MULTISELECT,
+    NUMBER,
     SELECT,
     YES,
     FormField,
@@ -63,7 +65,24 @@ Use the answers bank first when a question asks the same thing in other
 words, and keep the reader's wording and facts. Expected and current CTC,
 notice period and work authorization come from the profile; convert units
 only when the form asks for them (e.g. LPA to INR per year) and say so in
-the note. Years of experience: from the profile, else the resume.
+the note.
+
+The reader's standing instructions, so applications never stall on these:
+- Years of experience, in any wording ("as a Full Stack Developer", "in
+  Python", "in Fine Tuning", "relevant experience", "total experience"):
+  answer the reader's total years from the profile (`years`), else from the
+  resume, never needs_you. A text box gets the number alone ("3"); a choice
+  gets the option that contains it. An answers-bank entry for that exact
+  skill wins.
+- Notice period, joining time, "when can you join", "last working day if
+  you're serving notice": unless the answers bank says otherwise, answer from
+  the profile's notice period, e.g. "15 days notice period; can join within
+  15 days" (a text box), the matching option (a choice), or the number of
+  days alone when it asks for a number. Don't claim the reader has resigned
+  or give a date that isn't in the profile; a date-only field is needs_you.
+- Current location / willing to relocate / open to the job's city: from the
+  profile's current city and preferred cities; a city in the preferred list
+  (or remote/hybrid allowed by the profile) is "Yes".
 
 Questions about gender, race, ethnicity, veteran status, disability,
 sexual orientation or other voluntary self-identification: pick the
@@ -205,6 +224,136 @@ def parse_answers(raw: object, fields: list[FormField]) -> dict[str, Proposal]:
     return proposals
 
 
+# --- the reader's standing answers --------------------------------------------- #
+# Questions that must never stall an application (the reader's instruction,
+# 2026-12-05): any "years of experience" question gets their total years, and
+# notice-period questions get their notice period. Applied after Claude, to
+# whatever it left empty or marked needs_you; the answers bank still wins
+# inside Claude's own answers.
+_YEARS_Q = re.compile(
+    r"\b(how many|no\.? of|number of|total|relevant)?\s*(years?|yrs?)\b.*\b(experience|exp)\b"
+    r"|\b(experience|exp)\b.*\b(years?|yrs?)\b",
+    re.I,
+)
+_NOTICE_Q = re.compile(
+    r"notice period|last working day|\bLWD\b|when can you join|how soon can you join"
+    r"|joining (time|date)|earliest (joining|start)|available to join",
+    re.I,
+)
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _years_text(years: float) -> str:
+    return f"{years:g}"
+
+
+def _option_for(number: float, options: tuple[str, ...]) -> str | None:
+    """The option whose number or range holds ``number`` ("3", "2-4 years",
+    "5+", "More than 5", "Less than 1", "Immediate" for 0)."""
+    for option in options:
+        low = option.lower()
+        found = [float(n) for n in _NUMBER.findall(low)]
+        if not found:
+            if number == 0 and ("immediate" in low or "fresher" in low):
+                return option
+            continue
+        if len(found) >= 2:
+            if found[0] <= number <= found[1]:
+                return option
+        elif "+" in low or "more" in low or "above" in low or "over" in low:
+            if number >= found[0]:
+                return option
+        elif "less" in low or "below" in low or "under" in low or "within" in low:
+            if number <= found[0]:
+                return option
+        elif found[0] == number:
+            return option
+    return None
+
+
+def _notice_days(notice: str) -> float | None:
+    text = notice.strip().lower()
+    if not text:
+        return None
+    if "immediate" in text:
+        return 0.0
+    found = _NUMBER.search(text)
+    if found is None:
+        return None
+    days = float(found.group())
+    if "month" in text:
+        days *= 30
+    elif "week" in text:
+        days *= 7
+    return days
+
+
+def standing_answer(field: FormField, profile: dict) -> Proposal | None:
+    """The reader's standing answer to ``field``, or ``None``."""
+    label = " ".join(str(field.label or "").split())
+    if _NOTICE_Q.search(label):
+        notice = str(profile.get("notice_period") or "").strip()
+        days = _notice_days(notice)
+        if days is None:
+            return None
+        if field.kind in (SELECT, MULTISELECT):
+            chosen = _option_for(days, field.options)
+            if chosen is None:
+                return None
+            return Proposal(
+                field.key, chosen, False, "your notice period, from the profile"
+            )
+        if field.kind == CHECKBOX:
+            return None
+        said = notice if not notice.isdigit() else f"{notice} days"
+        value = (
+            "Immediate joiner"
+            if days == 0
+            else (f"{said} notice period; can join within {said}")
+        )
+        if field.kind == NUMBER:
+            value = _years_text(days)
+        return Proposal(field.key, value, False, "your notice period, from the profile")
+    if _YEARS_Q.search(label):
+        years = profile.get("years")
+        try:
+            years = float(years)
+        except (TypeError, ValueError):
+            return None
+        if field.kind in (SELECT, MULTISELECT):
+            chosen = _option_for(years, field.options)
+            if chosen is None:
+                return None
+            return Proposal(
+                field.key, chosen, False, "your total experience, from the profile"
+            )
+        if field.kind == CHECKBOX:
+            return None
+        return Proposal(
+            field.key,
+            _years_text(years),
+            False,
+            "your total experience, from the profile",
+        )
+    return None
+
+
+def with_standing_answers(
+    proposals: dict[str, Proposal], fields: list[FormField], profile: dict
+) -> dict[str, Proposal]:
+    """Fill what Claude left empty or marked needs_you with the reader's
+    standing answers."""
+    done = dict(proposals)
+    for form_field in fields:
+        got = done.get(form_field.key)
+        if got is not None and got.value and not got.needs_you:
+            continue
+        standing = standing_answer(form_field, profile)
+        if standing is not None:
+            done[form_field.key] = standing
+    return done
+
+
 async def write_answers(model: str, request: WriteRequest) -> dict[str, Proposal]:
     """Answer one form's fields with ``claude -p`` (a ``claude-code:`` model
     only)."""
@@ -219,4 +368,5 @@ async def write_answers(model: str, request: WriteRequest) -> dict[str, Proposal
         json_schema=SCHEMA,
         timeout=TIMEOUT_SECONDS,
     )
-    return parse_answers(result.structured, request.fields)
+    proposals = parse_answers(result.structured, request.fields)
+    return with_standing_answers(proposals, request.fields, request.profile)
