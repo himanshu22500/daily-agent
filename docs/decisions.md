@@ -1880,6 +1880,41 @@ scoring waited behind tailoring. The goal is 30+ applications a day.
   after its claim expires), mock interviews, the assistant, research and
   mail still count the failure as before.
 
+## 2026-12-05 — LinkedIn jobs from the public guest search, logged out (#257)
+
+LinkedIn's job-alert emails (#195) bring about no jobs a day, and the reader
+wants 30+ applications a day. They approved a read-only, paced LinkedIn
+search. It uses LinkedIn's **public guest search**
+(`jobs-guest/jobs/api/seeMoreJobPostings/search`, what the logged-out jobs
+page loads more results from) and the guest job pages the alerts already
+read. **No login, no account, no cookies**: the reader's LinkedIn account
+can't be restricted by it, because it's never involved.
+
+- Queries come from the job profile: each role in each city, plus remote in
+  India (`f_WT=2`), posted in the last 24 h (`f_TPR=r86400`) at associate /
+  mid-senior level (`f_E=3,4`). Roles needing the same title words are one
+  query (SDE2 = Software Engineer); "A/B Engineer" is two; a bare
+  "Developer" isn't searched (that's every job). Each check runs a few of
+  them in turn; the turn follows from the time slot, so nothing is stored.
+- Results go through `job_filter.prefilter` and the inbox's dedup before any
+  job page is read. At most `DAILY_AGENT_LINKEDIN_SEARCH_NEW` (40) new jobs
+  a check are read in full, since each costs an Opus score. Every 2.5 h, on
+  the Mac only (where `claude` runs, so from the home IP, never the server).
+- Postings are `source=linkedin` with LinkedIn's job id, so a job found by
+  both the emails and the search is one job. The search's checks are kept
+  under their own name, `linkedin_search`, so the two sources keep separate
+  intervals and errors. `JobSync` learned `SourceStopped`: a source that
+  stops partway has what it read stored and the stop recorded.
+
+Risks: guest endpoints aren't an API, and LinkedIn may change the markup
+(the parser then finds no jobs; nothing breaks) or rate-limit the IP. Limits
+are per IP and appeared after a handful of requests while building this
+(curl got the same 429). So requests go one at a time, 3-8 s apart, with a
+browser User-Agent, and the first 429 / 999, sign-in wall or challenge page
+stops the check, records the error in `job_sources`, and pauses the search
+for 6 hours. The worst case is the home IP being refused the logged-out
+pages for a while, not anything on the account.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

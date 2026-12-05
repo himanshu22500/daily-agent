@@ -137,6 +137,7 @@ SITE_APPLIED = frozenset({"instahyre", "naukri"})
 SOURCE_NAMES: dict[str, str] = {
     MANUAL: "Added by you",
     "linkedin": "LinkedIn",
+    "linkedin_search": "LinkedIn search",  # checks only; its jobs are "linkedin"
     "greenhouse": "Greenhouse",
     "lever": "Lever",
     "ashby": "Ashby",
@@ -315,15 +316,29 @@ class JobSource(Protocol):
     check, with ``since`` = when the last *successful* check started (``None``
     the first time), and stores what it returns with ``JobPostings.add``. An
     exception is recorded as the source's ``last_error`` and the next check
-    asks from the same ``since`` again; it never stops the other sources.
-    ``name`` is stored as each posting's ``source`` (lower case, e.g.
-    ``"linkedin"``; add a readable label to ``SOURCE_NAMES``).
+    asks from the same ``since`` again; it never stops the other sources. A
+    source that has to stop partway raises ``SourceStopped`` with what it
+    found until then: that is stored, and the stop recorded as the error.
+    ``name`` keys the source's checks in ``job_sources`` (lower case, e.g.
+    ``"linkedin"``; add a readable label to ``SOURCE_NAMES``). It is usually
+    each posting's ``source`` too, but two sources may find the same site's
+    jobs under their own names (``linkedin`` and ``linkedin_search``).
     """
 
     name: str
     interval: timedelta
 
     async def find(self, *, since: datetime | None) -> list[NewPosting]: ...
+
+
+class SourceStopped(Exception):
+    """A source had to stop partway (the site slowed it down, showed a
+    challenge, ...). ``found`` is what it read until then: it is stored, and
+    the message is recorded as the check's ``last_error``."""
+
+    def __init__(self, message: str, found: Iterable[NewPosting] = ()) -> None:
+        super().__init__(message)
+        self.found = list(found)
 
 
 # --- normalizing ---------------------------------------------------------------- #

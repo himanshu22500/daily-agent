@@ -631,6 +631,32 @@ class Throttled(Exception):
     """LinkedIn asked us to slow down (or to sign in): stop for this run."""
 
 
+_SIGN_IN = re.compile(r"authwall|login|signup|checkpoint", re.IGNORECASE)
+
+
+async def read_guest_page(client: httpx.AsyncClient, job_id: str) -> GuestJob | None:
+    """A job's logged-out guest page (``None`` if it can't be read). Raises
+    ``Throttled`` on a 429 / 999, the sign-in wall, or no connection. Also
+    used by the LinkedIn search source (#257)."""
+    client.cookies.clear()  # never send cookies back
+    try:
+        reply = await client.get(GUEST_URL.format(id=job_id), headers=GUEST_HEADERS)
+    except httpx.HTTPError as exc:
+        raise Throttled(f"couldn't reach LinkedIn ({type(exc).__name__})") from exc
+    if reply.status_code in THROTTLED:
+        raise Throttled(f"LinkedIn said {reply.status_code}")
+    if reply.is_redirect:
+        if _SIGN_IN.search(reply.headers.get("location", "")):
+            raise Throttled("LinkedIn asked to sign in")
+        return None
+    if reply.status_code != 200:
+        return None
+    page = parse_guest_page(reply.text)
+    if not page.usable and "authwall" in reply.text.lower():
+        raise Throttled("LinkedIn asked to sign in")
+    return page
+
+
 @dataclass
 class AlertsRun:
     """How the last ``find`` went (for logs and the dry run)."""
@@ -765,26 +791,8 @@ class LinkedInAlerts:
     async def guest_page(
         self, client: httpx.AsyncClient, job_id: str
     ) -> GuestJob | None:
-        """The job's logged-out guest page (``None`` if it can't be read).
-        Raises ``Throttled`` on a 429 / 999 or the sign-in wall."""
-        client.cookies.clear()  # never send cookies back
-        try:
-            reply = await client.get(GUEST_URL.format(id=job_id), headers=GUEST_HEADERS)
-        except httpx.HTTPError as exc:
-            raise Throttled(f"couldn't reach LinkedIn ({type(exc).__name__})") from exc
-        if reply.status_code in THROTTLED:
-            raise Throttled(f"LinkedIn said {reply.status_code}")
-        if reply.is_redirect:
-            where = reply.headers.get("location", "")
-            if re.search(r"authwall|login|signup|checkpoint", where, re.IGNORECASE):
-                raise Throttled("LinkedIn asked to sign in")
-            return None
-        if reply.status_code != 200:
-            return None
-        page = parse_guest_page(reply.text)
-        if not page.usable and "authwall" in reply.text.lower():
-            raise Throttled("LinkedIn asked to sign in")
-        return page
+        """The job's guest page (see ``read_guest_page``)."""
+        return await read_guest_page(client, job_id)
 
     def _posting(self, job: AlertJob, page: GuestJob | None) -> NewPosting | None:
         page = page if page is not None and page.usable else GuestJob()

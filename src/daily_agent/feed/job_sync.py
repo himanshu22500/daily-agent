@@ -7,7 +7,8 @@ its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
    jobs since its last good check; what it returns is stored with
    ``JobPostings.add`` (duplicates are dropped there). How each check went is
    recorded in ``job_sources``. A source that fails is recorded and skipped;
-   it never stops the others or the scoring.
+   it never stops the others or the scoring. One that stops partway
+   (``SourceStopped``) has what it found stored, and the stop recorded.
 2. **Score.** Up to ``per_run`` new postings are claimed and Claude scores
    each against the job profile, every resume and the experience bank
    (``agents/job_matcher.py``); Claude also picks the resume to send (#215). Below ``min_score`` a job is skipped (it
@@ -31,7 +32,13 @@ from pathlib import Path
 
 from ..agents.claude_code import PlanLimitError
 from ..agents.job_matcher import Match, MatchRequest, ResumeText
-from .job_postings import JobPostings, JobSource, Posting, PostingError
+from .job_postings import (
+    JobPostings,
+    JobSource,
+    Posting,
+    PostingError,
+    SourceStopped,
+)
 from .job_profile import JobProfile, Profile
 from .resume import Resumes
 from .story_queue import SyncReport, first_line, now_utc
@@ -111,8 +118,13 @@ class JobSync:
             ):
                 continue
             report.checked += 1
+            stop = ""
             try:
                 found = await source.find(since=state.last_ok_at if state else None)
+            except SourceStopped as exc:  # what it read is kept; the stop recorded
+                found, stop = exc.found, first_line(exc)
+                report.errors.append(f"{source.name}: {stop}")
+                _LOG.warning("Job source %s stopped: %s", source.name, exc)
             except Exception as exc:  # noqa: BLE001 - recorded; others go on
                 error = first_line(exc)
                 self.postings.record_check(source.name, now=started, error=error)
@@ -127,7 +139,9 @@ class JobSync:
                 except Exception as exc:  # noqa: BLE001 - one bad posting, not the source
                     title = getattr(new, "title", "?")
                     report.errors.append(f"{source.name}: {title!r}: {first_line(exc)}")
-            self.postings.record_check(source.name, now=started, found=added)
+            self.postings.record_check(
+                source.name, now=started, found=added, error=stop
+            )
             report.queued += added
         return report
 
