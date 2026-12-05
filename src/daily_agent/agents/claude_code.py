@@ -420,6 +420,20 @@ def parse_output(stdout: bytes, *, want_structured: bool) -> ClaudeResult:
     return ClaudeResult(text=message, structured=structured, cost_usd=cost)
 
 
+def stdin_file(text: str):
+    """The prompt as an unlinked temporary file to hand ``claude`` as its
+    stdin: all of it is there the moment the process starts. Through a pipe
+    it's written only when the event loop gets to it, and ``claude -p`` gives
+    up on input that doesn't come within a few seconds ("Input must be
+    provided either through stdin…"); a blocking call elsewhere in the
+    process (a database connect timing out) used to cause that."""
+    handle = tempfile.TemporaryFile()
+    handle.write(text.encode())
+    handle.flush()
+    handle.seek(0)
+    return handle
+
+
 async def run_claude(
     prompt: str,
     *,
@@ -431,7 +445,8 @@ async def run_claude(
     binary: str | None = None,
     tools: Sequence[str] = (),
 ) -> ClaudeResult:
-    """One locked-down ``claude -p`` call; the prompt goes in on stdin.
+    """One locked-down ``claude -p`` call; the prompt goes in on stdin (a
+    file, ``stdin_file``).
 
     ``images`` are shown to the model before the prompt. While the plan's
     limit holds (``PLAN_GATE``), raises ``PlanLimitError`` without calling.
@@ -449,11 +464,14 @@ async def run_claude(
         tools=tools,
     )
     stdin = stream_message(prompt, images) if images else prompt
-    with tempfile.TemporaryDirectory(prefix="daily-agent-claude-") as workdir:
+    with (
+        tempfile.TemporaryDirectory(prefix="daily-agent-claude-") as workdir,
+        stdin_file(stdin) as given,
+    ):
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
-                stdin=asyncio.subprocess.PIPE,
+                stdin=given,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workdir,
@@ -462,9 +480,7 @@ async def run_claude(
         except FileNotFoundError as exc:
             raise ClaudeCodeError(f"claude CLI not found at {args[0]}") from exc
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(stdin.encode()), timeout
-            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
         except asyncio.TimeoutError as exc:
             proc.kill()
             await proc.wait()
