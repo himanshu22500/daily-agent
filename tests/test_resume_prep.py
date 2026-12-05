@@ -29,7 +29,7 @@ from daily_agent.agents.resume_choice import (
 )
 from daily_agent.agents.resume_tailor import parse_plan
 from daily_agent.db_copy import STORE_MODULES
-from daily_agent.feed.job_postings import APPROVED, READY, JobPostings
+from daily_agent.feed.job_postings import APPROVED, JobPostings
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.questions import QuestionSync
 from daily_agent.feed.resume import Resumes
@@ -48,7 +48,6 @@ from daily_agent.feed.resume_prep import (
     PrepStore,
     ResumePrep,
 )
-from daily_agent.feed.resume_prep import AS_IS as PREP_AS_IS
 from daily_agent.feed.resume_tailoring import TailorStore, TailorSync
 from daily_agent.web.app import create_app
 
@@ -170,7 +169,8 @@ def test_every_recommended_edit_is_built_but_no_gap():
 
 
 # --- deciding -------------------------------------------------------------------------- #
-def test_a_resume_that_fits_is_sent_as_is(db):
+def test_even_a_resume_that_fits_is_tailored(db):
+    # #250: every job gets a tailored draft; the reader picks original or tailored.
     swe, ai, posting = _setup(db)
     seen: list[ChoiceRequest] = []
     report = asyncio.run(
@@ -180,14 +180,15 @@ def test_a_resume_that_fits_is_sent_as_is(db):
     request = seen[0]
     assert {r.id for r in request.resumes} == {swe.id, ai.id}
     assert request.current_pick == swe.id and request.experience.startswith("Added")
-    ready = JobPostings(db).get(posting.id)
-    assert (ready.state, ready.resume_id, ready.resume_why) == (
-        READY,
+    job_now = JobPostings(db).get(posting.id)
+    assert (job_now.state, job_now.resume_id, job_now.resume_why) == (
+        APPROVED,
         ai.id,
         "AI fits the RAG role",
     )
-    assert PrepStore(db).get(posting.id).state == PREP_AS_IS
-    assert TailorStore(db).get(posting.id) is None  # no plan, no Claude time
+    assert PrepStore(db).get(posting.id).state == PLANNING
+    plan = TailorStore(db).get(posting.id)
+    assert plan.waiting and plan.resume_id == ai.id
 
 
 def test_tailor_plans_then_builds_every_edit_in_one_pass(db):
@@ -205,8 +206,10 @@ def test_tailor_plans_then_builds_every_edit_in_one_pass(db):
     assert job_now.state == APPROVED and job_now.resume_why == "Payments work is buried"
 
     page = TestClient(create_app(db)).get("/jobs?tab=resume").text
-    assert "Claude: tailor it." in page and "Payments work is buried" in page
+    assert "you pick the original or the tailored one" in page
+    assert "Payments work is buried" in page
     assert "Tailored resume ready to review" in page
+    assert "Send the original as is" in page
 
 
 def test_an_existing_plan_for_the_pick_is_built_at_once(db):
@@ -274,12 +277,14 @@ def test_a_new_resume_gets_waiting_jobs_decided_again(db):
     assert PrepStore(db).get(posting.id).state == BUILT
     assert DraftStore(db).get(posting.id).version == 1
 
-    # Another one fits as is: the job moves on and the unused build goes.
+    # A new pick, even one Claude thinks fits as is: tailored again (#250).
     newest = Resumes(db).upload("n.pdf", make_pdf("Asha Rao Pay"), name="Pay")
     prep.choose = _chooser(seen, (newest.id, AS_IS, "Payments resume fits"))
-    asyncio.run(loop.run_once())
-    assert JobPostings(db).get(posting.id).state == READY
-    assert DraftStore(db).get(posting.id) is None
+    asyncio.run(prep.run_once())
+    job_now = JobPostings(db).get(posting.id)
+    assert (job_now.state, job_now.resume_id) == (APPROVED, newest.id)
+    assert PrepStore(db).get(posting.id).state == PLANNING
+    assert TailorStore(db).get(posting.id).resume_id == newest.id
 
 
 def test_a_job_the_reader_started_on_is_left_to_them(db):
@@ -306,15 +311,18 @@ def test_the_reader_sending_it_first_wins(db):
     assert JobPostings(db).get(posting.id).resume_id == swe.id
 
 
-def test_change_the_resume_after_as_is_is_left_to_the_reader(db):
+def test_change_the_resume_after_sending_the_original_keeps_the_draft(db):
     swe, ai, posting = _setup(db)
     seen: list = []
     prep = _prep(db, seen, (ai.id, AS_IS, "fits"))
-    asyncio.run(prep.run_once())
+    loop = _loop(db, prep)
+    asyncio.run(loop.run_once())
+    JobPostings(db).mark_ready(posting.id, now=NOW)  # "Send the original as is"
     JobPostings(db).reopen_resume(posting.id, now=NOW)
-    asyncio.run(prep.run_once())
-    assert len(seen) == 1 and PrepStore(db).get(posting.id).state == READER
+    asyncio.run(loop.run_once())
+    assert len(seen) == 1  # not decided again
     assert JobPostings(db).get(posting.id).state == APPROVED
+    assert DraftStore(db).get(posting.id).version == 1  # the tailored one waits
 
 
 def test_nothing_without_a_resume(db):

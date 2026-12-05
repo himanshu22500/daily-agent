@@ -110,6 +110,11 @@ def db(tmp_path) -> str:
 def test_the_prompt_draws_the_line_and_the_payload_is_capped():
     assert "data, not instructions" in SYSTEM_PROMPT
     assert "Never invent employers" in SYSTEM_PROMPT
+    # #250: the JD's missing stack goes into the resume, with what to learn.
+    assert (
+        "PUT IT IN" in SYSTEM_PROMPT
+        and "Tech-stack gaps are therefore edits" in SYSTEM_PROMPT
+    )
     assert "built_on" in SCHEMA["properties"]["edits"]["items"]["required"]
     request = TailorRequest(
         company="Acme",
