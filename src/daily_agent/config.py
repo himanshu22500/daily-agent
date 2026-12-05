@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     # Jobs inbox (#192): jobs Claude scores below this (0-100) are skipped;
     # they stay visible under Skipped.
     job_min_score: int = 60
+    # Hands-off lane (#258): a match scored at least this is approved by
+    # itself (never a Naukri / Instahyre on-site job or a skipped company).
+    # 0 = off.
+    job_auto_approve_score: int = 70
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
@@ -171,6 +175,11 @@ class Settings(BaseSettings):
     # the job. (Plans for matches you haven't approved are made only when
     # asked: "Tailor resume to this JD".)
     auto_tailor: bool = True
+    # Hands-off lane (#258): once the tailored resume is built and reads
+    # correctly in resume parsers, finalise it by itself (My resumes, the
+    # resumes folder, Ready to apply); if tailoring fails, send Claude's pick
+    # as is. Off: you pick original or tailored, as before.
+    auto_finalise: bool = True
     # The folder you build your resume from in LaTeX (.tex variants, .sty,
     # images), on the Mac. When set, tailored resumes (#220) are written in
     # it and compiled with tectonic, so they look exactly like yours (#224).
@@ -193,6 +202,15 @@ class Settings(BaseSettings):
     # http://127.0.0.1:9333; DAILY_AGENT_APPLY_CHROME_PROFILE starts it if it's
     # not up). Only on a Mac.
     chrome_apply: bool = True
+    # Hands-off lane (#258): queue Apply in my Chrome by itself for ready jobs,
+    # best score first, one at a time, at most chrome_apply_per_day a local
+    # day; a job is never queued twice. chrome_apply_submit: auto_if_sure
+    # (Claude presses the final Submit itself only when no required answer
+    # was a guess; else it stops for your "Submit it", listing its guesses)
+    # or confirm (always wait for "Submit it").
+    chrome_apply_auto: bool = True
+    chrome_apply_per_day: int = 30
+    chrome_apply_submit: str = "auto_if_sure"
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).
     prep_dsa_per_day: int = 1

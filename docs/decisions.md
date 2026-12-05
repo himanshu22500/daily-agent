@@ -1,5 +1,57 @@
 # Decisions
 
+## 2026-12-05 — The hands-off tailored lane: approve, finalise, queue and submit by itself (#258)
+
+Goal: 30+ applications a day, each company-site one with a resume tailored to
+the JD, without ~4 taps per job. The reader decided (2026-12-05) that every
+step after scoring may happen by itself, each behind a setting:
+
+- **Auto-approve** (`DAILY_AGENT_JOB_AUTO_APPROVE_SCORE`, default 70; 0 =
+  off). After scoring, `JobSync` approves each match scored at least that
+  (`JobPostings.auto_approve`), stamped `auto_approved` and marked "approved
+  automatically" on /jobs. Never a Naukri / Instahyre on-site job (their own
+  lane), never a company on the skip list, and never a job approved this way
+  before (skipped and un-skipped by the reader: theirs). Matches already
+  waiting when it's turned on are approved too.
+- **Auto-finalise** (`DAILY_AGENT_AUTO_FINALISE`, default on). Once the
+  resume prep's tailored draft is built and passes the parse check
+  (`resume_check`, blocking problems only; an HTML draft is printed first),
+  the prep queues the same save as the reader's Finalise (My resumes, the
+  resumes folder, the job's resume, Ready to apply). If choosing, planning,
+  building, the check or the save fails, Claude's pick goes as is instead
+  (`mark_ready`), so no job stalls; the card says which and why. The
+  reader's own actions still win (`READER`): revising or discarding the
+  draft, sending as is, or "Change the resume" after it went. With it on,
+  resumes tailored to a job no longer make waiting jobs be decided again
+  (one is made per job; each would re-ask Claude about every waiting job).
+- **Auto-queue Apply in my Chrome** (`DAILY_AGENT_CHROME_APPLY_AUTO`,
+  default on; `DAILY_AGENT_CHROME_APPLY_PER_DAY`, default 30). Ready
+  company-site jobs get a run queued by the Mac, best score first, one at a
+  time (only while no run is going or waiting to start), at most N per local
+  day (`chrome_apply.auto_day`). A job that ever had a run is never queued
+  again: a failed, needs-you or stopped run stays for the reader. When the
+  Greenhouse / Lever / Ashby lane (#197) is set to `submit`, its jobs are
+  left to it.
+- **Submit policy** (`DAILY_AGENT_CHROME_APPLY_SUBMIT`: `auto_if_sure`,
+  default, or `confirm`). With `auto_if_sure` the run has the go-ahead up
+  front, but only if Claude is sure: every required answer came from the job
+  profile, the answers bank, the resume, the experience bank or what this
+  job's application already said (an open-ended answer written from that
+  material counts). If it had to guess or invent any required answer it
+  stops at "ready to submit" and lists the guesses (`guesses`, new in the
+  outcome schema), shown on the job and in the Telegram ping. A job with a
+  guess on record never submits by itself again (the guess would come back
+  as an "earlier answer"). CAPTCHA, OTP and SMS still stop with needs you.
+  Each submission made by itself sends one Telegram line: company, role,
+  resume, link to the job. `confirm` keeps the old behaviour (always wait
+  for "Submit it").
+
+**Safety line.** An application goes out in the reader's name and can't be
+undone, so auto-submit is gated on "nothing guessed" (as Claude reports it,
+with the guesses shown whenever it stops), there's a daily cap, unknown
+submit-policy values fall back to `confirm`, and every step can be turned
+off on its own. Every manual button on /jobs keeps working.
+
 ## 2026-12-05 — Naukri keyword searches; more reads per check; on-site caps 15 (#256)
 
 From Dec 3 to 5 only about 25 new jobs a day came in, nearly all from Naukri's

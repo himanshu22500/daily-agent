@@ -14,6 +14,9 @@ the Ask loop (``QuestionSync.jobs``) where ``claude -p`` is available:
    stays under Skipped). A company on the profile's skip list is skipped
    without asking Claude. Nothing is scored while there's neither a profile
    nor a resume to score against.
+3. **Approve** (#258). A match scored at least ``auto_approve`` (0 = off) is
+   approved automatically (``JobPostings.auto_approve``), so the resume prep
+   picks it up; never a company on the skip list.
 """
 
 from __future__ import annotations
@@ -49,7 +52,9 @@ class JobSync:
         min_score: int = 60,
         per_run: int = PER_RUN,
         clock: Callable[[], datetime] = now_utc,
+        auto_approve: int = 0,
     ) -> None:
+        self.auto_approve = auto_approve  # approve matches from this score (#258)
         self.postings = JobPostings(db_path)
         self.profiles = JobProfile(db_path)
         self.resumes = Resumes(db_path)
@@ -71,7 +76,20 @@ class JobSync:
         report.failed += scored.failed
         report.remaining = scored.remaining
         report.errors.extend(scored.errors)
+        self.approve_matches()
         return report
+
+    def approve_matches(self) -> int:
+        """Approve the matches scored at least ``auto_approve`` (#258)."""
+        if self.auto_approve <= 0:
+            return 0
+        profile = self.profiles.get()
+        done = self.postings.auto_approve(
+            min_score=self.auto_approve, skips=profile.skips, now=self.clock()
+        )
+        for posting in done:
+            _LOG.info("Approved %s automatically (score %s)", posting.id, posting.score)
+        return len(done)
 
     async def find(self, *, force: bool = False) -> SyncReport:
         """Ask each source that's due (every source, with ``force``)."""

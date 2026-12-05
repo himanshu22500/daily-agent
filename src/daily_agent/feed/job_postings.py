@@ -13,7 +13,9 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
   profile and the resume (``score``). A score below the reader's minimum
   skips the job (it stays visible under Skipped).
 - **Approve.** The reader approves or skips each match on ``/jobs``. Nothing
-  is ever submitted without an approval.
+  is ever submitted without an approval. A match scored at least
+  ``DAILY_AGENT_JOB_AUTO_APPROVE_SCORE`` is approved automatically
+  (``auto_approve``, #258), and marked so on the page.
 - **Resume** (#232). An approved job's resume is settled next: sent as is,
   or tailored and finalised (``feed/resume_drafts.py``). ``mark_ready``
   records the final resume and moves the job to ``ready`` ("Ready to
@@ -49,7 +51,7 @@ import hashlib
 import json
 import re
 import secrets
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -194,6 +196,11 @@ class PostingRow(SQLModel, table=True):
     # tables by ``JobPostings._migrate``.
     resume_id: str = ""
     resume_why: str = ""
+    # #258: when the job was approved automatically for its score ("" = it
+    # wasn't). Added to older tables by ``JobPostings._migrate``.
+    auto_approved: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
 
 
 class SourceRow(SQLModel, table=True):
@@ -251,6 +258,7 @@ class Posting:
     score_error: str
     resume_id: str = ""
     resume_why: str = ""
+    auto_approved: datetime | None = None  # approved for its score (#258)
 
     @property
     def source_label(self) -> str:
@@ -540,6 +548,7 @@ def _posting(row: PostingRow) -> Posting:
         score_error=row.score_error,
         resume_id=row.resume_id or "",
         resume_why=row.resume_why or "",
+        auto_approved=_aware(row.auto_approved or None),
     )
 
 
@@ -575,11 +584,12 @@ class JobPostings:
         self._migrate()
 
     def _migrate(self) -> None:
-        """Add the resume pick (#215) to a ``job_postings`` table made before
-        it; the defaults keep older code's inserts working."""
+        """Add the resume pick (#215) and the auto-approval stamp (#258) to a
+        ``job_postings`` table made before them; the defaults keep older
+        code's inserts working."""
         with session_scope(self._engine) as session:
             cols = column_names(session, "job_postings")
-            for col in ("resume_id", "resume_why"):
+            for col in ("resume_id", "resume_why", "auto_approved"):
                 if col not in cols:
                     session.execute(
                         text(
@@ -867,6 +877,58 @@ class JobPostings:
         """The reader wants this job: ``approved`` (from new, scored, skipped
         or failed). Nothing is submitted until a later step applies."""
         return self._move(posting_id, APPROVED, _APPROVE_FROM, now, skip_reason="")
+
+    def auto_approve(
+        self,
+        *,
+        min_score: int,
+        skips: Callable[[str], bool] | None = None,
+        now: datetime | None = None,
+    ) -> list[Posting]:
+        """Approve each match scored at least ``min_score`` as if the reader
+        had (#258): ``approved``, stamped ``auto_approved``. Never a job
+        applied to on its own site (``applies_on_site``: it has its own
+        lane), a company ``skips`` names, or one approved automatically
+        before (the reader skipped it and un-skipped it: theirs now).
+        ``min_score`` 0 is off. Returns the jobs approved."""
+        if min_score <= 0:
+            return []
+        stamp = _iso(_now(now))
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(PostingRow)
+                .where(PostingRow.state == SCORED)
+                .where(PostingRow.score >= min_score)
+                .where(
+                    or_(
+                        PostingRow.auto_approved.is_(None),
+                        PostingRow.auto_approved == "",
+                    )
+                )
+                .order_by(PostingRow.score.desc(), PostingRow.found_at, PostingRow.id)
+            ).all()
+            candidates = [_posting(row) for row in rows]
+        approved = []
+        for posting in candidates:
+            if posting.applies_on_site or (skips and skips(posting.company)):
+                continue
+            with session_scope(self._engine) as session:
+                got = session.execute(
+                    update(PostingRow)
+                    .where(PostingRow.id == posting.id)
+                    .where(PostingRow.state == SCORED)  # the reader didn't move it
+                    .values(
+                        state=APPROVED,
+                        skip_reason="",
+                        claimed_at=None,
+                        auto_approved=stamp,
+                        updated_at=stamp,
+                    )
+                    .returning(PostingRow.id)
+                ).first()
+            if got is not None:
+                approved.append(self.get(posting.id))
+        return approved
 
     def mark_ready(
         self,

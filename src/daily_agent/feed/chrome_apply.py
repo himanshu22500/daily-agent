@@ -26,11 +26,24 @@ The page itself carries the state between runs, so every run is a fresh
 
 A run left ``running`` by a Mac that stopped is handed to the reader
 (``needs_you``), never started again blindly: it may have submitted.
+
+**Hands-off** (#258). With ``auto``, the Mac queues a run itself for the
+best-scored ready job that never had one, one at a time (only while no other
+run waits to start), up to ``per_day`` a local day (``auto_day``). A run that
+stopped (needs_you, confirm, failed, stopped) stays for the reader; the job
+is never queued again. With the ``auto_if_sure`` submit policy, Claude may
+press the final Submit itself, but only if every required answer came from
+the profile, the answers bank, the resume or this job's earlier answers. If
+it had to guess any, it stops at ``confirm`` and lists them (``guesses``,
+shown on the job); a job with a guess on record never submits by itself
+again. Each submission it makes alone (``auto_submitted``) sends one
+Telegram line.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -38,14 +51,14 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import Text, update
+from sqlalchemy import Integer, Text, func, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
-from ..db import create_tables, make_engine, session_scope
+from ..db import column_names, create_tables, make_engine, session_scope
 from .application_notes import ApplicationNotes
 from .job_postings import APPLIED as JOB_APPLIED
 from .job_postings import FAILED as JOB_FAILED
-from .job_postings import READY, JobPostings
+from .job_postings import READY, JobPostings, Posting
 from .job_profile import JobProfile
 from .job_search import JobSearch
 from .resume import Resumes
@@ -90,6 +103,20 @@ OUT_APPLIED, OUT_NEEDS_YOU, OUT_CONFIRM, OUT_FAILED = (
 )
 OUTCOMES = (OUT_APPLIED, OUT_NEEDS_YOU, OUT_CONFIRM, OUT_FAILED)
 
+# When Claude may press the final Submit (#258): by itself when nothing it
+# answered was a guess, or only after the reader's "Submit it".
+AUTO_IF_SURE, ASK_FIRST = "auto_if_sure", "confirm"
+SUBMIT_POLICIES = (AUTO_IF_SURE, ASK_FIRST)
+PER_DAY = 30  # runs queued by the Mac itself per local day
+MAX_GUESSES = 40
+
+
+def submit_policy(value: object) -> str:
+    """``DAILY_AGENT_CHROME_APPLY_SUBMIT`` as a policy; anything unknown is
+    ``confirm`` (the careful one)."""
+    text_ = str(value or "").strip().lower().replace("-", "_")
+    return text_ if text_ in SUBMIT_POLICIES else ASK_FIRST
+
 
 class ChromeApplyError(ValueError):
     """A move the run's state doesn't allow; the message is fit for the reader."""
@@ -118,6 +145,45 @@ class ChromeApplyRow(SQLModel, table=True):
     claimed_at: str | None = None
     updated_at: str
     finished_at: str | None = None
+    # #258: the local day the Mac queued it by itself ("" = the reader did),
+    # the answers Claude had to guess (JSON [[question, answer], ...]), and
+    # whether Claude pressed the final Submit without the reader's go-ahead.
+    auto_day: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    guesses: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
+    auto_submitted: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
+
+
+# Columns added after the table first shipped, with their SQL type (_migrate).
+_ADDED = {
+    "auto_day": "TEXT NOT NULL DEFAULT ''",  # #258
+    "guesses": "TEXT NOT NULL DEFAULT ''",
+    "auto_submitted": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
+def _pairs(stored: str) -> tuple[tuple[str, str], ...]:
+    try:
+        return tuple((str(q), str(a)) for q, a in json.loads(stored or "[]"))
+    except (ValueError, TypeError):
+        return ()
+
+
+def _merge(old: str, new) -> str:
+    """Guesses so far plus ``new`` ((question, answer) pairs; the same
+    question again takes the new answer)."""
+    merged = {" ".join(q.lower().split()): (q, a) for q, a in _pairs(old)}
+    for question, answer in new:
+        question = " ".join(str(question or "").split())[:500]
+        if question:
+            key = question.lower()
+            merged[key] = (question, str(answer or "").strip()[:1000])
+    return json.dumps(list(merged.values())[:MAX_GUESSES], ensure_ascii=False)
 
 
 @dataclass(frozen=True)
@@ -133,6 +199,14 @@ class Run:
     requested_at: datetime
     updated_at: datetime
     finished_at: datetime | None
+    auto_day: str = ""
+    guesses: tuple[tuple[str, str], ...] = ()
+    auto_submitted: bool = False
+
+    @property
+    def auto_queued(self) -> bool:
+        """The Mac queued it by itself (#258)."""
+        return bool(self.auto_day)
 
     @property
     def label(self) -> str:
@@ -161,6 +235,9 @@ def _run(row: ChromeApplyRow) -> Run:
         requested_at=aware(row.requested_at),
         updated_at=aware(row.updated_at),
         finished_at=aware(row.finished_at) if row.finished_at else None,
+        auto_day=row.auto_day or "",
+        guesses=_pairs(row.guesses),
+        auto_submitted=bool(row.auto_submitted),
     )
 
 
@@ -170,6 +247,17 @@ class ChromeRuns:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, ChromeApplyRow)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the hands-off columns (#258) to a table made before them."""
+        with session_scope(self._engine) as session:
+            cols = column_names(session, "chrome_apply")
+            for col, kind in _ADDED.items():
+                if col not in cols:
+                    session.execute(
+                        text(f"ALTER TABLE chrome_apply ADD COLUMN {col} {kind}")
+                    )
 
     # --- reading ------------------------------------------------------------------- #
     def get(self, run_id: str) -> Run | None:
@@ -194,6 +282,63 @@ class ChromeRuns:
             for row in rows:  # oldest first: the newest wins
                 found[row.posting_id] = _run(row)
         return found
+
+    def guessed(self, posting_id: str) -> bool:
+        """Some run for this job had to guess an answer (#258)."""
+        with session_scope(self._engine) as session:
+            found = session.exec(
+                select(ChromeApplyRow.id)
+                .where(ChromeApplyRow.posting_id == posting_id)
+                .where(ChromeApplyRow.guesses != "")
+                .where(ChromeApplyRow.guesses != "[]")
+                .limit(1)
+            ).first()
+        return found is not None
+
+    def posting_ids(self) -> set[str]:
+        """Every job with a run, finished or not."""
+        with session_scope(self._engine) as session:
+            return set(session.exec(select(ChromeApplyRow.posting_id)).all())
+
+    def auto_count(self, day: str) -> int:
+        """Runs the Mac queued by itself on local day ``day`` (#258)."""
+        with session_scope(self._engine) as session:
+            return (
+                session.scalar(
+                    select(func.count())
+                    .select_from(ChromeApplyRow)
+                    .where(ChromeApplyRow.auto_day == day)
+                )
+                or 0
+            )
+
+    def waiting(self) -> bool:
+        """A run is going, or waiting for the Mac to start it."""
+        with session_scope(self._engine) as session:
+            found = session.exec(
+                select(ChromeApplyRow.id)
+                .where(ChromeApplyRow.state.in_((*_STARTABLE, RUNNING)))
+                .limit(1)
+            ).first()
+        return found is not None
+
+    # --- the Mac by itself (#258) ------------------------------------------------------- #
+    def queue_auto(self, posting_id: str, *, day: str, now: datetime) -> Run | None:
+        """A run the Mac queues by itself on local day ``day``; ``None`` if the
+        job ever had one (never queued again)."""
+        if self.latest(posting_id) is not None:
+            return None
+        row = ChromeApplyRow(
+            id=secrets.token_hex(8),
+            posting_id=posting_id,
+            state=QUEUED,
+            requested_at=iso(now),
+            updated_at=iso(now),
+            auto_day=day,
+        )
+        with session_scope(self._engine) as session:
+            session.add(row)
+        return self.get(row.id)
 
     # --- the reader -------------------------------------------------------------------- #
     def request(self, posting_id: str, *, now: datetime | None = None) -> Run:
@@ -322,9 +467,13 @@ class ChromeRuns:
         message: str = "",
         progress: str | None = None,
         tab_url: str | None = None,
+        guesses=(),
+        auto_submitted: bool = False,
         now: datetime,
     ) -> Run | None:
-        """The run's result; ignored if the reader stopped it meanwhile."""
+        """The run's result; ignored if the reader stopped it meanwhile.
+        ``guesses`` are added to the run's; ``auto_submitted``: Claude
+        pressed the final Submit without the reader's go-ahead."""
         values: dict = {
             "state": state,
             "message": message[:MAX_NOTE],
@@ -338,6 +487,13 @@ class ChromeRuns:
             values["tab_url"] = tab_url[:2000]
         if state in (APPLIED, FAILED):
             values["finished_at"] = iso(now)
+        if auto_submitted:
+            values["auto_submitted"] = 1
+        guesses = list(guesses)
+        if guesses:
+            current = self.get(run_id)
+            old = json.dumps(list(current.guesses)) if current else ""
+            values["guesses"] = _merge(old, guesses)
         with session_scope(self._engine) as session:
             session.execute(
                 update(ChromeApplyRow)
@@ -378,6 +534,10 @@ class DriveRequest:
     note: str = ""  # what the reader said when they tapped Continue / Submit
     may_submit: bool = False  # the reader gave the go-ahead
     first: bool = True
+    # #258: may press the final Submit itself if no required answer was a
+    # guess; and what this job's application said so far (question, answer).
+    submit_if_sure: bool = False
+    earlier_answers: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -388,6 +548,8 @@ class Outcome:
     tab_url: str = ""
     # The screening questions it answered on the form: (question, answer).
     answers: tuple[tuple[str, str], ...] = ()
+    # Required answers it had to guess or invent (#258): (question, answer).
+    guesses: tuple[tuple[str, str], ...] = ()
 
 
 Driver = Callable[[DriveRequest], Awaitable[Outcome]]
@@ -413,6 +575,13 @@ class ChromeApply:
     notify: Notifier | None = None
     feed_url: str = ""
     clock: Callable[[], datetime] = now_utc
+    # Hands-off (#258): queue ready jobs by itself, at most per_day a local
+    # day; when Claude may submit (submit_policy); jobs never queued by
+    # itself (``skip``: another lane applies to them).
+    auto: bool = False
+    per_day: int = PER_DAY
+    submit: str = ASK_FIRST
+    skip: Callable[[Posting], bool] | None = None
     _task: asyncio.Task | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -445,12 +614,34 @@ class ChromeApply:
         if self.busy:
             report.remaining += 1
             return report
+        self.queue_next()
         run = self.runs.claim(now=self.clock())
         if run is None:
             return report
         self._task = asyncio.create_task(self._work(run))
         report.queued += 1
         return report
+
+    def queue_next(self) -> Run | None:
+        """With ``auto``: queue a run for the best-scored ready job that never
+        had one, if no run is going or waiting to start and today's
+        ``per_day`` isn't used up (#258)."""
+        if not self.auto or self.per_day <= 0 or self.runs.waiting():
+            return None
+        day = self.today().isoformat()
+        if self.runs.auto_count(day) >= self.per_day:
+            return None
+        tried = self.runs.posting_ids()
+        for posting in self.postings.by_state(READY, best_first=True):
+            if posting.id in tried or posting.applies_on_site:
+                continue
+            if self.skip is not None and self.skip(posting):
+                continue
+            run = self.runs.queue_auto(posting.id, day=day, now=self.clock())
+            if run is not None:
+                _LOG.info("Queued applying to %s in Chrome", posting.id)
+                return run
+        return None
 
     async def wait(self) -> None:
         """Wait for the run in progress (the CLI and tests)."""
@@ -484,8 +675,11 @@ class ChromeApply:
                 outcome.message or "It stopped without saying why.",
                 outcome.progress,
                 outcome.tab_url,
+                guesses=outcome.guesses,
             )
-        self._finish(run, outcome, posting)
+        # Submitted without the reader's go-ahead, as allowed when sure.
+        alone = run.state != SUBMIT and outcome.status == OUT_APPLIED
+        self._finish(run, outcome, posting, alone=alone)
 
     def _request(self, run: Run, posting) -> DriveRequest:
         resume = self.resumes.for_job(posting.resume_id)
@@ -497,6 +691,12 @@ class ChromeApply:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / Path(filename).name
         path.write_bytes(data)
+        may_submit = run.state == SUBMIT
+        try:
+            earlier = tuple((q, a) for q, a, _ in self.notes.answers(posting.id))
+        except Exception as exc:  # noqa: BLE001 - a nice-to-have
+            _LOG.warning("Earlier answers for %s: %s", posting.id, exc)
+            earlier = ()
         return DriveRequest(
             title=posting.title,
             company=posting.company,
@@ -511,11 +711,21 @@ class ChromeApply:
             tab_url=run.tab_url,
             progress=run.progress,
             note=run.note,
-            may_submit=run.state == SUBMIT,
+            may_submit=may_submit,
             first=run.runs <= 1 and not run.progress,
+            # Never by itself once a guess is on record for this job: it would
+            # come back as one of the earlier answers.
+            submit_if_sure=(
+                self.submit == AUTO_IF_SURE
+                and not may_submit
+                and not self.runs.guessed(posting.id)
+            ),
+            earlier_answers=earlier,
         )
 
-    def _finish(self, run: Run, outcome: Outcome, posting=None) -> None:
+    def _finish(
+        self, run: Run, outcome: Outcome, posting=None, *, alone: bool = False
+    ) -> None:
         posting = posting or self.postings.get(run.posting_id)
         state = _STATE_OF[outcome.status]
         progress = outcome.progress or None
@@ -525,6 +735,8 @@ class ChromeApply:
             message=outcome.message,
             progress=progress,
             tab_url=outcome.tab_url,
+            guesses=outcome.guesses,
+            auto_submitted=alone,
             now=self.clock(),
         )
         if outcome.answers and posting is not None:
@@ -540,26 +752,51 @@ class ChromeApply:
             if posting.state != JOB_APPLIED:
                 self.postings.mark_applied(posting.id, self.jobs, today=self.today())
             self.notes.applied(posting.id, (), "Chrome", today=self.today())
-            self._ping(
-                f"Applied in your Chrome: {name}. It's on your Companies board.\n{link}"
-            )
+            if alone:  # one line per application it sent by itself (#258)
+                resume = self.resumes.for_job(posting.resume_id)
+                label = resume.label if resume else "your resume"
+                guessed = (
+                    f" (it says it guessed {len(outcome.guesses)} answer(s))"
+                    if outcome.guesses
+                    else ""
+                )
+                self._ping(
+                    f"Submitted by itself in your Chrome: {posting.company}, "
+                    f"{posting.title}, with “{label}”{guessed}. "
+                    f"{self._link(posting.id, 'applied')}"
+                )
+            else:
+                self._ping(
+                    f"Applied in your Chrome: {name}. It's on your Companies "
+                    f"board.\n{link}"
+                )
         elif state == NEEDS_YOU:
             self._ping(
                 f"Applying to {name} needs you: {outcome.message}\n"
                 f"Do it in the Chrome window on your Mac, then tap Continue.\n{link}"
             )
         elif state == CONFIRM:
-            self._ping(
-                f"{name}: the application is filled in. Check the Chrome window, "
-                f"then tap Submit it.\n{link}"
-            )
+            guessed = done.guesses
+            if guessed:
+                listed = "; ".join(f"{q} → {a}" for q, a in guessed[:5])
+                more = f" (+{len(guessed) - 5} more)" if len(guessed) > 5 else ""
+                self._ping(
+                    f"{name}: filled in, but Claude guessed {len(guessed)} "
+                    f"answer(s): {listed}{more}. Check them in the Chrome window, "
+                    f"then tap Submit it.\n{link}"
+                )
+            else:
+                self._ping(
+                    f"{name}: the application is filled in. Check the Chrome "
+                    f"window, then tap Submit it.\n{link}"
+                )
         elif state == FAILED:
             self._ping(f"Couldn't apply to {name} in Chrome: {outcome.message}\n{link}")
 
-    def _link(self, posting_id: str) -> str:
+    def _link(self, posting_id: str, tab: str = "ready") -> str:
         if not self.feed_url:
             return "It's on the Jobs page."
-        return f"{self.feed_url.rstrip('/')}/jobs?tab=ready#job-{posting_id}"
+        return f"{self.feed_url.rstrip('/')}/jobs?tab={tab}#job-{posting_id}"
 
     def _ping(self, text: str) -> None:
         if self.notify is None:

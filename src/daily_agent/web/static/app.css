@@ -2148,3 +2148,7 @@ html.reading .ai-fab { display: none; }
 .close-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
 .inactive-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--chip); }
 .inactive-note p { margin: 0; }
+
+/* Answers Claude guessed in an application (#258). */
+.job-guesses { margin: 4px 0 8px; padding-left: 18px; }
+.job-guesses li { margin: 2px 0; }
