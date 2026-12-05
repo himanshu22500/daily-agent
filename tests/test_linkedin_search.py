@@ -389,7 +389,7 @@ def test_full_pages_are_followed_up_to_the_cap_and_known_pages_end_it(db):
             ("Backend Engineer", "Bengaluru", 20): (200, full_page("40000003")),
         }
     )
-    found = asyncio.run(source(db, linkedin, pages=2).find(since=None))
+    found = asyncio.run(source(db, linkedin, pages=2, max_new=40).find(since=None))
     searched = [a for a in linkedin.asked if a.startswith("search")]
     assert searched == [
         "search Backend Engineer @ Bengaluru +0",
@@ -539,6 +539,6 @@ def test_the_search_is_wired_only_where_claude_runs(db, monkeypatch):
     ]
     assert isinstance(found, LinkedInSearch)
     assert found.every == timedelta(hours=3)
-    assert (found.per_check, found.pages, found.max_new) == (4, 2, 40)
+    assert (found.per_check, found.pages, found.max_new) == (3, 1, 15)
     off = Settings(_env_file=None, db_path=db, linkedin_search=False)
     assert NAME not in [s.name for s in cli._job_sync(off, "claude-code:x").sources]

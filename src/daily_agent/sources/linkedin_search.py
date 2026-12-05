@@ -99,9 +99,9 @@ HEADERS = {
 }
 
 DEFAULT_HOURS = 2.5
-QUERIES = 4  # searches per check
-PAGES = 2  # pages per search
-MAX_NEW = 40  # new jobs read in full (so scored) per check
+QUERIES = 3  # searches per check
+PAGES = 1  # pages per search
+MAX_NEW = 15  # new jobs read in full (so scored) per check
 PAUSE = (3.0, 8.0)  # seconds between requests
 STOPPED = "LinkedIn stopped the search"  # how a stop's error starts
 # LinkedIn's guest limits are per IP and short-lived; skip a couple of checks.

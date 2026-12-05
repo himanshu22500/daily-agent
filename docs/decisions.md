@@ -1898,8 +1898,11 @@ can't be restricted by it, because it's never involved.
   "Developer" isn't searched (that's every job). Each check runs a few of
   them in turn; the turn follows from the time slot, so nothing is stored.
 - Results go through `job_filter.prefilter` and the inbox's dedup before any
-  job page is read. At most `DAILY_AGENT_LINKEDIN_SEARCH_NEW` (40) new jobs
-  a check are read in full, since each costs an Opus score. Every 2.5 h, on
+  job page is read. At most `DAILY_AGENT_LINKEDIN_SEARCH_NEW` (15) new jobs
+  a check are read in full, since each costs an Opus score. Defaults are 3
+  queries of 1 page, so a check makes at most ~18 requests: LinkedIn refused
+  this IP after ~20 test requests in 40 minutes, and a refusal costs 6 h, so
+  the budget starts low and goes up only once live checks pass. Every 2.5 h, on
   the Mac only (where `claude` runs, so from the home IP, never the server).
 - Postings are `source=linkedin` with LinkedIn's job id, so a job found by
   both the emails and the search is one job. The search's checks are kept

@@ -149,9 +149,9 @@ class Settings(BaseSettings):
     # linkedin_search_new new jobs in full (each one is a Claude score).
     linkedin_search: bool = True
     linkedin_search_hours: float = 2.5
-    linkedin_search_queries: int = 4
-    linkedin_search_pages: int = 2
-    linkedin_search_new: int = 40
+    linkedin_search_queries: int = 3
+    linkedin_search_pages: int = 1
+    linkedin_search_new: int = 15
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
