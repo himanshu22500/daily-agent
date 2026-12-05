@@ -1681,6 +1681,15 @@ CAPTCHAs and SMS codes still hand over. Chrome's own "Save password" bubble
 lets the reader keep it in Google Password Manager (Claude can't click
 browser UI). `DAILY_AGENT_APPLY_CREATE_ACCOUNTS=false` restores stopping.
 
+## 2026-12-05 — Naukri's last question is answered; cities match by any spelling (#251)
+
+Naukri sends the chat's last question with `isLeafNode: true`. It was read as
+"done", so the last answer (and the application) never went. Now a leaf that
+asks a question still gets answered, and the chat then sends the application.
+Location questions with city options pick the profile's preferred cities,
+matched across spellings (Bangalore/Bengaluru, Gurgaon/Gurugram,
+Bombay/Mumbai), or Remote when the profile allows it.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

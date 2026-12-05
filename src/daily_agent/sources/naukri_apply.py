@@ -230,11 +230,14 @@ async def _converse(
     for _ in range(len(fields) + 2):
         if not isinstance(state, dict):
             return sent, "Naukri's questions stopped answering"
-        if state.get("isLeafNode"):
-            return sent, ""
+        # isLeafNode marks the chat's last step, which may still be a question
+        # (the last one): answer it, then the chat sends the application.
+        last = bool(state.get("isLeafNode"))
         asked = _asked(state)
         field = by_name.get(_norm(asked))
-        if field is None:
+        if field is None or field in answered:
+            if last:
+                return sent, ""
             return sent, f"Naukri said: “{_short(asked) or 'nothing'}”"
         got = await _answer(browser, field, values.get(field.key, ""))
         if got is None:
@@ -242,7 +245,7 @@ async def _converse(
         _stop_on(got)
         sent.extend(got)
         answered.append(field)
-        if any(applied_in(g.body, job_id) for g in got):
+        if last or any(applied_in(g.body, job_id) for g in got):
             return sent, ""
         replies = [
             g.body
