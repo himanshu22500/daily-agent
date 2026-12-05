@@ -46,6 +46,7 @@ from ..agents.claude_code import (
     claude_binary,
     model_alias,
     parse_output,
+    stdin_file,
 )
 from ..feed.chrome_apply import OUTCOMES, DriveRequest, Outcome
 from .site_accounts import Keychain, SiteAccount, site_of
@@ -434,18 +435,17 @@ class ClaudeInChrome:
             model=self.model,
             config_path=config,
         )
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(folder),
-            env=child_env(),
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(prompt.encode()), self.timeout
+        with stdin_file(prompt) as given:  # all there at once (claude_code)
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdin=given,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(folder),
+                env=child_env(),
             )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), self.timeout)
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()

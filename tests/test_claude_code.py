@@ -336,3 +336,40 @@ def test_titles_generate_command(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "Wrote 1 headline(s) with claude-code:haiku" in result.output
     assert InsightStore(db).get("insight:a").title == "Short and specific"
+
+
+IMPATIENT = r"""
+import json, os, select, stat, sys
+# Like claude -p: input that isn't there almost at once counts as none.
+ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+text = sys.stdin.read() if ready else ""
+if not text:
+    print("Error: Input must be provided either through stdin", file=sys.stderr)
+    sys.exit(1)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                  "result": text, "structured_output": None, "total_cost_usd": 0,
+                  "regular_file": stat.S_ISREG(os.fstat(0).st_mode)}))
+"""
+
+
+async def test_the_prompt_is_there_even_when_the_loop_is_busy(tmp_path, monkeypatch):
+    # A blocking call elsewhere (a database connect timing out) used to hold
+    # the loop between starting claude and writing its stdin; claude gave up.
+    import time
+
+    import daily_agent.agents.claude_code as cc
+
+    script = tmp_path / "claude"
+    script.write_text(f"#!{sys.executable}\n{IMPATIENT}")
+    script.chmod(0o755)
+    monkeypatch.setenv("DAILY_AGENT_CLAUDE_BIN", str(script))
+    spawn = cc.asyncio.create_subprocess_exec
+
+    async def spawn_then_block(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        time.sleep(0.6)  # the loop is stuck here
+        return proc
+
+    monkeypatch.setattr(cc.asyncio, "create_subprocess_exec", spawn_then_block)
+    result = await run_claude("the prompt", model="claude-code:x", system_prompt="s")
+    assert result.text == "the prompt"
