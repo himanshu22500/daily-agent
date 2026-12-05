@@ -144,14 +144,19 @@ class Settings(BaseSettings):
     # hours, reading at most job_portal_reads full posts per site per check.
     # Off without a saved session (the server never has one).
     job_portals: bool = True
-    job_portal_hours: float = 3.0
-    job_portal_reads: int = 8
+    job_portal_hours: float = 2.0
+    job_portal_reads: int = 25
+    # Naukri keyword searches per check (#256), besides its recommended jobs:
+    # the job profile's roles (and backend / AI keywords that fit them) in its
+    # cities and remote, at its years of experience, posted in the last 3
+    # days. They take turns, a few per check. 0 turns them off.
+    naukri_searches: int = 4
     # Instahyre jobs (#238): Instahyre sends the resume on your profile there,
     # so the Mac applies to each one scored at least job_min_score itself, on
     # Instahyre (Apply now, in the jobs browser), at most this many a day.
     # They never wait in Matches / Resume / Ready. Off: they wait, unlisted.
     instahyre_apply: bool = True
-    instahyre_apply_per_day: int = 10
+    instahyre_apply_per_day: int = 15
     # Naukri jobs applied to on Naukri (#240), the same way: Naukri's Apply
     # sends the resume on your Naukri profile. Claude answers the recruiter's
     # questions Naukri asks from your job profile (and its answers bank) and
@@ -159,7 +164,7 @@ class Settings(BaseSettings):
     # A Naukri job that sends you to the company's site goes through Matches /
     # Resume / Ready like any other. Off: the Naukri-applied ones wait, unlisted.
     naukri_apply: bool = True
-    naukri_apply_per_day: int = 10
+    naukri_apply_per_day: int = 15
     # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
     # your resumes for each approved job and sends it as is, or plans and
     # builds a tailored one for you to review and finalise. Off: by hand on

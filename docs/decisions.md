@@ -1,5 +1,49 @@
 # Decisions
 
+## 2026-12-05 — Naukri keyword searches; more reads per check; on-site caps 15 (#256)
+
+From Dec 3 to 5 only about 25 new jobs a day came in, nearly all from Naukri's
+Recommended list. Instahyre ran dry. The reader wants 30+ applications a day
+(backend + AI engineering, ~3 years), so Naukri has to bring more.
+
+- **Searches, besides the Recommended list.** Each Naukri check also runs a
+  few keyword searches (`DAILY_AGENT_NAUKRI_SEARCHES`, 4; 0 turns them off).
+  - **Keywords.** The job profile's roles, then backend / AI keywords
+    (backend, Golang, Java backend, Node, Python, AI, LLM, generative AI).
+    A keyword is used only if its title would fit the roles, since the
+    pre-filter drops the jobs otherwise. A role too broad to search on its
+    own ("Developer") is left out. Roles that mean the same ("Software
+    Engineer", "SDE2") are searched once.
+  - **Places.** Each keyword runs in each profile city, then remote
+    (`wfhType=2`) when remote is fine. One city per search: given several,
+    Naukri's page kept the first city and dropped the other filters.
+  - **Filters.** `experience=<profile years>` and `jobAge=3` (posted in the
+    last 3 days).
+  - **Turns.** The searches take turns by the clock (one slot per check
+    interval), so each check runs the next few and the whole list comes
+    round in about a day. A forced check (`jobs login`) repeats its slot's
+    searches. That's harmless: jobs already in the inbox are dropped.
+- **How it's read.** Naukri's search API answers 406 "recaptcha required" to
+  plain requests, so the search page is opened in the logged-in jobs browser
+  and the answer the page fetches (`/jobapi/v3/search`) is kept. Its
+  `jobDetails[]` has the same shape as the recom-jobs answer. Results share
+  the `naukri` source. They go through the same pre-filter, duplicate check
+  and capped full-post reads.
+  - A search page that times out is skipped.
+  - A login page or block page stops the check, as everywhere else (a day's
+    wait).
+- **More per check.** `job_portal_reads` 8 → 25, `job_portal_hours` 3 → 2.
+  A Naukri check now loads up to ~35 pages every 2 h, against ~13 every 3 h
+  before: the Recommended page, its tabs, 4 search pages and up to 25 job
+  pages, each 3–6 s apart.
+  - That is about 4× the traffic. The accepted risk from #236 grows with it:
+    still the reader's own session and home IP, still a human-like pace.
+  - The stop rule is the safeguard. If Naukri starts refusing, lower
+    `DAILY_AGENT_NAUKRI_SEARCHES` or the reads.
+- **On-site apply caps** 10 → 15 a day for both Naukri and Instahyre (the
+  reader's decision, 2026-12-05). The on-site apply lane stays the volume
+  lane, with one master resume. Company-site jobs still get tailored resumes.
+
 ## 2026-12-04 — A pasted job link is read by the server and approved (#242)
 
 "+ Add a job" on /jobs needs only the link. The server (in the request, async

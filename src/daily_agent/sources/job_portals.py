@@ -3,16 +3,19 @@
 The reader logs in once, in a Chrome profile kept only for this
 (``PROFILE_DIR``, never their everyday Chrome): ``daily-agent jobs login``
 opens it, and the sites' cookies stay in it. No password is ever stored.
-Then every ``DAILY_AGENT_JOB_PORTAL_HOURS`` (default 3), on the Mac, each
+Then every ``DAILY_AGENT_JOB_PORTAL_HOURS`` (default 2), on the Mac, each
 site's source opens that profile headless and reads the jobs the site already
 recommends to the reader, the way its own pages do:
 
 - **Naukri.** The Recommended jobs page, then each of its tabs (preferences,
   profile, similar jobs, handpicked, based on applies): ``POST
   /jobapi/v2/search/recom-jobs`` with the tab's ``clusterId``, asked from inside
-  the page. A job's full post (``/jobapi/v4/job/<id>``) needs a token Naukri's
-  own page makes, so it's read by opening the job's page and keeping that
-  response.
+  the page. Then a few keyword searches (#256) from the job profile, taking
+  turns from check to check: each search's page is opened and the search answer
+  it fetches (``/jobapi/v3/search``) kept, since that API refuses requests that
+  don't come from Naukri's own page. A job's full post (``/jobapi/v4/job/<id>``)
+  needs a token Naukri's own page makes, so it's read by opening the job's page
+  and keeping that response.
 - **Instahyre.** The Opportunities page, then the reader's matched jobs
   (``/api/v1/candidate_opportunities/candidate_matching``, strong matches
   first); a job's full post is ``/api/v1/employer_public_jobs/<id>``.
@@ -52,10 +55,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
-from ..feed.job_filter import prefilter
+from ..feed.job_filter import avoided, prefilter, role_words, title_fits
 from ..feed.job_postings import (
+    _CITY_ALIASES,
     EXTERNAL,
     MAX_SHORT,
     UNKNOWN,
@@ -65,7 +69,7 @@ from ..feed.job_postings import (
     apply_kind_for,
     source_label,
 )
-from ..feed.job_profile import JobProfile
+from ..feed.job_profile import JobProfile, Profile
 from .ats_boards import html_text
 
 _LOG = logging.getLogger(__name__)
@@ -78,9 +82,9 @@ LOGIN_URLS = {
     INSTAHYRE: "https://www.instahyre.com/login/",
 }
 
-DEFAULT_HOURS = 3.0
+DEFAULT_HOURS = 2.0
 STOPPED_WAIT = timedelta(hours=24)
-READS = 8  # full posts read per site per check
+READS = 25  # full posts read per site per check
 PAUSE = (3.0, 6.0)  # seconds between pages
 DESCRIPTION_CHARS = 12_000
 LOAD_TIMEOUT_MS = 45_000
@@ -110,6 +114,23 @@ NAUKRI_HEADERS = {
 }
 _NAUKRI_ID = re.compile(r"^\d{6,20}$")
 IST = timezone(timedelta(hours=5, minutes=30))
+# Keyword searches (#256): the answer a search page fetches, how many searches
+# a check runs (they take turns), and how fresh their jobs must be (days).
+NAUKRI_SEARCH_CAPTURE = r"/jobapi/v3/search\b"
+NAUKRI_SEARCHES = 4
+NAUKRI_JOB_AGE = 3
+# Backend and AI searches besides the profile's own roles; each one runs only
+# when its title would fit those roles (so the pre-filter would keep its jobs).
+NAUKRI_KEYWORDS = (
+    "Backend Developer",
+    "Golang Developer",
+    "Java Backend Developer",
+    "Node Developer",
+    "Python Developer",
+    "AI Engineer",
+    "LLM Engineer",
+    "Generative AI Engineer",
+)
 
 # --- Instahyre ------------------------------------------------------------------ #
 INSTAHYRE_BASE = "https://www.instahyre.com/"
@@ -649,6 +670,97 @@ def naukri_full(listed: NewPosting, body: object) -> NewPosting:
     )
 
 
+# --- searching Naukri (#256) ------------------------------------------------------ #
+_BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_REMOTE_PLACE = re.compile(r"^(remote|work from home|wfh|anywhere)$", re.I)
+_TOO_BROAD = frozenset({"engineer"})  # "Developer" alone would list every job
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+@dataclass(frozen=True)
+class NaukriSearch:
+    """One keyword search on Naukri: in one city, remote jobs only, or (with
+    neither) anywhere. Naukri's search page takes one city: given several, it
+    keeps the first and drops the other filters."""
+
+    keyword: str
+    city: str = ""
+    remote: bool = False
+
+    def url(self, *, years: float | None = None, days: int = NAUKRI_JOB_AGE) -> str:
+        """The search's page, the way Naukri's own search box links it, for
+        someone with ``years`` of experience and jobs posted in the last
+        ``days``."""
+        path = f"{_slug(self.keyword)}-jobs"
+        query = {"k": self.keyword.lower()}
+        if self.city:
+            path += f"-in-{_slug(self.city)}"
+            query["l"] = self.city.lower()
+        if years is not None:
+            query["experience"] = str(int(years))
+        if days > 0:
+            query["jobAge"] = str(days)
+        if self.remote:
+            query["wfhType"] = "2"
+        return f"{NAUKRI_BASE}{path}?{urlencode(query, quote_via=quote)}"
+
+
+def _city(place: str) -> str:
+    """A profile city as Naukri spells it ("Bangalore" -> "bengaluru")."""
+    plain = " ".join(re.findall(r"[a-z0-9]+", place.lower()))
+    return _CITY_ALIASES.get(plain, plain)
+
+
+def naukri_searches(profile: Profile) -> list[NaukriSearch]:
+    """Every search the profile asks for, in the order they take turns: each
+    keyword (the profile's roles, then the ``NAUKRI_KEYWORDS`` that fit them;
+    a role too broad to search, like "Developer", left out, and the same role
+    spelt twice searched once) in each of its cities, then remote when remote
+    is fine. None without roles."""
+    keywords: list[str] = []
+    seen: set[frozenset[str]] = set()
+    extras = [
+        k
+        for k in NAUKRI_KEYWORDS
+        if title_fits(k, profile.roles) and not avoided(k, profile.avoid)
+    ]
+    for keyword in [*profile.roles, *extras] if profile.roles else ():
+        keyword = _text(_BRACKETED.sub(" ", keyword))
+        needed = frozenset(role_words(keyword))
+        if not needed or needed <= _TOO_BROAD or needed in seen:
+            continue
+        seen.add(needed)
+        keywords.append(keyword)
+    cities: list[str] = []
+    remote = profile.remote_ok
+    for place in profile.locations:
+        if _REMOTE_PLACE.match(_text(place)):
+            remote = True
+            continue
+        city = _city(place)
+        if city and city not in cities:
+            cities.append(city)
+    places = [(city, False) for city in cities] + ([("", True)] if remote else [])
+    return [
+        NaukriSearch(keyword, city, only_remote)
+        for keyword in keywords
+        for city, only_remote in places or [("", False)]
+    ]
+
+
+def naukri_turn(searches: list[NaukriSearch], count: int, slot: int) -> list:
+    """The ``count`` searches whose turn it is at check ``slot``: each check
+    takes the next ones, round the list."""
+    if not searches or count <= 0:
+        return []
+    count = min(count, len(searches))
+    start = (slot * count) % len(searches)
+    return [searches[(start + i) % len(searches)] for i in range(count)]
+
+
 # --- reading Instahyre ---------------------------------------------------------- #
 def _places(value: object) -> str:
     if isinstance(value, (list, tuple)):
@@ -734,6 +846,7 @@ class PortalRun:
     """What one check did, for the dry run and the log."""
 
     listed: int = 0
+    searched: int = 0  # keyword searches run (Naukri, #256)
     fit: int = 0
     known: int = 0
     read: int = 0
@@ -742,8 +855,9 @@ class PortalRun:
     stopped: str = ""  # a stop partway, after some jobs were read
 
     def summary(self) -> str:
+        searches = f" (with {self.searched} searches)" if self.searched else ""
         text = (
-            f"{self.listed} listed, {self.fit} fit your profile, "
+            f"{self.listed} listed{searches}, {self.fit} fit your profile, "
             f"{self.known} already in the inbox, {self.read} full posts read"
         )
         if self.unread:
@@ -799,9 +913,9 @@ class PortalSource:
             await self.sleep(random.uniform(low, high))
 
     async def find(self, *, since: datetime | None) -> list[NewPosting]:
-        """New jobs the site recommends that fit the profile, the first
-        ``reads`` of them with their full post. The site's lists are always
-        read whole, so ``since`` isn't used. Raises ``PortalStopped``."""
+        """New jobs the site lists that fit the profile, the first ``reads``
+        of them with their full post. The site's lists are always read whole,
+        so ``since`` isn't used. Raises ``PortalStopped``."""
         run = self.last_run = PortalRun()
         profile = self.profiles.get()
         async with self.browser() as browser:
@@ -809,7 +923,7 @@ class PortalSource:
             why = page_stop(self.name, page)
             if why:
                 raise PortalStopped(why)
-            listed = await self.list_jobs(browser, page)
+            listed = await self.list_jobs(browser, page, profile)
             run.listed = len(listed)
             fit = prefilter(listed, profile, cap=len(listed))
             run.fit = len(fit)
@@ -844,7 +958,9 @@ class PortalSource:
     # Each site's own part.
     home_capture = ""
 
-    async def list_jobs(self, browser: Browser, page: Loaded) -> list[NewPosting]:
+    async def list_jobs(
+        self, browser: Browser, page: Loaded, profile: Profile
+    ) -> list[NewPosting]:
         raise NotImplementedError
 
     async def read_job(self, browser: Browser, listed: NewPosting) -> NewPosting | None:
@@ -858,7 +974,21 @@ class NaukriSource(PortalSource):
     home = NAUKRI_RECOMMENDED
     home_capture = NAUKRI_RECOM_CAPTURE
 
-    async def list_jobs(self, browser: Browser, page: Loaded) -> list[NewPosting]:
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        searches: int = NAUKRI_SEARCHES,
+        clock: Callable[[], datetime] | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__(db_path, **kwargs)
+        self.searches = max(0, searches)  # keyword searches per check (#256)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    async def list_jobs(
+        self, browser: Browser, page: Loaded, profile: Profile
+    ) -> list[NewPosting]:
         bodies = list(page.captured)
         for cluster in naukri_clusters(page.captured):
             await self._rest()
@@ -880,7 +1010,36 @@ class NaukriSource(PortalSource):
                 raise PortalStopped(why)
             if got.status == 200:
                 bodies.append(got.body)
+        bodies.extend(await self.search(browser, profile))
         return naukri_jobs(bodies)
+
+    def _slot(self) -> int:
+        """This check's place in the searches' turns: one per ``every``."""
+        every = max(self.every.total_seconds(), 60.0)
+        return int(self.clock().timestamp() // every)
+
+    async def search(self, browser: Browser, profile: Profile) -> list[object]:
+        """The answers of this check's keyword searches (#256). Each search's
+        page is opened like any other and the search answer it fetches kept:
+        Naukri's search API refuses requests made any other way. A search
+        that fails (a timeout) is skipped; a sign-out or refusal stops the
+        check."""
+        turn = naukri_turn(naukri_searches(profile), self.searches, self._slot())
+        bodies: list[object] = []
+        for search in turn:
+            await self._rest()
+            url = search.url(years=profile.years)
+            try:
+                page = await browser.goto(url, capture=NAUKRI_SEARCH_CAPTURE)
+            except Exception as exc:  # noqa: BLE001 - one search: the rest go on
+                _LOG.warning("Naukri: search %s failed: %s", url, exc)
+                continue
+            why = page_stop(self.name, page)
+            if why:
+                raise PortalStopped(why)
+            bodies.extend(page.captured)
+            self.last_run.searched += 1
+        return bodies
 
     async def read_job(self, browser: Browser, listed: NewPosting) -> NewPosting | None:
         page = await browser.goto(
@@ -903,7 +1062,9 @@ class InstahyreSource(PortalSource):
     name = INSTAHYRE
     home = INSTAHYRE_OPPORTUNITIES
 
-    async def list_jobs(self, browser: Browser, page: Loaded) -> list[NewPosting]:
+    async def list_jobs(
+        self, browser: Browser, page: Loaded, profile: Profile
+    ) -> list[NewPosting]:
         bodies: list[object] = []
         for number in range(INSTAHYRE_MAX_PAGES):
             if number:
@@ -945,13 +1106,17 @@ def portal_sources(
     *,
     hours: float = DEFAULT_HOURS,
     reads: int = READS,
+    searches: int = NAUKRI_SEARCHES,
     browser: BrowserFactory | None = None,
 ) -> list[PortalSource]:
-    """The Naukri and Instahyre sources, checked every ``hours``."""
+    """The Naukri and Instahyre sources, checked every ``hours``; Naukri also
+    runs ``searches`` keyword searches per check."""
     every = timedelta(hours=max(0.5, float(hours)))
     return [
-        cls(db_path, browser=browser, every=every, reads=reads)
-        for cls in (NaukriSource, InstahyreSource)
+        NaukriSource(
+            db_path, browser=browser, every=every, reads=reads, searches=searches
+        ),
+        InstahyreSource(db_path, browser=browser, every=every, reads=reads),
     ]
 
 

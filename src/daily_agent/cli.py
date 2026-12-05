@@ -1769,6 +1769,7 @@ def _portal_sources(settings, *, headless: bool = True):
         settings.db,
         hours=settings.job_portal_hours,
         reads=settings.job_portal_reads,
+        searches=settings.naukri_searches,
         browser=chrome(headless=headless),
     )
 
