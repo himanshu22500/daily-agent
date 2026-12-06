@@ -50,6 +50,12 @@ _FORBIDDEN = re.compile(
     r"begin\{document\})(?![A-Za-z])"
 )
 _GRAPHIC = re.compile(r"\\includegraphics\s*(\[[^\]]*\])?\s*\{([^}]*)\}")
+# An \item's text runs to the next \item or the end of its list.
+_ITEM = re.compile(r"(\\item\b)(.*?)(?=\\item\b|\\end\{itemize\})", re.S)
+# A skills line starts with its bold group name: \textbf{Languages – }...
+_GROUP = re.compile(r"\\textbf\{[^{}]*\}")
+SAMPLE_BULLET = r" Sample bullet: an action on \textbf{a key term}, what it did, \textbf{a figure}, the result."
+SAMPLE_SKILLS = r" \textbf{Group – }term, term, term"
 
 
 class LatexError(RuntimeError):
@@ -111,6 +117,23 @@ def hrefs(tex: str) -> list[str]:
 
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]{3,}", text.lower())}
+
+
+def format_skeleton(body: str) -> str:
+    """A resume body as a layout sample only (#268): comment lines dropped and
+    every ``\\item``'s text replaced by a sample, so none of an old resume's
+    wording reaches Claude. Headings, roles, dates and commands stay."""
+    kept = "\n".join(
+        line for line in body.splitlines() if not line.lstrip().startswith("%")
+    )
+
+    def sample(match: re.Match) -> str:
+        text = match.group(2)
+        trail = text[len(text.rstrip()) :]
+        skills = _GROUP.match(text.strip()) is not None
+        return match.group(1) + (SAMPLE_SKILLS if skills else SAMPLE_BULLET) + trail
+
+    return _ITEM.sub(sample, kept)
 
 
 def page_count(pdf: bytes) -> int:
