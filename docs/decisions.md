@@ -1,5 +1,38 @@
 # Decisions
 
+## 2026-12-07 — Projects always in, stack-neutral off the JD's language; a summary on top (#276)
+
+Tailored resumes changed too little. On the Amazon Pay SDE II build, the
+plan dropped every project, and its headline never reached the page because
+the LaTeX template has no headline line. Java showed up in one Skills line
+and one Edra bullet. The owner decided:
+
+- **Projects are always in** (`agents/resume_tailor.py`). The plan keeps at
+  least 2 bank projects, the ones closest to the JD, with 1-2 bullets each,
+  rewritten in the JD's terms. That's 2-4 of the ~12-14 bullets.
+- **Stack-neutral when the language differs.** If a project's language is
+  one the JD asks for, its lines may name its real stack. Otherwise they
+  name no language, framework, library, database, cloud or tool, only the
+  work: what it does, the design, the techniques, the scale and the
+  results. Those lines are grounded: nothing false is said, the stack is
+  just left out. A project never carries the JD's tech.
+- **The JD's languages and frameworks go in Skills.** They lead the first
+  Skills line, "Languages & Frameworks: …", as a stretch (#250). Employer
+  bullets keep the #250 rules unchanged.
+- **The headline is a summary on top** (`agents/resume_writer.py`). It's 1-2
+  lines. In the owner's LaTeX it's a plain paragraph after `\makecvtitle`
+  when the template has no headline line. A project's header tech text
+  (`[Tech: …]`) is filled only when its approved lines name its language;
+  otherwise it stays empty, e.g. `[][Personal project]`.
+
+Rejected: writing that a project was built in the JD's language when it
+wasn't. The projects are public repos linked from the resume header, and
+#216's line holds: never claim work that wasn't done. The owner chose
+stack-neutral lines instead.
+
+Plans made before this change keep their lines; a job gets the new rules
+when it's planned again.
+
 ## 2026-12-07 — Tailored resumes come from the experience bank alone (#268)
 
 Tailoring used to treat the picked resume, every other resume and the bank

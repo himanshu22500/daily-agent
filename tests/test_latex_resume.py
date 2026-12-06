@@ -440,3 +440,14 @@ def test_the_template_reaches_claude_as_a_skeleton_only(db, folder):
         and "40k" not in seen[0].template_body
         and "Sample bullet" in seen[0].template_body
     )
+
+
+def test_the_tex_prompt_adds_a_summary_and_keeps_projects_stack_true():
+    # #276: the headline is printed even when the template has no line for
+    # it; a project's header names no tech its approved lines don't.
+    assert "Summary (#276)" in TEX_SYSTEM_PROMPT
+    assert "right after \\makecvtitle" in TEX_SYSTEM_PROMPT
+    assert "No headline approved: no summary" in TEX_SYSTEM_PROMPT
+    assert "headline line; otherwise leave it out" not in TEX_SYSTEM_PROMPT
+    assert "`[][Personal project]`" in TEX_SYSTEM_PROMPT
+    assert "never put a language, framework or tool in a" in TEX_SYSTEM_PROMPT
