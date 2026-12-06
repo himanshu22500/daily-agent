@@ -81,7 +81,7 @@ dates and education. Nothing else is: there is no other resume to draw on.
      "Group: a, b, c" with the JD's terms first; then anything else worth a
      line (e.g. section "Achievements") only if the bank has it.
    It must fit ONE page, and the page is small: about 12-14 bullets of at
-   most ~230 characters (two printed lines) each, plus 4-5 Skills lines of
+   most ~200 characters (two printed lines) each, plus 4-5 Skills lines of
    at most ~150 characters. Stay inside that budget; drop a weaker bullet
    rather than run long. Keep at least one bullet for every
    role in the bank so the work history has no holes. Education comes from
