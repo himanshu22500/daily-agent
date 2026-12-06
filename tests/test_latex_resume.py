@@ -353,7 +353,8 @@ def test_compile_errors_and_a_second_page_go_back_to_claude(db, folder):
     asyncio.run(_sync(db, kit, seen).run_once())
     assert len(seen) == 3
     assert "Undefined control sequence" in seen[1].compile_problem
-    assert seen[2].compile_problem == "It came out 2 pages; it must fit on one page."
+    assert seen[2].compile_problem.startswith("It came out 2 pages: about ")
+    assert "lines ran onto page 2" in seen[2].compile_problem
     assert DraftStore(db).get(posting.id).state == READY
 
 

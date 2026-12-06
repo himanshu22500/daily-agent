@@ -313,7 +313,8 @@ def test_a_running_step_is_not_restarted_but_a_stale_claim_is_taken(db):
     assert drafts.claim(now=NOW) == []
     with pytest.raises(DraftError, match="still on the last one"):
         drafts.build(posting.id, base.id, APPROVED, now=NOW)
-    assert drafts.claim(now=NOW + timedelta(minutes=30)) == [(posting.id, BUILD)]
+    assert drafts.claim(now=NOW + timedelta(minutes=30)) == []  # a long build
+    assert drafts.claim(now=NOW + timedelta(minutes=61)) == [(posting.id, BUILD)]
 
 
 def test_tailored_resumes_go_after_base_ones_for_the_matcher(db):
@@ -501,7 +502,7 @@ def test_folder_and_file_names():
 def test_the_next_number_and_saving_again(tmp_path):
     root = tmp_path / "resumes"
     for name in (
-        "1 - SWE (BrowserStack)",
+        "1 - SWE (Edra Labs)",
         "2 - SWE (Edra Labs)",
         "3 - AI Engineer (Edra Labs, RAG + Evals)",
         "old stuff",

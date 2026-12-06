@@ -31,7 +31,12 @@ from dataclasses import dataclass, field
 
 from .claude_code import ClaudeCodeError, is_claude_code, run_claude
 
-TIMEOUT_SECONDS = 420.0
+# Measured 2026-12-07 on Opus 5.5 at the CLI's default effort: one LaTeX build
+# took 6m24s (46.5k output tokens, almost all thinking), too close to the old
+# 420 s. Writing up lines the reader already approved needs little reasoning,
+# so the build runs at BUILD_EFFORT; the timeout keeps room for a busy Mac.
+TIMEOUT_SECONDS = 900.0
+BUILD_EFFORT = "medium"
 DESCRIPTION_CHARS = 6000
 NOTES_CHARS = 2000
 
@@ -220,6 +225,7 @@ async def write_resume(model: str, request: WriteRequest) -> dict:
         system_prompt=SYSTEM_PROMPT,
         json_schema=SCHEMA,
         timeout=TIMEOUT_SECONDS,
+        effort=BUILD_EFFORT,
     )
     return parse_doc(result.structured)
 
@@ -344,5 +350,6 @@ async def write_tex_body(model: str, request: TexRequest) -> str:
         system_prompt=TEX_SYSTEM_PROMPT,
         json_schema=TEX_SCHEMA,
         timeout=TIMEOUT_SECONDS,
+        effort=BUILD_EFFORT,
     )
     return parse_body(result.structured)
