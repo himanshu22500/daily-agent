@@ -442,12 +442,12 @@ def test_the_template_reaches_claude_as_a_skeleton_only(db, folder):
     )
 
 
-def test_the_tex_prompt_adds_a_summary_and_keeps_projects_stack_true():
-    # #276: the headline is printed even when the template has no line for
-    # it; a project's header names no tech its approved lines don't.
-    assert "Summary (#276)" in TEX_SYSTEM_PROMPT
-    assert "right after \\makecvtitle" in TEX_SYSTEM_PROMPT
-    assert "No headline approved: no summary" in TEX_SYSTEM_PROMPT
-    assert "headline line; otherwise leave it out" not in TEX_SYSTEM_PROMPT
-    assert "`[][Personal project]`" in TEX_SYSTEM_PROMPT
-    assert "never put a language, framework or tool in a" in TEX_SYSTEM_PROMPT
+def test_the_tex_prompt_lists_projects_simply_and_adds_no_summary():
+    # #278: projects are one item each (name as a link, a dash, the line),
+    # not job-like entries; no summary unless the template has a headline.
+    assert "Projects are a simple list, not entries like the jobs" in TEX_SYSTEM_PROMPT
+    assert "\\item \\textbf{\\textcolor{blue}{\\href{" in TEX_SYSTEM_PROMPT
+    assert "No \\cvsubsection, dates" in TEX_SYSTEM_PROMPT
+    assert "line doesn't name (#276)" in TEX_SYSTEM_PROMPT
+    assert "headline line; otherwise leave it out" in TEX_SYSTEM_PROMPT
+    assert "Summary (#276)" not in TEX_SYSTEM_PROMPT

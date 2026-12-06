@@ -1,5 +1,22 @@
 # Decisions
 
+## 2026-12-07 — Projects as a one-line list; no summary on top (#278)
+
+The owner reviewed a real build after #276. Projects in the job layout
+(title + link + date, a "Personal project" line, then bullets) looked
+cluttered, and they didn't want the summary on top. They decided:
+
+- **Projects are a simple list.** One `\item` per project, as in their own
+  `general/main_general.tex`:
+  `\textbf{\textcolor{blue}{\href{<repo>}{<name>}}} – <one line>`. There are
+  no dates, labels or tech lines. The HTML layout lists them as plain lines,
+  "<name> – <line>".
+- **2-3 projects, one line each.** The plan writes each line as a short
+  description that follows the name ("Hybrid vector + keyword search over 1M
+  passages …"). #276's stack-neutral rule is unchanged.
+- **No summary.** The headline is printed only when the template has a
+  headline line, as before #276. This supersedes #276's summary.
+
 ## 2026-12-07 — Projects always in, stack-neutral off the JD's language; a summary on top (#276)
 
 Tailored resumes changed too little. On the Amazon Pay SDE II build, the
