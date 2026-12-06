@@ -66,7 +66,8 @@ BUILD, BUILDING, READY = "build", "building", "ready"
 SAVE, SAVING, SAVED, FAILED = "save", "saving", "saved", "failed"
 _RUNNING = {BUILDING: BUILD, SAVING: SAVE}  # running state -> its queued state
 _QUEUED = {BUILD: BUILDING, SAVE: SAVING}
-CLAIM_TTL = timedelta(minutes=20)
+CLAIM_TTL = timedelta(minutes=60)  # a build is up to 1 + MAX_FIXES calls of 15 minutes
+EXPORT_CLAIM_TTL = timedelta(minutes=20)  # a folder copy is quick
 MAX_ATTEMPTS = 3
 MAX_NOTES = 2000
 MAX_LINE = 400
@@ -302,7 +303,7 @@ def clean_label(label: object) -> str:
 
 
 def default_label(title: str, company: str) -> str:
-    """``Role (Company)``, like the reader's ``SWE (BrowserStack)``: brackets
+    """``Role (Company)``, like the reader's ``SWE (Edra Labs)``: brackets
     in the title become commas so the company is the only bracketed part."""
     role = re.sub(r"\s*[(\[]\s*([^)\]]*?)\s*[)\]]", r", \1", title or "")
     role = " ".join(role.replace(",,", ",").split()).strip(" ,") or "Resume"
@@ -469,7 +470,7 @@ class DraftStore:
 
     def claim_exports(self, *, now: datetime, limit: int = 4) -> list[tuple[str, str]]:
         """Claim waiting folder copies: ``(posting_id, export_at)``."""
-        stale = iso(now - CLAIM_TTL)
+        stale = iso(now - EXPORT_CLAIM_TTL)
         with session_scope(self._engine) as session:
             rows = session.exec(
                 select(DraftRow)
@@ -831,7 +832,14 @@ class DraftSync:
         return self.latex.pick(original.text if original else "")
 
     async def _build_tex(self, draft: Draft, posting, source) -> None:
-        from ..sources.latex_resume import LatexError, Source, detex, hrefs, page_count
+        from ..sources.latex_resume import (
+            LatexError,
+            Source,
+            detex,
+            hrefs,
+            overflow_lines,
+            page_count,
+        )
 
         revising = bool(draft.tex) and bool(draft.notes)
         current = Source(draft.tex_file, draft.tex).body if revising else ""
@@ -861,7 +869,13 @@ class DraftSync:
                 continue
             pages = page_count(pdf)
             if pages > 1 and attempt < MAX_FIXES:
-                problem = f"It came out {pages} pages; it must fit on one page."
+                spilled = overflow_lines(pdf)
+                problem = (
+                    f"It came out {pages} pages: about {spilled} lines ran onto "
+                    "page 2. It must fit on one page: cut at least that much by "
+                    "shortening or dropping the bullets least relevant to this "
+                    "job and trimming long Skills lines."
+                )
                 current = body
                 continue
             # #226: it must read correctly in resume parsers, not just look right.
