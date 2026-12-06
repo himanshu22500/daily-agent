@@ -119,6 +119,11 @@ resume_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(resume_app, name="resume")
+backup_app = typer.Typer(
+    help="The Antigravity backup for Claude Code (#274).",
+    no_args_is_help=True,
+)
+app.add_typer(backup_app, name="backup")
 console = Console()
 
 
@@ -504,6 +509,8 @@ def insights_sweep(
             "at API rates.",
             soft_wrap=True,
         )
+    if SPEND.antigravity_calls:
+        console.print(f"  Antigravity backup: {SPEND.antigravity_calls} call(s).")
     if result.stopped_early:
         console.print(
             "[red]Stopped after repeated failures[/red]; the rest wait for the "
@@ -679,6 +686,79 @@ def insights_slides_generate(
     )
     for key, problems in list(result.failed.items())[:20]:
         console.print(f"  [dim]{key}: {'; '.join(problems)[:300]}[/dim]")
+
+
+@backup_app.command("check")
+def backup_check() -> None:
+    """Send one tiny call through Claude Code and one through Antigravity, and
+    show Antigravity's quota. Exits 1 if the backup doesn't answer."""
+    from functools import partial
+
+    from .agents.antigravity import (
+        agy_available,
+        agy_binary,
+        agy_model,
+        probe,
+        run_agy,
+        usage_text,
+    )
+    from .agents.claude_code import (
+        backup_mode,
+        call_claude,
+        claude_binary,
+        claude_installed,
+        is_claude_code,
+    )
+
+    settings = get_settings()
+    claude_model = (
+        settings.ask_model
+        if is_claude_code(settings.ask_model)
+        else "claude-code:claude-opus-5-5"
+    )
+    has_claude, has_agy = claude_installed(), agy_available()
+
+    async def check():
+        async def nothing():
+            return None
+
+        return await asyncio.gather(
+            probe("Claude Code", partial(call_claude, model=claude_model))
+            if has_claude
+            else nothing(),
+            probe("Antigravity", run_agy) if has_agy else nothing(),
+            usage_text() if has_agy else nothing(),
+        )
+
+    console.print(
+        f"Backup mode: {backup_mode()} (DAILY_AGENT_ANTIGRAVITY); "
+        f"Antigravity model: {agy_model()}",
+        soft_wrap=True,
+        markup=False,
+    )
+    claude, agy, usage = asyncio.run(check())
+    for name, found, path in (
+        ("Claude Code", claude, claude_binary()),
+        ("Antigravity", agy, agy_binary()),
+    ):
+        if found is None:
+            console.print(f"  {name}: not installed ({path})", markup=False)
+        else:
+            mark = "ok" if found.ok else "FAILED"
+            console.print(
+                f"  {name}: {mark}, {found.detail} ({found.seconds:.1f}s)",
+                soft_wrap=True,
+                markup=False,
+            )
+    for line in (usage or "").strip().splitlines():
+        console.print(f"  quota: {line.replace(chr(9), '  ')}", markup=False)
+    if agy is None or not agy.ok:
+        console.print(
+            "The backup isn't ready: install agy, sign in once with `agy`, then "
+            "run this again.",
+            style="red",
+        )
+        raise typer.Exit(1)
 
 
 @insights_app.command("status")
