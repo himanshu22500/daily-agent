@@ -32,7 +32,13 @@ from daily_agent.feed.resume_drafts import (
     DraftStore,
     DraftSync,
 )
-from daily_agent.sources.latex_resume import LatexError, LatexKit, Source, detex
+from daily_agent.sources.latex_resume import (
+    LatexError,
+    LatexKit,
+    Source,
+    detex,
+    format_skeleton,
+)
 from daily_agent.web.app import create_app
 
 PREAMBLE = r"""\documentclass{article}
@@ -263,7 +269,9 @@ def test_built_saved_and_served_in_the_readers_latex(db, folder):
     drafts.build(posting.id, base.id, APPROVED, now=NOW)
     kit, seen = FakeKit(folder), []
     asyncio.run(_sync(db, kit, seen).run_once())
-    assert seen[0].template_body == kit.sources()[0].body  # main.tex was picked
+    assert seen[0].template_body == format_skeleton(
+        kit.sources()[0].body
+    )  # main.tex was picked
     assert seen[0].approved == APPROVED and seen[0].experience
     assert seen[0].contact == {"name": "Asha Rao", "email": "asha@example.com"}
     assert kit.compiled[0].startswith(PREAMBLE)  # the preamble is theirs
@@ -324,7 +332,7 @@ def test_the_format_follows_the_default_resume_never_a_tailored_one(db, folder):
     Resumes(db).make_default(fe.id)
     drafts.build(posting.id, "", APPROVED, now=NOW)
     asyncio.run(_sync(db, kit, seen, bodies=[BODY_FRONTEND]).run_once())
-    assert seen[-1].template_body == BODY_FRONTEND
+    assert seen[-1].template_body == format_skeleton(BODY_FRONTEND)
     assert drafts.get(posting.id).tex_file == "main_fe.tex"
 
 
@@ -405,3 +413,30 @@ def test_without_latex_the_html_template_is_used(db, folder):
 @pytest.fixture
 def db(tmp_path) -> str:
     return str(tmp_path / "latex.db")
+
+
+def test_the_template_reaches_claude_as_a_skeleton_only(db, folder):
+    """No old resume wording goes to the writer: bullets become samples (#268)."""
+    from daily_agent.sources.latex_resume import format_skeleton
+
+    skeleton = format_skeleton(
+        "% T2\n\\begin{itemize}\n\\item Built the \\textbf{Node.js} invoice service.\n"
+        "\\item \\textbf{Languages – }Python, Go\n\\end{itemize}\n\\section{Education}"
+    )
+    assert (
+        "Node.js" not in skeleton
+        and "Python, Go" not in skeleton
+        and "% T2" not in skeleton
+    )
+    assert "\\item Sample bullet" in skeleton and "term, term, term" in skeleton
+    assert "\\section{Education}" in skeleton and skeleton.count("\\item") == 2
+
+    base, posting = _setup(db)
+    DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
+    seen: list[TexRequest] = []
+    asyncio.run(_sync(db, FakeKit(folder), seen).run_once())
+    assert (
+        seen
+        and "40k" not in seen[0].template_body
+        and "Sample bullet" in seen[0].template_body
+    )

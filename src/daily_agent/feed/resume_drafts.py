@@ -839,6 +839,7 @@ class DraftSync:
             LatexError,
             Source,
             detex,
+            format_skeleton,
             hrefs,
             overflow_lines,
             page_count,
@@ -852,7 +853,7 @@ class DraftSync:
                 TexRequest(
                     company=posting.company,
                     title=posting.title,
-                    template_body=source.body,
+                    template_body=format_skeleton(source.body),
                     approved=draft.approved,
                     description=posting.description,
                     experience=self.resumes.bank(),
