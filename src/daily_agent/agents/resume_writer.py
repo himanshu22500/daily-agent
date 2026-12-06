@@ -65,6 +65,9 @@ Write the complete resume:
   certification. List every role in the bank under Experience, newest
   first, so the work history has no holes; its bullets are only the
   approved lines for it. A project appears only with approved lines.
+- A project shows no tech its approved lines don't name (#276): when its
+  lines name no language or framework, put none anywhere in its entry (not
+  in its title, org, place or a tech line); its org is "Personal project".
 - No placeholders: if a line still has one ("[N]%", "X req/s"), replace it
   with a realistic figure for that work, consistent with the rest of the
   resume.
@@ -256,14 +259,25 @@ Return the complete new body:
 - Content: the approved lines are the resume's lines. Use every one, as
   written, in its section, under the right role or project, in the order
   given, typeset in their style (bold the key terms and figures). Add the
-  gap lines where they fit (a bullet, or the skills list). Use the
-  headline if the template has a headline line; otherwise leave it out.
-  Apply the layout notes. Add no other content.
+  gap lines where they fit (a bullet, or the skills list). Apply the
+  layout notes. Add no other content.
+- Summary (#276): put the approved headline at the top. If the template
+  has a headline or summary line, use it; otherwise add it as one plain
+  paragraph right after \\makecvtitle, before the first section: normal
+  size, at most 2 printed lines, the key terms in \\textbf{}, spaced with
+  the template's own \\vspace commands. No headline approved: no summary.
 - Identity facts come from the bank: each employer, job title, dates and
   place, and their education. Never invent or change an employer, title,
   date, degree or certification. List every role in the bank, newest
   first, so the work history has no holes; its bullets are only the
-  approved lines for it. Name and contact details (email, phone, city,
+  approved lines for it. A project appears only with approved lines.
+- A project's tech follows its approved lines (#276). Its header's tech
+  text (like the template's `[Tech: ...]`) is filled from the bank only
+  when its lines name its language or framework. When they name none, leave
+  that tech text empty and keep the rest of the header, e.g.
+  `[][Personal project]`; never put a language, framework or tool in a
+  project's header that its lines don't name.
+- Name and contact details (email, phone, city,
   LinkedIn, GitHub) come from `contact`, else the bank; leave out what
   neither has.
 - No placeholders: if a line still has one ("[N]%", "X req/s"), write a
