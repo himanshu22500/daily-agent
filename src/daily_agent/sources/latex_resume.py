@@ -119,6 +119,19 @@ def page_count(pdf: bytes) -> int:
     return len(PdfReader(io.BytesIO(pdf)).pages)
 
 
+def overflow_lines(pdf: bytes) -> int:
+    """How many lines of text ran past the first page."""
+    from pypdf import PdfReader
+
+    pages = PdfReader(io.BytesIO(pdf)).pages[1:]
+    return sum(
+        1
+        for page in pages
+        for line in (page.extract_text() or "").splitlines()
+        if line.strip()
+    )
+
+
 class LatexKit:
     def __init__(self, folder: str | Path) -> None:
         self.folder = Path(folder).expanduser()

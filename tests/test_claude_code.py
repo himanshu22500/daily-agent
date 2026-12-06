@@ -373,3 +373,43 @@ async def test_the_prompt_is_there_even_when_the_loop_is_busy(tmp_path, monkeypa
     monkeypatch.setattr(cc.asyncio, "create_subprocess_exec", spawn_then_block)
     result = await run_claude("the prompt", model="claude-code:x", system_prompt="s")
     assert result.text == "the prompt"
+
+
+def test_effort_flag_only_when_asked():
+    """``effort`` adds ``--effort``; left out, the CLI's default applies."""
+    plain = claude_code.build_args(
+        "claude", model="claude-code:opus", system_prompt="s", json_schema=None
+    )
+    assert "--effort" not in plain
+    medium = claude_code.build_args(
+        "claude",
+        model="claude-code:opus",
+        system_prompt="s",
+        json_schema=None,
+        effort="medium",
+    )
+    assert medium[medium.index("--effort") + 1] == "medium"
+
+
+def test_resume_build_runs_at_build_effort(monkeypatch):
+    """The resume build applies approved lines, so it runs at a lower effort
+    with room in its timeout (measured 2026-12-07)."""
+    import asyncio
+
+    from daily_agent.agents import resume_writer
+
+    seen = {}
+
+    async def fake_run(prompt, **kwargs):
+        seen.update(kwargs)
+        return claude_code.ClaudeResult(
+            text="", structured={"body": "\\section{A}"}, cost_usd=0.0
+        )
+
+    monkeypatch.setattr(resume_writer, "run_claude", fake_run)
+    request = resume_writer.TexRequest(
+        company="Acme", title="SWE", template_body="\\section{T}"
+    )
+    asyncio.run(resume_writer.write_tex_body("claude-code:opus", request))
+    assert seen["effort"] == resume_writer.BUILD_EFFORT
+    assert seen["timeout"] >= 900

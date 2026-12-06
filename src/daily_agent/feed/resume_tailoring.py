@@ -47,7 +47,7 @@ from .story_queue import SyncReport, aware, first_line, iso, now_utc
 _LOG = logging.getLogger(__name__)
 
 PENDING, RUNNING, DONE, FAILED = "pending", "running", "done", "failed"
-CLAIM_TTL = timedelta(minutes=20)
+CLAIM_TTL = timedelta(minutes=30)  # > one plan call's 15-minute timeout
 MAX_ATTEMPTS = 3
 PER_RUN = 2
 # Matches seen this recently are tailored automatically; older ones on asking.

@@ -353,8 +353,23 @@ def test_compile_errors_and_a_second_page_go_back_to_claude(db, folder):
     asyncio.run(_sync(db, kit, seen).run_once())
     assert len(seen) == 3
     assert "Undefined control sequence" in seen[1].compile_problem
-    assert seen[2].compile_problem == "It came out 2 pages; it must fit on one page."
+    assert seen[2].compile_problem.startswith("It came out 2 pages: about ")
+    assert "lines ran onto page 2" in seen[2].compile_problem
     assert DraftStore(db).get(posting.id).state == READY
+
+
+def test_a_resume_that_never_fits_one_page_is_not_saved(db, folder):
+    from daily_agent.feed.resume_drafts import MAX_FIXES
+
+    base, posting = _setup(db)
+    DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
+    kit = FakeKit(folder, [two_pages() for _ in range(1 + MAX_FIXES)])
+    seen: list[TexRequest] = []
+    asyncio.run(_sync(db, kit, seen).run_once())
+    assert len(seen) == 1 + MAX_FIXES
+    draft = DraftStore(db).get(posting.id)
+    assert draft.state != READY and not draft.tex  # no two-page version kept
+    assert "2 pages" in draft.error
 
 
 def test_an_unsafe_body_is_never_compiled(db, folder):

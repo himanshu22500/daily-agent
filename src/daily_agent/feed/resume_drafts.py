@@ -66,7 +66,8 @@ BUILD, BUILDING, READY = "build", "building", "ready"
 SAVE, SAVING, SAVED, FAILED = "save", "saving", "saved", "failed"
 _RUNNING = {BUILDING: BUILD, SAVING: SAVE}  # running state -> its queued state
 _QUEUED = {BUILD: BUILDING, SAVE: SAVING}
-CLAIM_TTL = timedelta(minutes=20)
+CLAIM_TTL = timedelta(minutes=60)  # a build is up to 1 + MAX_FIXES calls of 15 minutes
+EXPORT_CLAIM_TTL = timedelta(minutes=20)  # a folder copy is quick
 MAX_ATTEMPTS = 3
 MAX_NOTES = 2000
 MAX_LINE = 400
@@ -302,7 +303,7 @@ def clean_label(label: object) -> str:
 
 
 def default_label(title: str, company: str) -> str:
-    """``Role (Company)``, like the reader's ``SWE (BrowserStack)``: brackets
+    """``Role (Company)``, like the reader's ``SWE (Edra Labs)``: brackets
     in the title become commas so the company is the only bracketed part."""
     role = re.sub(r"\s*[(\[]\s*([^)\]]*?)\s*[)\]]", r", \1", title or "")
     role = " ".join(role.replace(",,", ",").split()).strip(" ,") or "Resume"
@@ -469,7 +470,7 @@ class DraftStore:
 
     def claim_exports(self, *, now: datetime, limit: int = 4) -> list[tuple[str, str]]:
         """Claim waiting folder copies: ``(posting_id, export_at)``."""
-        stale = iso(now - CLAIM_TTL)
+        stale = iso(now - EXPORT_CLAIM_TTL)
         with session_scope(self._engine) as session:
             rows = session.exec(
                 select(DraftRow)
@@ -661,7 +662,10 @@ OLD_PLAN = (
 Writer = Callable[[WriteRequest], Awaitable[dict]]
 Printer = Callable[[str], Awaitable[bytes]]
 TexWriter = Callable[[TexRequest], Awaitable[str]]
-MAX_FIXES = 2  # extra Claude calls for a LaTeX error or a second page
+# Extra Claude calls for a LaTeX error, a second page or a parser problem. At
+# BUILD_EFFORT a call takes ~30 s; on the real bank a build needed 3 tries to
+# reach one page (2026-12-07), so there's room for more.
+MAX_FIXES = 4
 
 
 class DraftSync:
@@ -831,7 +835,14 @@ class DraftSync:
         return self.latex.pick(original.text if original else "")
 
     async def _build_tex(self, draft: Draft, posting, source) -> None:
-        from ..sources.latex_resume import LatexError, Source, detex, hrefs, page_count
+        from ..sources.latex_resume import (
+            LatexError,
+            Source,
+            detex,
+            hrefs,
+            overflow_lines,
+            page_count,
+        )
 
         revising = bool(draft.tex) and bool(draft.notes)
         current = Source(draft.tex_file, draft.tex).body if revising else ""
@@ -861,9 +872,17 @@ class DraftSync:
                 continue
             pages = page_count(pdf)
             if pages > 1 and attempt < MAX_FIXES:
-                problem = f"It came out {pages} pages; it must fit on one page."
+                spilled = overflow_lines(pdf)
+                problem = (
+                    f"It came out {pages} pages: about {spilled} lines ran onto "
+                    "page 2. It must fit on one page: cut at least that much by "
+                    "shortening or dropping the bullets least relevant to this "
+                    "job and trimming long Skills lines."
+                )
                 current = body
                 continue
+            if pages > 1:  # never save a two-page resume; the step is retried
+                raise RuntimeError(f"it still came out {pages} pages after the fixes")
             # #226: it must read correctly in resume parsers, not just look right.
             unreadable = resume_check.blocking(
                 await asyncio.to_thread(

@@ -46,7 +46,10 @@ from dataclasses import asdict, dataclass, field
 
 from .claude_code import ClaudeCodeError, is_claude_code, run_claude
 
-TIMEOUT_SECONDS = 420.0
+# Measured 2026-12-07: one plan from a 22k-character bank took 4m45s on Opus
+# 5.5 (15.9k tokens in, 33.8k out). It keeps the CLI's default effort (picking
+# and wording the lines is the judgement call); the timeout leaves headroom.
+TIMEOUT_SECONDS = 900.0
 DESCRIPTION_CHARS = 9000
 MAX_LINES = 30  # a full one-page resume is ~25 lines
 
@@ -77,7 +80,10 @@ dates and education. Nothing else is: there is no other resume to draw on.
      relevant first; then the Skills lines (section "Skills"), each
      "Group: a, b, c" with the JD's terms first; then anything else worth a
      line (e.g. section "Achievements") only if the bank has it.
-   Fill one page: about 15-25 lines. Keep at least one bullet for every
+   It must fit ONE page, and the page is small: about 12-14 bullets of at
+   most ~200 characters (two printed lines) each, plus 4-5 Skills lines of
+   at most ~150 characters. Stay inside that budget; drop a weaker bullet
+   rather than run long. Keep at least one bullet for every
    role in the bank so the work history has no holes. Education comes from
    the bank as it is; don't write lines for it.
 
