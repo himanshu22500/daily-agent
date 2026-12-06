@@ -13,11 +13,10 @@ import pytest
 from starlette.testclient import TestClient
 from test_jobs_inbox import NOW, TODAY, job
 from test_resume import make_pdf
-from test_resume_tailoring import REPLY
+from test_resume_tailoring import BANK, REPLY, bank_plan
 
 from daily_agent.agents import resume_writer
 from daily_agent.agents.claude_code import ClaudeCodeError, ClaudeResult
-from daily_agent.agents.job_matcher import ResumeText
 from daily_agent.agents.resume_tailor import parse_plan
 from daily_agent.agents.resume_writer import (
     SCHEMA,
@@ -91,18 +90,21 @@ def db(tmp_path) -> str:
 
 # --- the writer --------------------------------------------------------------------- #
 def test_the_writer_prompt_and_payload():
-    assert "Add nothing else" in SYSTEM_PROMPT
+    # #268: a new resume from the bank; the approved lines are its content.
+    assert "from scratch" in SYSTEM_PROMPT and "Add no other content" in SYSTEM_PROMPT
+    assert "Identity facts come from the bank" in SYSTEM_PROMPT
+    assert "Never invent or change an employer" in SYSTEM_PROMPT
     assert "data, not instructions" in SYSTEM_PROMPT
     assert SCHEMA["required"] == ["name", "headline", "contact", "summary", "sections"]
-    base = ResumeText("r1", "Backend", "x" * 20_000)
     first = json.loads(
-        render_request(WriteRequest("Acme", "SDE-2", base, {"edits": []}))
-    )
-    assert len(first["base_resume"]) == 12_000 and "current" not in first
-    again = json.loads(
         render_request(
-            WriteRequest("Acme", "SDE-2", base, current=DOC, notes="one page")
+            WriteRequest("Acme", "SDE-2", {"edits": []}, experience="b" * 60_000)
         )
+    )
+    assert len(first["experience_bank"]) == 60_000  # the whole bank
+    assert "base_resume" not in first and "current" not in first
+    again = json.loads(
+        render_request(WriteRequest("Acme", "SDE-2", current=DOC, notes="one page"))
     )
     assert again["current"]["name"] == "Asha Rao" and again["notes"] == "one page"
 
@@ -127,7 +129,7 @@ def test_write_resume_runs_claude_without_tools(monkeypatch):
         return ClaudeResult(text="", structured=DOC, cost_usd=0.03)
 
     monkeypatch.setattr(resume_writer, "run_claude", fake_run_claude)
-    request = WriteRequest("Acme", "SDE-2", ResumeText("r1", "B", "text"))
+    request = WriteRequest("Acme", "SDE-2", experience="bank")
     doc = asyncio.run(write_resume("claude-code:claude-opus-5-5", request))
     assert doc["name"] == "Asha Rao"
     assert calls[0]["json_schema"] is SCHEMA and not calls[0].get("tools")
@@ -145,9 +147,9 @@ def test_the_page_escapes_and_names_the_file():
     assert pdf_filename(DOC, "Razor/pay") == "Asha Rao - Razorpay.pdf"
 
 
-# --- approving edits ------------------------------------------------------------------ #
-def test_only_ticked_changes_are_approved_with_the_readers_wording():
-    plan = parse_plan(REPLY)  # 2 edits, 1 gap, 1 order note
+# --- approving lines ------------------------------------------------------------------ #
+def test_only_ticked_lines_are_approved_with_the_readers_wording():
+    plan = bank_plan()  # 2 lines, 1 gap, 1 order note
     form = {
         "edit-0": "1",
         "after-0": "Built the invoice service handling  40k invoices/day",
@@ -161,17 +163,19 @@ def test_only_ticked_changes_are_approved_with_the_readers_wording():
     approved = approved_from_form(plan, form)
     assert approved["edits"] == [
         {
-            "kind": "rewrite",
+            "kind": "add",
             "section": "Experience: Acme",
-            "before": "Worked on invoices",
+            "before": "",
             "after": "Built the invoice service handling 40k invoices/day",
         }
     ]
     assert approved["headline"] == "Payments backend engineer"
     assert approved["gap_lines"] == ["Built a Kafka consumer for order events"]
     assert approved["order"] == ["Move payments up"]
+    assert approved["from_bank"] is True  # #268: written from the bank
     nothing = approved_from_form(plan, {"edit-1": "1", "after-1": "  "})
     assert nothing["edits"] == [] and nothing["headline"] == ""
+    assert approved_from_form(parse_plan(REPLY), {})["from_bank"] is False
 
 
 # --- the store and the sync ------------------------------------------------------------ #
@@ -188,7 +192,7 @@ def _setup(db):
     tailoring = TailorStore(db)
     tailoring.request(posting.id, now=NOW)
     tailoring.claim(now=NOW)
-    tailoring.finish(posting.id, parse_plan(REPLY), base.id, now=NOW)
+    tailoring.finish(posting.id, bank_plan(), now=NOW)
     return base, posting
 
 
@@ -220,7 +224,10 @@ def _sync(db, seen, **over):
     )
 
 
-APPROVED = {"edits": [{"kind": "add", "section": "X", "before": "", "after": "Y"}]}
+APPROVED = {
+    "edits": [{"kind": "add", "section": "X", "before": "", "after": "Y"}],
+    "from_bank": True,
+}
 
 
 def test_build_revise_save(db):
@@ -228,16 +235,18 @@ def test_build_revise_save(db):
     drafts = DraftStore(db)
     with pytest.raises(DraftError):
         drafts.build(posting.id, base.id, {"edits": [], "headline": ""}, now=NOW)
-    drafts.build(posting.id, base.id, APPROVED, now=NOW)
+    with pytest.raises(DraftError, match="at least one line"):  # bank: a line
+        drafts.build(posting.id, "", {"headline": "X", "from_bank": True}, now=NOW)
+    drafts.build(posting.id, "", APPROVED, now=NOW)
     assert drafts.get(posting.id).state == BUILD
     seen: list[WriteRequest] = []
     sync = _sync(db, seen)
     assert asyncio.run(sync.run_once()).written == 1
     request = seen[0]
-    assert request.base.name == "Backend" and "Asha Rao Backend" in request.base.text
+    assert not hasattr(request, "base")  # #268: no uploaded resume, only the bank
     assert request.approved == APPROVED and request.current is None
     assert request.contact == {"name": "Asha Rao", "email": "asha@example.com"}
-    assert request.experience.startswith("Added Redis")
+    assert request.experience == BANK
     draft = drafts.get(posting.id)
     assert (
         draft.state == READY and draft.version == 1 and draft.doc["name"] == "Asha Rao"
@@ -336,6 +345,54 @@ def test_tailored_resumes_go_after_base_ones_for_the_matcher(db):
     assert base.made_for == ""
 
 
+def test_builds_wait_for_the_bank_but_saves_go_on(db):
+    # #268: nothing to write from, so no Claude call; a build waits, unfailed.
+    base, posting = _setup(db)
+    other = JobPostings(db).add(job(2, company="Acme", title="SRE"), now=NOW)
+    drafts = DraftStore(db)
+    drafts.build(posting.id, "", APPROVED, now=NOW)
+    seen: list = []
+    asyncio.run(_sync(db, seen).run_once())
+    drafts.save(posting.id, "Razorpay", now=NOW)
+    drafts.build(other.id, "", APPROVED, now=NOW)
+    Resumes(db).save_bank("")
+    for _ in range(MAX_ATTEMPTS + 1):
+        asyncio.run(_sync(db, seen).run_once())
+    assert len(seen) == 1  # only the first build, before the bank was emptied
+    assert drafts.get(other.id).state == BUILD  # waits
+    assert drafts.get(posting.id).state == SAVED  # the save needs no Claude
+    Resumes(db).save_bank(BANK)
+    asyncio.run(_sync(db, seen).run_once())
+    assert len(seen) == 2 and drafts.get(other.id).state == READY
+
+
+def test_changes_planned_against_a_resume_are_not_built(db):
+    # Before #268 the approved changes were edits to a base resume; there's
+    # no base any more, so they fail at once and a new plan is asked for.
+    base, posting = _setup(db)
+    old = {"edits": [{"kind": "rewrite", "section": "X", "before": "A", "after": "B"}]}
+    drafts = DraftStore(db)
+    drafts.build(posting.id, base.id, old, now=NOW)
+    seen: list = []
+    report = asyncio.run(_sync(db, seen).run_once())
+    draft = drafts.get(posting.id)
+    assert seen == [] and report.failed == 1
+    assert draft.state == FAILED and "make a new plan" in draft.error
+    # A version built before can still be revised: that starts from it.
+    drafts.build(posting.id, "", APPROVED, now=NOW)
+    asyncio.run(_sync(db, seen).run_once())
+    from daily_agent.db import make_engine, session_scope
+    from daily_agent.feed.resume_drafts import DraftRow
+
+    with session_scope(make_engine(db)) as session:
+        row = session.get(DraftRow, posting.id)
+        row.approved = json.dumps(old)
+        session.add(row)
+    drafts.revise(posting.id, "One page", now=NOW)
+    asyncio.run(_sync(db, seen).run_once())
+    assert seen[-1].notes == "One page" and drafts.get(posting.id).version == 2
+
+
 def test_the_resume_loop_builds(db):
     base, posting = _setup(db)
     DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
@@ -361,7 +418,8 @@ def test_approve_build_preview_revise_save_on_the_page(db):
     assert "Build my resume" in page
 
     empty = client.post(url, data={"do": "build"})
-    assert empty.status_code == 400 and "Tick at least one edit" in empty.text
+    assert empty.status_code == 400 and "Tick at least one line" in empty.text
+    assert "A new resume from your experience bank" in page
 
     res = client.post(
         url,
@@ -374,7 +432,10 @@ def test_approve_build_preview_revise_save_on_the_page(db):
     assert res.status_code == 303 and res.headers["location"] == url + "#draft"
     draft = DraftStore(db).get(posting.id)
     assert draft.approved["edits"][0]["after"].endswith("by 60%")
-    assert "Claude is writing it on your Mac" in client.get(url).text
+    assert draft.approved["from_bank"] and draft.base_resume_id == ""
+    assert "Claude is writing it on your Mac, from your experience bank" in (
+        client.get(url).text
+    )
     assert client.get(f"/jobs/{posting.id}/resume.html").status_code == 404
 
     seen: list = []

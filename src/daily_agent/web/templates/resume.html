@@ -5,7 +5,7 @@
 <main class="jobs">
   <div class="jobs-head">
     <h1>My resumes</h1>
-    <p class="jobs-sub">Keep a resume per kind of role (Backend, Full-stack, …). Claude picks the best one for each job and applying sends it; the default is used for outreach.</p>
+    <p class="jobs-sub">Keep a resume per kind of role (Backend, Full-stack, …). The matcher reads them to score jobs; your default is the one sent as is and used for outreach. Tailored resumes are built from your <a href="#bank">experience bank</a> alone, never from these.</p>
   </div>
   {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   {% for r in versions %}
@@ -42,9 +42,10 @@
     <div class="form-bar"><button type="submit" class="btn-primary">Upload</button><span class="dim small">PDF, up to 5 MB</span></div>
   </form>
   <form method="post" action="/resume" class="panel" id="bank">
-    <h2>Experience bank</h2>
-    <p class="dim small">Everything you've worked on, including what fits on no resume: projects, numbers, tools, incidents you handled, side work. Claude reads it when it scores jobs and when it tailors a resume to a job description. Rough notes are fine.</p>
-    <label class="field field-wide"><span>What you've worked on</span><textarea name="bank" rows="14" maxlength="30000" placeholder="Company (2023–now): built the e-invoice service in Node/Postgres, 40k invoices/day; cut p99 from 900ms to 200ms…">{{ bank }}</textarea></label>
+    <h2>Experience bank <span class="tag">The one place for your approved work</span></h2>
+    <p class="small">Every tailored resume is built from this alone. For each job, Claude picks what fits from here, leaves out the rest and writes a new resume from scratch. It never draws on your uploaded resumes or on resumes tailored for other jobs, so put in everything you're happy to see on a resume: each employer with your title, dates and place; your education; projects, numbers, tools, incidents you handled, side work.</p>
+    <p class="dim small">Claude still frames this work strongly for each job (marked as stretches, with what to be ready to defend), but every line rests on something here. The matcher reads it too when it scores jobs.{% if not bank %} <strong>Until it has your work, nothing is tailored.</strong>{% endif %}</p>
+    <label class="field field-wide"><span>Your approved work <span class="dim">· up to {{ "{:,}".format(max_bank) }} characters</span></span><textarea name="bank" rows="24" maxlength="{{ max_bank }}" placeholder="Acme Payments · Backend Engineer · Bengaluru · Jan 2023 – now&#10;- Built the e-invoice service in Node/Postgres, 40k invoices/day; cut p99 from 900ms to 200ms&#10;&#10;Education: B.Tech CSE, XYZ Institute, 2019–2023">{{ bank }}</textarea></label>
     <div class="form-bar"><button type="submit" name="do" value="bank" class="btn-primary">Save</button>{% if saved == "bank" %}<span class="dim small" role="status">Saved.</span>{% endif %}</div>
   </form>
 </main>

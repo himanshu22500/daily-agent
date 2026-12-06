@@ -1658,31 +1658,26 @@ def _draft_sync(settings, model: str):
 
 
 def _resume_prep(settings, model: str):
-    """Approved jobs' resumes settled on the Mac (#233): Claude picks the best
-    resume and plans and builds a tailored one, finalised by itself once it
-    reads correctly (#258, DAILY_AGENT_AUTO_FINALISE). None when
-    DAILY_AGENT_AUTO_TAILOR is off."""
+    """Approved jobs' resumes settled on the Mac (#233): a resume planned and
+    built from the experience bank (#268), finalised by itself once it reads
+    correctly (#258, DAILY_AGENT_AUTO_FINALISE). None when
+    DAILY_AGENT_AUTO_TAILOR is off. Its Claude calls are the tailor's and the
+    writer's; ``model`` is unused here."""
     if not settings.auto_tailor:
         return None
-    from datetime import datetime as _dt
-
-    from .agents.resume_choice import choose_resume
-    from .feed.prep_progress import local_zone
     from .feed.resume_prep import ResumePrep
     from .sources.resume_pdf import html_to_pdf
 
-    zone = local_zone(settings.timezone)
     return ResumePrep(
         settings.db,
-        lambda request: choose_resume(model, request),
-        today=lambda: _dt.now(zone).date(),
         auto_finalise=settings.auto_finalise,  # #258
         to_pdf=html_to_pdf,  # an HTML draft is printed for the parse check
     )
 
 
 def _tailor_sync(settings, model: str):
-    """Resume tailoring plans per job (#216), made in the resume loop on the Mac."""
+    """Resume tailoring plans per job (#216), made from the experience bank
+    (#268) in the resume loop on the Mac."""
     from datetime import datetime as _dt
 
     from .agents.resume_tailor import tailor_resume

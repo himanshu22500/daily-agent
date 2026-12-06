@@ -67,8 +67,8 @@ from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.feed.questions import QuestionSync
 from daily_agent.feed.resume_drafts import BUILD, DraftRow, DraftStore, DraftSync
-from daily_agent.feed.resume_prep import PENDING as PREP_PENDING
-from daily_agent.feed.resume_prep import PrepRow, PrepStore, ResumePrep
+from daily_agent.feed.resume_prep import PLANNING as PREP_PLANNING
+from daily_agent.feed.resume_prep import PrepStore, ResumePrep
 from daily_agent.feed.resume_tailoring import PENDING as PLAN_PENDING
 from daily_agent.feed.resume_tailoring import TailorRow, TailorStore, TailorSync
 from daily_agent.feed.story_queue import SyncReport
@@ -324,18 +324,26 @@ def test_a_draft_build_waits_out_a_plan_limit(db):
     assert _attempts(drafts._engine, DraftRow, posting.id) == 0
 
 
-def test_choosing_a_resume_waits_out_a_plan_limit(db):
+def test_the_resume_prep_waits_out_a_plan_limit(db):
+    # #268: the prep itself calls no Claude; its plans wait out the limit.
     _, _, posting = prep_setup(db)
 
-    async def choose(request):
+    async def tailor(request):
         raise limited()
 
-    prep = ResumePrep(db, choose, today=lambda: TODAY, clock=lambda: NOW)
+    prep = ResumePrep(db, clock=lambda: NOW)
+    loop = ResumeWork(
+        resume_prep=prep,
+        tailor=TailorSync(
+            db, tailor, today=lambda: TODAY, clock=lambda: NOW, auto=False
+        ),
+    )
     for _ in range(4):
-        assert asyncio.run(prep.run_once()).failed == 0
-    store = PrepStore(db)
-    assert store.get(posting.id).state == PREP_PENDING
-    assert _attempts(store._engine, PrepRow, posting.id) == 0
+        assert asyncio.run(loop.run_once()).failed == 0
+    assert PrepStore(db).get(posting.id).state == PREP_PLANNING
+    store = TailorStore(db)
+    assert store.get(posting.id).state == PLAN_PENDING
+    assert _attempts(store._engine, TailorRow, posting.id) == 0
 
 
 # --- and so do Ask answers and on-site applies ---------------------------------------- #

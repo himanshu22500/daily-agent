@@ -8,8 +8,12 @@ assistant use it. For a job, Claude's matcher picks the best of them
 (``job_postings.resume_id``) and applying attaches that one.
 
 The **experience bank** (``experience_bank``) is one free-text note of
-everything the reader has worked on, including what fits on no resume. The
-matcher and the resume tailor (#216) read it as part of their record.
+everything the reader has worked on and approved: employers, titles, dates,
+education, projects, numbers. It's the one record of their work (#268): the
+resume tailor (#216) and writer (#220) build every tailored resume from it
+alone, never from the uploaded resumes or ones tailored for other jobs, so a
+stretch written for one job can't come back as a fact for the next. The
+matcher reads it too.
 
 Each file lives in the shared database (base64 text, so SQLite and Postgres
 store it the same way), so the feed server shows and serves it and the Mac
@@ -25,6 +29,7 @@ resume (``parse_check``) and shown on the Resume page.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import re
 import secrets
@@ -42,7 +47,7 @@ from .resume_check import Problem
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT = 20_000
 MAX_NAME = 60
-MAX_BANK = 30_000
+MAX_BANK = 60_000  # the whole bank goes to the tailor and writer (#268)
 
 
 class ResumeError(ValueError):
@@ -159,6 +164,12 @@ def _checked(data: bytes) -> str:
         return ""
 
 
+def bank_fingerprint(text_: str) -> str:
+    """A short fingerprint of the bank's text: a plan made from another
+    text is out of date (#268)."""
+    return hashlib.sha1(str(text_ or "").encode()).hexdigest()[:12]
+
+
 def clean_filename(name: str) -> str:
     stem = Path(str(name or "resume.pdf")).name
     stem = re.sub(r"[^A-Za-z0-9._ -]+", "", stem).strip() or "resume.pdf"
@@ -262,6 +273,22 @@ class Resumes:
         """The default resume."""
         versions = self.all()
         return versions[0] if versions else None
+
+    def original(self) -> Resume | None:
+        """The reader's default among the resumes they uploaded, never one
+        tailored to a job (#268): the one they last made default, else their
+        newest upload. It's what goes as is when tailoring fails, and its
+        LaTeX twin is the format a tailored resume is written in."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(ResumeRow.id, ResumeRow.default_at, ResumeRow.uploaded_at).where(
+                    (ResumeRow.made_for == "") | (ResumeRow.made_for.is_(None))
+                )
+            ).all()
+        if not rows:
+            return None
+        best = max(rows, key=lambda r: (r[1] or "", r[2] or "", r[0]))
+        return self.get(best[0])
 
     def get(self, resume_id: str) -> Resume | None:
         return next((r for r in self.all() if r.id == resume_id), None)

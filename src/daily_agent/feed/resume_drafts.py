@@ -1,14 +1,17 @@
-"""Build a tailored resume from approved edits, preview it, save it (#220).
+"""Build a tailored resume from approved lines, preview it, save it (#220).
 
-On a job's tailoring page (#216), the reader ticks the edits they want
+On a job's tailoring page (#216), the reader ticks the lines they want
 (editing any line, e.g. to fill in a number), keeps or drops the headline,
 and ticks gaps they've since closed. **Build** stores that as the job's
 draft (``resume_drafts``, one per posting) in state ``build``.
 
 The Mac's resume loop (``DraftSync``, ``feed/job_loops.py``) does the work:
 
-- ``build`` → Claude writes the whole resume (``agents/resume_writer.py``)
-  → ``ready``. The page previews it (``resume_doc.html``).
+- ``build`` → Claude writes a new resume from the experience bank and the
+  approved lines alone (``agents/resume_writer.py``, #268) → ``ready``. The
+  page previews it (``resume_doc.html``). With the reader's LaTeX folder set
+  (#224), one of their ``.tex`` files (the one closest to their default
+  resume) is the format template, and none of its content is used.
 - **Change something** stores notes and queues ``build`` again; Claude
   revises the current version.
 - **Finalise** (``save``) stores a name and queues ``save``. The Mac prints
@@ -24,7 +27,10 @@ The Mac's resume loop (``DraftSync``, ``feed/job_loops.py``) does the work:
 
 A failed step is retried up to ``MAX_ATTEMPTS`` times. After that it stops,
 with the error shown, at ``ready`` if there's a version to fall back to and
-at ``failed`` if not.
+at ``failed`` if not. While the experience bank is empty, builds wait (saves
+and folder copies still run). A first build from changes approved before
+#268 (edits against a base resume) fails at once: there's no base resume to
+apply them to any more, so the plan is made again.
 """
 
 from __future__ import annotations
@@ -46,7 +52,6 @@ from sqlalchemy import Integer, Text, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..agents.claude_code import PlanLimitError
-from ..agents.job_matcher import ResumeText
 from ..agents.resume_writer import TexRequest, WriteRequest
 from ..db import column_names, create_tables, make_engine, session_scope
 from .job_postings import JobPostings, PostingError
@@ -207,9 +212,10 @@ def _line(value: object) -> str:
 
 def approved_from_form(plan, form: dict) -> dict:
     """The changes the reader approved on the tailoring page: ``edit-<i>``
-    ticks an edit and ``after-<i>`` is its (edited) new line; ``headline_on``
+    ticks a line and ``after-<i>`` is its (edited) text; ``headline_on``
     and ``headline``; ``gap-<i>`` ticks a closed gap and ``gap_line-<i>`` its
-    line; ``order-<i>`` ticks an order note."""
+    line; ``order-<i>`` ticks an order note. ``from_bank`` marks lines of a
+    plan made from the experience bank (#268)."""
     edits = []
     for i, e in enumerate(plan.edits):
         if form.get(f"edit-{i}") != "1":
@@ -236,6 +242,7 @@ def approved_from_form(plan, form: dict) -> dict:
         "headline": headline,
         "gap_lines": [g for g in gap_lines if g],
         "order": order,
+        "from_bank": plan.from_bank,
     }
 
 
@@ -258,6 +265,7 @@ def approved_from_plan(plan) -> dict:
         "headline": " ".join(str(plan.headline or "").split())[:600],
         "gap_lines": [],
         "order": list(plan.order),
+        "from_bank": plan.from_bank,
     }
 
 
@@ -402,7 +410,11 @@ class DraftStore:
     def build(
         self, posting_id: str, base_resume_id: str, approved: dict, *, now: datetime
     ) -> None:
-        """Start a fresh draft from these approved changes."""
+        """Start a fresh draft from these approved changes. A resume from the
+        bank (#268) is written from scratch, so it needs a line; there's no
+        base resume (``base_resume_id`` is "" for those)."""
+        if approved.get("from_bank") and not approved.get("edits"):
+            raise DraftError("Tick at least one line first.")
         if not approved.get("edits") and not approved.get("headline"):
             raise DraftError("Tick at least one edit (or the headline) first.")
         with session_scope(self._engine) as session:
@@ -526,11 +538,16 @@ class DraftStore:
         row.state, row.claimed_at, row.attempts, row.error = state, None, 0, ""
         row.requested_at = row.updated_at = iso(now)
 
-    def claim(self, *, now: datetime, limit: int = 2) -> list[tuple[str, str]]:
-        """Claim up to ``limit`` queued steps: ``(posting_id, build|save)``."""
+    def claim(
+        self, *, now: datetime, limit: int = 2, phases=(BUILD, SAVE)
+    ) -> list[tuple[str, str]]:
+        """Claim up to ``limit`` queued steps of these ``phases``:
+        ``(posting_id, build|save)``."""
         stale = iso(now - CLAIM_TTL)
-        claimable = DraftRow.state.in_(tuple(_QUEUED)) | (
-            DraftRow.state.in_(tuple(_RUNNING)) & (DraftRow.claimed_at < stale)
+        queued = tuple(p for p in _QUEUED if p in phases)
+        running = tuple(r for r, p in _RUNNING.items() if p in phases)
+        claimable = DraftRow.state.in_(queued) | (
+            DraftRow.state.in_(running) & (DraftRow.claimed_at < stale)
         )
         with session_scope(self._engine) as session:
             rows = session.exec(
@@ -632,6 +649,15 @@ class DraftStore:
             session.add(row)
 
 
+class OldPlanError(RuntimeError):
+    """Changes approved before #268, against a base resume: not built."""
+
+
+OLD_PLAN = (
+    "These changes were planned against one of your resumes; make a new plan "
+    "(it's built from your experience bank)."
+)
+
 Writer = Callable[[WriteRequest], Awaitable[dict]]
 Printer = Callable[[str], Awaitable[bytes]]
 TexWriter = Callable[[TexRequest], Awaitable[str]]
@@ -665,10 +691,8 @@ class DraftSync:
         self.today = today
         self.clock = clock
 
-    def request_for(self, draft: Draft, posting) -> WriteRequest | None:
-        base = self.resumes.get(draft.base_resume_id) or self.resumes.current()
-        if base is None:
-            return None
+    def _contact(self) -> dict:
+        """The job profile's contact details: they win over the bank's."""
         profile = self.profiles.get()
         contact = {
             "name": profile.full_name,
@@ -678,15 +702,19 @@ class DraftSync:
             "linkedin": profile.linkedin_url,
             "github": profile.github_url,
         }
+        return {k: v for k, v in contact.items() if v}
+
+    def request_for(self, draft: Draft, posting) -> WriteRequest:
+        """What the writer is given: the bank, the contact details, the job
+        and the approved lines; never an uploaded resume (#268)."""
         revising = draft.doc is not None and bool(draft.notes)
         return WriteRequest(
             company=posting.company,
             title=posting.title,
-            base=ResumeText(base.id, base.label, base.text),
             approved=draft.approved,
             description=posting.description,
             experience=self.resumes.bank(),
-            contact={k: v for k, v in contact.items() if v},
+            contact=self._contact(),
             current=draft.doc if revising else None,
             notes=draft.notes if revising else "",
             today=self.today().isoformat(),
@@ -703,7 +731,10 @@ class DraftSync:
 
     async def run_once(self, *, limit: int | None = None) -> SyncReport:
         report = await self.run_exports()  # quick, so before any Claude work
-        for posting_id, phase in self.store.claim(now=self.clock(), limit=limit or 2):
+        # No bank, nothing to write from (#268): builds wait; saves go on.
+        phases = (BUILD, SAVE) if self.resumes.bank().strip() else (SAVE,)
+        claimed = self.store.claim(now=self.clock(), limit=limit or 2, phases=phases)
+        for posting_id, phase in claimed:
             draft = self.store.get(posting_id)
             posting = self.postings.get(posting_id)
             if draft is None:
@@ -720,6 +751,11 @@ class DraftSync:
                     await self._save(draft, posting)
             except PlanLimitError as exc:  # not this job's fault: no try counted
                 self.store.release(posting_id)
+                report.errors.append(f"resume {phase} {posting.company}: {exc}")
+                continue
+            except OldPlanError as exc:  # trying again won't help
+                self.store.fail(posting_id, str(exc), now=self.clock(), final=True)
+                report.failed += 1
                 report.errors.append(f"resume {phase} {posting.company}: {exc}")
                 continue
             except Exception as exc:  # noqa: BLE001 - retried, then shown
@@ -780,7 +816,9 @@ class DraftSync:
         return await self.to_pdf(render_html(draft.doc))
 
     def _latex_source(self, draft: Draft):
-        """The LaTeX variant to write in, or None to use the HTML template."""
+        """The LaTeX variant to write in (its format only, #268), or None to
+        use the HTML template: the one closest to the reader's default
+        resume (never one tailored to a job)."""
         if self.latex is None or self.write_tex is None:
             return None
         if draft.tex_file:  # a revision stays in the variant it started from
@@ -789,8 +827,8 @@ class DraftSync:
             )
             if found is not None:
                 return found
-        base = self.resumes.get(draft.base_resume_id) or self.resumes.current()
-        return self.latex.pick(base.text if base else "")
+        original = self.resumes.original()
+        return self.latex.pick(original.text if original else "")
 
     async def _build_tex(self, draft: Draft, posting, source) -> None:
         from ..sources.latex_resume import LatexError, Source, detex, hrefs, page_count
@@ -803,10 +841,11 @@ class DraftSync:
                 TexRequest(
                     company=posting.company,
                     title=posting.title,
-                    base_body=source.body,
+                    template_body=source.body,
                     approved=draft.approved,
                     description=posting.description,
                     experience=self.resumes.bank(),
+                    contact=self._contact(),
                     current_body=current,
                     notes=draft.notes if revising else "",
                     compile_problem=problem,
@@ -852,14 +891,14 @@ class DraftSync:
         raise RuntimeError(f"the LaTeX wouldn't compile: {problem}")
 
     async def _build(self, draft: Draft, posting) -> None:
+        revising = draft.has_version and bool(draft.notes)
+        if not revising and not draft.approved.get("from_bank"):
+            raise OldPlanError(OLD_PLAN)
         source = self._latex_source(draft)
         if source is not None:
             await self._build_tex(draft, posting, source)
             return
-        request = self.request_for(draft, posting)
-        if request is None:
-            raise RuntimeError("no resume to start from")
-        doc = await self.write(request)
+        doc = await self.write(self.request_for(draft, posting))
         self.store.built(posting.id, doc, now=self.clock())
 
     async def _save(self, draft: Draft, posting) -> None:

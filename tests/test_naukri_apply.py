@@ -595,10 +595,7 @@ def test_resume_work_leaves_naukri_applied_jobs_alone(db):
     on_naukri = add(db, "021226000001", score=90, state=APPROVED)
     on_site = add(db, "021226000002", score=90, state=APPROVED, apply_url=SITE)
 
-    async def never(_request):
-        raise AssertionError("not called")
-
-    prep = ResumePrep(db, never, today=lambda: date(2026, 12, 4), clock=lambda: NOW)
+    prep = ResumePrep(db, clock=lambda: NOW)
     prep.queue("fingerprint")
     assert prep.store._raw(on_naukri.id) is None
     assert prep.store._raw(on_site.id) is not None
