@@ -13,7 +13,7 @@ resume, in order:
 
 - **keywords**: the JD's must-have terms the bank backs, and those it
   doesn't show.
-- **headline**: a 1-2 line summary aimed at this job, printed at the top.
+- **headline**: a 1-2 line headline aimed at this job.
 - **lines**: the bullets of each role and project kept, and the Skills
   lines. Each has a ``basis``:
   - ``grounded``: the facts are in the bank.
@@ -21,8 +21,8 @@ resume, in order:
     which bank item it's ``built_on`` and what to be ready to ``defend``.
   The JD's missing tech goes in as stretches (#250), in Skills and
   employer bullets.
-- **projects** (#276): at least 2 are always kept and rewritten for the
-  JD. A project in a language the JD doesn't ask for is written
+- **projects** (#276, #278): 2-3 are always kept, one line each, rewritten
+  for the JD. A project in a language the JD doesn't ask for is written
   stack-neutral: no language, framework or tool names, only the work.
 - **gaps**: JD asks nothing in the bank supports. They're never written up
   as experience. Each gets a quick way to close it and the line to add once
@@ -76,27 +76,31 @@ dates and education. Nothing else is: there is no other resume to draw on.
 
 1. Select. Pick the bank items (each role's work, projects, skills,
    achievements) that fit this JD best, and leave out the rest. Lead with
-   the work closest to the JD. ALWAYS keep at least 2 projects (fewer only
-   if the bank has fewer): the ones closest to this JD, 1-2 bullets each.
+   the work closest to the JD. ALWAYS keep 2-3 projects (fewer only if
+   the bank has fewer): the ones closest to this JD, ONE line each.
 2. Write every line of the new resume, in the order it should appear:
    - `headline`: 1-2 lines aimed at this job, carrying its most important
-     terms. It is printed as a summary at the top of the page.
+     terms.
    - `lines`: the bullets of each role and project you keep, under it
      (section "Experience: <employer>" or "Projects: <project>"), most
      relevant first; then the Skills lines (section "Skills"), each
      "Group: a, b, c" with the JD's terms first; then anything else worth a
      line (e.g. section "Achievements") only if the bank has it.
-   It must fit ONE page, and the page is small: about 12-14 bullets of at
-   most ~200 characters (two printed lines) each, 2-4 of them for the
-   projects, plus 4-5 Skills lines of at most ~150 characters. Stay inside
+   It must fit ONE page, and the page is small: about 11-12 bullets of at
+   most ~200 characters (two printed lines) each, plus one line of at most
+   ~200 characters per project, plus 4-5 Skills lines of at most ~150
+   characters. Stay inside
    that budget; drop a weaker bullet rather than run long. Keep at least
    one bullet for every role in the bank so the work history has no holes.
    Education comes from the bank as it is; don't write lines for it.
 
 Projects are rewritten for this JD too, not copied: describe each in the
 JD's terms (its domain, the problems it names, its architecture and
-scale words) wherever the project really has them. And their stack follows
-one rule:
+scale words) wherever the project really has them. A project is printed as
+one list item, "<name> – <your line>", so its line is a short description
+that follows the name: start with what it is ("Hybrid vector + keyword
+search over 1M passages ..."), not a verb, and don't repeat the name. And
+its stack follows one rule:
 - If the project's language is one the JD asks for, its lines may name its
   real language, frameworks and tools.
 - Otherwise its lines are stack-neutral: they name NO language, framework,
@@ -178,7 +182,7 @@ Return:
 - keywords_have: up to 12 JD terms the bank backs.
 - keywords_missing: up to 12 JD must-have terms the bank doesn't show
   (whether you put them in as stretches or left them as gaps).
-- headline: the new summary (1-2 lines).
+- headline: the new headline (1-2 lines).
 - lines: every line of the resume, in order (up to 30). Each has: section
   ("Experience: Acme", "Projects: Ledger", "Skills"), text (the line),
   basis, built_on (the bank item it comes from; required for stretch),

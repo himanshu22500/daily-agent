@@ -433,14 +433,16 @@ def test_old_plans_are_remade_from_the_bank(db):
 
 
 def test_projects_are_always_kept_and_stack_neutral_off_the_jds_language():
-    # #276: at least 2 projects, rewritten for the JD; a project in another
-    # language than the JD's names no stack at all, and the JD's languages
-    # lead the Skills section instead.
-    assert "ALWAYS keep at least 2 projects" in SYSTEM_PROMPT
+    # #276: projects rewritten for the JD; a project in another language
+    # than the JD's names no stack at all, and the JD's languages lead the
+    # Skills section instead. #278: 2-3 of them, one line each.
+    assert "ALWAYS keep 2-3 projects" in SYSTEM_PROMPT
+    assert "ONE line each" in SYSTEM_PROMPT
+    assert "don't repeat the name" in SYSTEM_PROMPT
     assert "Projects are rewritten for this JD too" in SYSTEM_PROMPT
     assert "stack-neutral" in SYSTEM_PROMPT
     assert "they name NO language, framework" in SYSTEM_PROMPT
     assert "A project's lines never carry the JD's tech" in SYSTEM_PROMPT
     assert "never in a project's lines" in SYSTEM_PROMPT
     assert '"Languages & Frameworks:' in SYSTEM_PROMPT
-    assert "printed as a summary at the top" in SYSTEM_PROMPT
+    assert "summary" not in SYSTEM_PROMPT.split("`headline`")[1][:200]
