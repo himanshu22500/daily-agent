@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
 
 import httpx
@@ -29,7 +29,13 @@ from daily_agent.feed.messages import (
     Outgoing,
     Sent,
 )
-from daily_agent.feed.resume import ResumeError, Resumes, clean_filename
+from daily_agent.feed.resume import (
+    MAX_BANK,
+    ResumeError,
+    Resumes,
+    bank_fingerprint,
+    clean_filename,
+)
 from daily_agent.sources.gmail import Gmail
 from daily_agent.sources.whatsapp import WhatsApp
 from daily_agent.web.app import create_app
@@ -274,8 +280,31 @@ def test_the_experience_bank(db):
     assert resumes.bank() == "Built X\nScaled Y"
     resumes.save_bank("Only Z")
     assert Resumes(db).bank() == "Only Z"
-    with pytest.raises(ResumeError, match="over"):
-        resumes.save_bank("x" * 30_001)
+    # #268: the bank is the one record of their work, so it holds more.
+    assert MAX_BANK == 60_000
+    resumes.save_bank("x" * MAX_BANK)
+    with pytest.raises(ResumeError, match="over 60,000"):
+        resumes.save_bank("x" * (MAX_BANK + 1))
+    assert bank_fingerprint("a") == bank_fingerprint("a") != bank_fingerprint("b")
+    assert len(bank_fingerprint("")) == 12
+
+
+def test_the_original_is_never_a_resume_tailored_to_a_job(db):
+    # #268: what goes as is, and the LaTeX format's guide, is the reader's own.
+    resumes = Resumes(db)
+    assert resumes.original() is None
+    older = resumes.upload("a.pdf", PDF, name="Backend", now=NOW)
+    newer = resumes.upload("b.pdf", PDF, name="AI", now=NOW + timedelta(1))
+    assert resumes.original().id == newer.id  # no default chosen: the newest
+    tailored = resumes.upload(
+        "t.pdf", PDF, name="Acme SDE-2", made_for="j1", now=NOW + timedelta(2)
+    )
+    assert resumes.current().id == tailored.id  # newest overall
+    assert resumes.original().id == newer.id  # but never the tailored one
+    resumes.make_default(older.id, now=NOW + timedelta(3))
+    resumes.make_default(tailored.id, now=NOW + timedelta(4))
+    assert resumes.current().id == tailored.id
+    assert resumes.original().id == older.id  # their own last default
 
 
 def test_an_older_resumes_table_gains_the_new_columns(db):

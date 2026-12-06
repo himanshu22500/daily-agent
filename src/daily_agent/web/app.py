@@ -39,7 +39,7 @@ from starlette.templating import Jinja2Templates
 from ..agents.company_researcher import SECTIONS as RESEARCH_SECTIONS
 from ..feed.company_research import ResearchStore
 from ..feed.contact_import import add_people
-from ..feed.resume import ResumeError, Resumes
+from ..feed.resume import MAX_BANK, ResumeError, Resumes, bank_fingerprint
 from ..feed.resume_drafts import (
     DraftError,
     DraftStore,
@@ -1392,6 +1392,8 @@ def create_app(
                 "tailored": tailoring.for_postings(p.id for p in listed),
                 "drafts": drafts.for_postings(p.id for p in listed),
                 "preps": resume_preps.for_postings(p.id for p in listed),
+                # Nothing is tailored until the bank has their work (#268).
+                "bank_empty": not resumes.bank().strip(),
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
@@ -1606,11 +1608,10 @@ def create_app(
     # --- resume tailoring (#216) ------------------------------------------ #
     def _tailor_page(request, posting, *, error="", status=200):
         found = tailoring.get(posting.id)
-        planned = resumes.get(found.plan_resume_id) if found and found.plan else None
+        plan = found.plan if found else None
+        bank = resumes.bank()
+        # What "Send it as is" sends, previewed under its dropdown (#230).
         picked = resumes.for_job(posting.resume_id)
-        asked = found.resume_id if found and found.waiting else ""
-        # The resume in the dropdown, previewed below it (#230).
-        selected = (resumes.get(asked) if asked else None) or planned or picked
         draft = drafts.get(posting.id)
         return _jobs_page(
             request,
@@ -1620,11 +1621,15 @@ def create_app(
                 "export_label": (draft.export_label if draft else "")
                 or default_label(posting.title, posting.company),
                 "t": found,
-                "planned": planned,
                 "picked": picked,
-                "selected": selected,
+                "selected": picked,
                 "resumes": resumes.all(),
-                "bank_empty": not resumes.bank(),
+                # #268: a plan is written from the bank alone.
+                "bank_empty": not bank.strip(),
+                "old_plan": plan is not None and not plan.from_bank,
+                "bank_changed": plan is not None
+                and plan.from_bank
+                and plan.bank != bank_fingerprint(bank),
                 "draft": draft,
                 "saved_resume": (
                     resumes.get(draft.saved_resume_id)
@@ -1638,8 +1643,9 @@ def create_app(
 
     async def job_tailor(request: Request) -> Response:
         """A job's resume tailoring plan and its resume draft (GET). POST:
-        ask for a plan (optional ``resume`` id), or act on the draft (#220):
-        ``do=build`` with the approved edits, ``do=revise`` with ``notes``,
+        ask for a plan (from the experience bank, #268), send a ``resume`` as
+        is (``do=as_is``), or act on the draft (#220): ``do=build`` with the
+        approved lines, ``do=revise`` with ``notes``,
         ``do=save`` with ``name``, ``do=export`` with ``folder`` (a copy in
         the resumes folder on the Mac, #228), ``do=discard``."""
         posting = postings.get(request.path_params["id"])
@@ -1657,11 +1663,14 @@ def create_app(
                 found = tailoring.get(posting.id)
                 if found is None or found.plan is None:
                     raise DraftError("There's no plan to build from yet.")
+                if not found.plan.from_bank:
+                    raise DraftError(
+                        "This plan was made against one of your resumes. Make a "
+                        "new plan: it's built from your experience bank."
+                    )
                 approved = approved_from_form(found.plan, form)
                 await run_in_threadpool(
-                    lambda: drafts.build(
-                        posting.id, found.plan_resume_id, approved, now=now_utc()
-                    )
+                    lambda: drafts.build(posting.id, "", approved, now=now_utc())
                 )
                 here += "#draft"
             elif do == "revise":
@@ -1703,14 +1712,9 @@ def create_app(
                 return RedirectResponse(
                     f"/jobs?tab=ready#job-{posting.id}", status_code=303
                 )
-            elif do in ("", "tailor"):
-                chosen = str(form.get("resume") or "")
-                if chosen and resumes.get(chosen) is None:
-                    return PlainTextResponse("No such resume.", status_code=404)
+            elif do in ("", "tailor"):  # waits while the bank is empty (#268)
                 await run_in_threadpool(
-                    lambda: tailoring.request(
-                        posting.id, resume_id=chosen, now=now_utc()
-                    )
+                    lambda: tailoring.request(posting.id, now=now_utc())
                 )
             else:
                 return PlainTextResponse("Unknown action.", status_code=400)
@@ -2061,6 +2065,7 @@ def create_app(
             {
                 "versions": resumes.all(),
                 "bank": resumes.bank() if bank_form is None else bank_form,
+                "max_bank": MAX_BANK,
                 "saved": request.query_params.get("saved", ""),
                 "error": error,
             },

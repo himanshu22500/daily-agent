@@ -72,7 +72,9 @@ def test_the_image_route(db):
     assert client.get("/resume/nope.png").status_code == 404
 
 
-def test_the_tailoring_page_previews_claudes_pick_then_the_planned_one(db):
+def test_the_tailoring_page_previews_the_resume_sent_as_is(db):
+    # #268: a tailored resume is built from the bank, so the dropdown only
+    # picks a resume to send as is; the job's own is previewed.
     resumes = Resumes(db)
     ai = resumes.upload("ai.pdf", make_pdf("Asha Rao AI RAG"), name="AI resume")
     swe = resumes.upload("swe.pdf", make_pdf("Asha Rao Backend"), name="SWE resume")
@@ -92,23 +94,24 @@ def test_the_tailoring_page_previews_claudes_pick_then_the_planned_one(db):
     url = f"/jobs/{posting.id}/tailor"
 
     page = client.get(url).text
+    assert "Or send a resume as is" in page
     assert f'<img src="/resume/{ai.id}.png" alt="Page 1 of AI resume"' in page
     assert f'href="/resume/{ai.id}.pdf"' in page
     assert "Why: Closest to the JD&#39;s Python services" in page
-    assert '<span class="kw" data-peek-pick>Claude\'s pick</span>' in page
+    assert '<span class="kw" data-peek-pick>This job\'s</span>' in page
     assert f'data-pick="{ai.id}"' in page
     assert f'<option value="{ai.id}" data-label="AI resume" selected>' in page
+    assert f'<option value="{swe.id}" data-label="SWE resume">' in page
 
-    # Asked for a plan from the other resume: that one is previewed, and the
-    # "Claude's pick" note is hidden (the dropdown script shows it again).
-    TailorStore(db).request(posting.id, resume_id=swe.id, now=NOW)
+    # Asking for a plan picks no resume: the preview stays the job's own.
+    TailorStore(db).request(posting.id, now=NOW)
     page = client.get(url).text
-    assert f'<img src="/resume/{swe.id}.png"' in page
-    assert f'<option value="{swe.id}" data-label="SWE resume" selected>' in page
-    assert "data-peek-pick hidden" in page
+    assert f'<option value="{ai.id}" data-label="AI resume" selected>' in page
+    assert "data-peek-pick hidden" not in page
 
 
 def test_no_resumes_no_preview(db):
     posting = JobPostings(db).add(job(1), now=NOW)
     page = TestClient(create_app(db)).get(f"/jobs/{posting.id}/tailor").text
-    assert "data-peek" not in page and "Upload a resume first" in page
+    assert "data-peek" not in page and "Or send a resume as is" not in page
+    assert "Add your work to the experience bank on" in page

@@ -129,8 +129,10 @@
     {% endif %}
     {% if resumes_by_id and p.state in ("scored", "approved") %}
     <div class="job-tailor small">
-      {% if prep and prep.deciding %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is checking which of your resumes fits this job, and whether to tailor it.</span>
+      {% if bank_empty and not (d and d.has_version) %}
+      <span class="dim">Tailoring waits for your work: <a href="/resume#bank">add it to the experience bank</a> first.</span>
+      {% elif prep and prep.deciding %}
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is planning a resume for this job from your experience bank.</span>
       {% elif d and d.state in ("build", "building") %}
       <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if d.has_version else "writing" }} your tailored resume.</span>
       {% elif d and d.state in ("save", "saving") %}
@@ -138,9 +140,9 @@
       {% elif d and d.state == "ready" %}
       <a href="/jobs/{{ p.id }}/tailor#draft"><span class="spark" aria-hidden="true">✦</span> Tailored resume ready to review{% if d.version > 1 %} (version {{ d.version }}){% endif %} →</a>
       {% elif t and t.plan %}
-      <a href="/jobs/{{ p.id }}/tailor"><span class="spark" aria-hidden="true">✦</span> Resume plan: {{ t.plan.edits|length }} edit{{ "" if t.plan.edits|length == 1 else "s" }}{% if t.plan.stretches %} · {{ t.plan.stretches|length }} stretch{{ "" if t.plan.stretches|length == 1 else "es" }}{% endif %}{% if t.plan.gaps %} · {{ t.plan.gaps|length }} gap{{ "" if t.plan.gaps|length == 1 else "s" }}{% endif %}{% if t.plan.keywords_missing %} · {{ t.plan.keywords_missing|length }} missing keyword{{ "" if t.plan.keywords_missing|length == 1 else "s" }}{% endif %} →</a>
+      <a href="/jobs/{{ p.id }}/tailor"><span class="spark" aria-hidden="true">✦</span> Resume plan: {{ t.plan.edits|length }} {{ "line" if t.plan.from_bank else "edit" }}{{ "" if t.plan.edits|length == 1 else "s" }}{% if t.plan.stretches %} · {{ t.plan.stretches|length }} stretch{{ "" if t.plan.stretches|length == 1 else "es" }}{% endif %}{% if t.plan.gaps %} · {{ t.plan.gaps|length }} gap{{ "" if t.plan.gaps|length == 1 else "s" }}{% endif %}{% if t.plan.keywords_missing %} · {{ t.plan.keywords_missing|length }} missing keyword{{ "" if t.plan.keywords_missing|length == 1 else "s" }}{% endif %} →</a>
       {% elif t and t.waiting %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is tailoring your resume to this job.</span>
+      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is writing a resume for this job from your experience bank.</span>
       {% else %}
       <form method="post" action="/jobs/{{ p.id }}/tailor" class="inline-form-left">
         {% if t and t.state == "failed" %}<span class="form-error">Tailoring failed ({{ t.error }}).</span> {% endif %}

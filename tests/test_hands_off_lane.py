@@ -1,7 +1,7 @@
 """The hands-off tailored lane (#258): auto-approve, auto-finalise the
 tailored resume, auto-queue Apply in my Chrome, auto-submit when sure.
-Offline: Claude (scoring, choosing, planning, writing, the Chrome run) and the
-PDF printer are fakes; tmp_path SQLite."""
+Offline: Claude (scoring, planning, writing, the Chrome run) and the PDF
+printer are fakes; tmp_path SQLite."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from starlette.testclient import TestClient
 from test_jobs_inbox import NOW, TODAY, job
 from test_resume import make_pdf
 from test_resume_drafts import _printer, _writer
-from test_resume_tailoring import REPLY
+from test_resume_tailoring import BANK, REPLY
 
 from daily_agent.agents.job_matcher import Match
-from daily_agent.agents.resume_choice import TAILOR, Choice
 from daily_agent.agents.resume_tailor import parse_plan
 from daily_agent.feed import chrome_apply as ca
 from daily_agent.feed.chrome_apply import (
@@ -43,7 +42,7 @@ from daily_agent.feed.job_postings import APPLIED as JOB_APPLIED
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.feed.job_loops import ResumeWork
-from daily_agent.feed.resume import Resumes
+from daily_agent.feed.resume import Resumes, bank_fingerprint
 from daily_agent.feed.resume_drafts import SAVED, DraftStore, DraftSync
 from daily_agent.feed.resume_prep import (
     FINAL,
@@ -136,21 +135,13 @@ def test_job_sync_approves_after_scoring(db):
 def _approved(db):
     resumes = Resumes(db)
     swe = resumes.upload("swe.pdf", make_pdf("Asha Rao Backend Node"), name="SWE")
+    resumes.save_bank(BANK)  # #268: what every tailored resume is built from
     JobProfile(db).save({"roles": "Backend", "full_name": "Asha Rao"})
     store = JobPostings(db)
     posting = store.add(job(1, company="Razorpay", title="SDE-2"), now=NOW)
     store.score(posting.id, 85, ["a"], [], min_score=60, resume_id=swe.id, now=NOW)
     store.approve(posting.id, now=NOW)
     return swe, posting
-
-
-def _chooser(resume_id, *, fail=False):
-    async def choose(request):
-        if fail:
-            raise RuntimeError("claude exited 1")
-        return Choice(resume_id, TAILOR, "Payments work is buried")
-
-    return choose
 
 
 async def _readable(html: str) -> bytes:
@@ -167,8 +158,6 @@ async def _unreadable(html: str) -> bytes:  # no spaces: words run together
 def _lane(db, swe, *, to_pdf=_readable, write=None, plan_fails=False, **over):
     prep = ResumePrep(
         db,
-        over.pop("choose", _chooser(swe.id)),
-        today=lambda: TODAY,
         clock=lambda: NOW,
         auto_finalise=over.pop("auto_finalise", True),
         to_pdf=to_pdf,
@@ -199,7 +188,7 @@ def _passes(loop, n):
 def test_the_tailored_resume_is_finalised_by_itself(db):
     swe, posting = _approved(db)
     prep, loop = _lane(db, swe)
-    _passes(loop, 1)  # chosen, planned, built
+    _passes(loop, 1)  # planned, built
     assert DraftStore(db).get(posting.id).state == "ready"
     _passes(loop, 1)  # reads correctly: finalised like the reader's Finalise
     draft = DraftStore(db).get(posting.id)
@@ -248,7 +237,7 @@ def test_a_failed_build_sends_the_original(db):
     assert "couldn't be built" in PrepStore(db).get(posting.id).error
 
 
-def test_a_failed_plan_or_choice_sends_the_original(db):
+def test_a_failed_plan_sends_the_original(db):
     swe, posting = _approved(db)
     prep, loop = _lane(db, swe, plan_fails=True)
     _passes(loop, 5)
@@ -256,13 +245,20 @@ def test_a_failed_plan_or_choice_sends_the_original(db):
     assert "couldn't tailor it" in PrepStore(db).get(posting.id).error
 
 
-def test_a_failed_choice_sends_the_scored_pick(db):
+def test_the_original_sent_is_their_default_never_a_tailored_resume(db):
+    # #268: the matcher may have picked a resume tailored to another job; the
+    # one that goes as is when tailoring fails is the reader's default.
     swe, posting = _approved(db)
-    prep, loop = _lane(db, swe, choose=_chooser("", fail=True))
-    _passes(loop, 3)
+    other = Resumes(db).upload(
+        "t.pdf", make_pdf("Asha Rao Go"), name="Acme Go", made_for="j9"
+    )
+    JobPostings(db).set_resume(posting.id, other.id, "Matcher's pick", now=NOW)
+    prep, loop = _lane(db, swe, plan_fails=True)
+    _passes(loop, 5)
     assert PrepStore(db).get(posting.id).state == FINAL
     job_now = JobPostings(db).get(posting.id)
     assert (job_now.state, job_now.resume_id) == (READY, swe.id)
+    assert job_now.resume_why == "Your default resume, sent as is"
 
 
 def test_the_reader_still_wins(db):
@@ -304,27 +300,21 @@ def test_change_the_resume_after_auto_finalise_is_left_to_the_reader(db):
     assert JobPostings(db).get(posting.id).state == APPROVED
 
 
-def test_tailored_resumes_dont_have_waiting_jobs_decided_again(db):
+def test_a_draft_from_an_older_bank_is_rebuilt_before_it_is_finalised(db):
+    # #268: after a bank edit, a job built from the old text isn't finalised
+    # as it is; it's planned and built again first.
     swe, posting = _approved(db)
-    seen = []
-
-    async def choose(request):
-        seen.append(request)
-        return Choice(swe.id, TAILOR, "w")
-
-    prep, loop = _lane(db, swe, choose=choose, to_pdf=None)
-    prep.finalise = _no_finalise  # keep the job waiting here
+    prep, loop = _lane(db, swe)
     _passes(loop, 1)
-    Resumes(db).upload("t.pdf", make_pdf("Asha Rao Go"), name="Go", made_for="j9")
-    _passes(loop, 1)
-    assert len(seen) == 1  # a resume tailored to another job: not asked again
-    Resumes(db).upload("n.pdf", make_pdf("Asha Rao Pay"), name="Pay")
-    _passes(loop, 1)
-    assert len(seen) == 2  # one of the reader's own: asked again
-
-
-async def _no_finalise(report=None):
-    return 0
+    assert DraftStore(db).get(posting.id).state == "ready"
+    edited = BANK + "\nShipped the ledger service"
+    Resumes(db).save_bank(edited)
+    assert asyncio.run(prep.finalise(fingerprint=bank_fingerprint(edited))) == 0
+    assert JobPostings(db).get(posting.id).state == APPROVED
+    _passes(loop, 3)
+    draft = DraftStore(db).get(posting.id)
+    assert draft.state == SAVED and draft.version == 2  # rebuilt, then finalised
+    assert PrepStore(db).get(posting.id).state == FINAL
 
 
 # --- 3 + 4. auto-queue Chrome and submit when sure ---------------------------------------- #

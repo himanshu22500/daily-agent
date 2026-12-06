@@ -1,16 +1,25 @@
-"""Write the tailored resume itself (#220).
+"""Write the tailored resume itself, from the experience bank (#220, #268).
 
-After the reader approves edits from a tailoring plan (#216), one ``claude
+After the reader approves lines from a tailoring plan (#216), one ``claude
 -p`` call (no tools, a JSON schema) writes the whole resume as structured
 data: name, headline, contact line, summary and sections of entries with
 bullets. The app renders that as a one-column, ATS-friendly page
 (``web/templates/resume_doc.html``), and the Mac prints it to PDF when the
 reader saves it.
 
-It's given the base resume, the experience bank, the reader's contact
-details, the job, and only the **approved** changes. Everything else stays
-as it is on the base resume. A revision also gets the current version and
-the reader's notes ("keep it to one page"), and edits that version.
+It's a new resume, composed from scratch (#268). It's given the experience
+bank, the reader's contact details, the job, and only the **approved**
+lines:
+- identity facts (name, employers, titles, dates, places, education) come
+  from the bank; the job profile's contact details win where they're set;
+- content lines come only from the approved lines, the headline and the
+  gap lines. Nothing comes from an uploaded resume.
+A revision also gets the current version and the reader's notes ("keep it
+to one page"), and edits that version.
+
+In the reader's LaTeX (#224), one of their ``.tex`` files is the **format
+template** only: its preamble, macros and layout stay theirs, and the
+prompt forbids taking any content from its body.
 
 The job post is untrusted, so the prompt treats it as data.
 """
@@ -21,47 +30,49 @@ import json
 from dataclasses import dataclass, field
 
 from .claude_code import ClaudeCodeError, is_claude_code, run_claude
-from .job_matcher import ResumeText
 
 TIMEOUT_SECONDS = 420.0
-RESUME_CHARS = 12_000
-BANK_CHARS = 12_000
 DESCRIPTION_CHARS = 6000
 NOTES_CHARS = 2000
 
 SYSTEM_PROMPT = """\
-You write the reader's resume for one job application. You get their base
-resume (`base_resume`), their experience bank (`experience_bank`), their
-contact details (`contact`), the job (`job`), and the changes they approved
-(`approved`): bullet edits (add, rewrite, remove, move, each with the
-section, the line before and the line after), maybe a new headline, lines
-for skills they've since gained (`gap_lines`) and notes on order.
+You write the reader's resume for one job application, from scratch. You
+get their experience bank (`experience_bank`: the one record of their
+work, with their employers, job titles, dates, places and education), their
+contact details (`contact`), the job (`job`), and what they approved
+(`approved`): the lines of the new resume (`edits`, in order: each with its
+section, like "Experience: Acme", "Projects: Ledger" or "Skills", and the
+line itself as `after`), maybe a headline, lines for skills they've since
+gained (`gap_lines`) and notes on layout (`order`).
 
 Write the complete resume:
-- Start from the base resume. Keep its sections, roles, employers, dates,
-  education and every bullet that no approved change touches. Don't drop
-  content unless an approved change says so, or the reader's notes ask for
-  it.
-- Apply every approved change, using its "after" line as written (the
-  reader may have edited it; keep their numbers and wording). Put an added
-  bullet in its section, under the right role. Apply the order notes.
-- Use the approved headline if there is one, else the base resume's.
-- Add the gap lines where they fit (Projects or Skills).
-- Add nothing else. No new claims, tools, numbers or roles beyond the base
-  resume and the approved changes. The bank is only there to help you place
-  things correctly.
+- Content: the approved lines are the resume's lines. Use every one, as
+  written (the reader may have edited it; keep their numbers and wording),
+  in its section, under the right role or project, in the order given. Add
+  the gap lines where they fit (Projects or Skills). Use the approved
+  headline if there is one. Apply the layout notes.
+- Add no other content. No bullets, skills, tools, numbers or claims of
+  your own, and no lines copied from the bank that weren't approved. The
+  bank is there for the facts below and to place lines correctly.
+- Identity facts come from the bank: their name, each employer, job title,
+  dates and place, and their education (degree, institution, dates).
+  Never invent or change an employer, title, date, degree or
+  certification. List every role in the bank under Experience, newest
+  first, so the work history has no holes; its bullets are only the
+  approved lines for it. A project appears only with approved lines.
 - No placeholders: if a line still has one ("[N]%", "X req/s"), replace it
   with a realistic figure for that work, consistent with the rest of the
   resume.
 - Contact: their name, then a short list (email, phone, city, LinkedIn,
-  GitHub) from `contact`, else from the base resume.
+  GitHub) from `contact`, else from the bank.
 - Keep it tight: one page for under ~6 years of experience. Bullets start
   with a strong verb, with no first person, and run under ~30 words.
-- Skills: one section of lines, each "Group: a, b, c", with the JD's terms
-  first.
+- Skills: one section of lines, each "Group: a, b, c", from the approved
+  Skills lines.
 
 When `current` and `notes` are given, this is a revision: start from
 `current`, make the changes the notes ask for, and keep everything else.
+Anything new must still come from the bank.
 
 Return the structured resume. Each section has a title and either entries
 (roles, projects, education: title, org, place, dates, bullets) or plain
@@ -124,8 +135,7 @@ SCHEMA = {
 class WriteRequest:
     company: str
     title: str
-    base: ResumeText
-    approved: dict = field(default_factory=dict)  # drafts.Approved.as_dict()
+    approved: dict = field(default_factory=dict)  # resume_drafts.approved_from_*
     description: str = ""
     experience: str = ""
     contact: dict = field(default_factory=dict)
@@ -138,8 +148,7 @@ def render_request(request: WriteRequest) -> str:
     payload = {
         "today": request.today,
         "contact": request.contact,
-        "base_resume": request.base.text[:RESUME_CHARS],
-        "experience_bank": request.experience[:BANK_CHARS],
+        "experience_bank": request.experience,  # the whole bank (#268)
         "job": {
             "company": request.company,
             "title": request.title,
@@ -217,40 +226,54 @@ async def write_resume(model: str, request: WriteRequest) -> dict:
 
 # --- in the reader's own LaTeX format (#224) ------------------------------------------- #
 TEX_SYSTEM_PROMPT = """\
-You edit the reader's LaTeX resume for one job application. You get the
-BODY of their resume (`base_body`: everything between \\begin{document} and
-\\end{document}; the preamble with their macros and style stays theirs and
-is not yours to change), their experience bank (`experience_bank`), the
-job (`job`) and the changes they approved (`approved`): bullet edits (add,
-rewrite, remove, move, each with section, before and after), maybe a new
-headline, lines for skills they've since gained (`gap_lines`) and notes on
-order.
+You write the reader's resume for one job application, from scratch, in
+their own LaTeX format. You get a FORMAT TEMPLATE (`template_body`: the
+body of one of their LaTeX resumes, everything between \\begin{document}
+and \\end{document}; the preamble with their macros and style stays theirs
+and is not yours to change), their experience bank (`experience_bank`: the
+one record of their work, with their employers, job titles, dates, places
+and education), their contact details (`contact`), the job (`job`) and what
+they approved (`approved`): the lines of the new resume (`edits`, in
+order: each with its section, like "Experience: Acme" or "Skills", and the
+line itself as `after`), maybe a headline, lines for skills they've since
+gained (`gap_lines`) and notes on layout (`order`).
+
+The template is for FORMAT ONLY. Take NO content from its body: not one
+bullet, skill, headline, number, project, employer, title, date or school.
+Its text may be out of date or written for another job. Use it only for
+how things look: the same \\cvsubsection / \\section / itemize layout,
+spacing commands, colours and icons, the header layout, and the same
+\\textbf{} emphasis style on tech terms and numbers.
 
 Return the complete new body:
-- Keep their structure, macros and formatting habits exactly: the same
-  \\cvsubsection / \\section / itemize layout, spacing commands, colours and
-  icons, and the same \\textbf{} emphasis style on tech terms and numbers.
-- Apply every approved change. Use the "after" lines as written, typeset
-  in their style (bold the key terms and figures like the other bullets).
-  Put an added bullet under the right role. Apply the order notes. Add the
-  gap lines where they fit (a bullet, or the skills list). If there's a
-  headline and the resume has no headline line, leave it out.
-- Keep every bullet and line no approved change touches, unless the
-  reader's notes ask otherwise. Add nothing else.
+- Content: the approved lines are the resume's lines. Use every one, as
+  written, in its section, under the right role or project, in the order
+  given, typeset in their style (bold the key terms and figures). Add the
+  gap lines where they fit (a bullet, or the skills list). Use the
+  headline if the template has a headline line; otherwise leave it out.
+  Apply the layout notes. Add no other content.
+- Identity facts come from the bank: each employer, job title, dates and
+  place, and their education. Never invent or change an employer, title,
+  date, degree or certification. List every role in the bank, newest
+  first, so the work history has no holes; its bullets are only the
+  approved lines for it. Name and contact details (email, phone, city,
+  LinkedIn, GitHub) come from `contact`, else the bank; leave out what
+  neither has.
 - No placeholders: if a line still has one ("[N]%", "X req/s"), write a
   realistic figure for that work instead.
 - Escape LaTeX specials in text: \\% \\$ \\& \\# \\_ .
-- It must stay ONE page, as the original is. If adding pushes it over,
-  tighten the wording of the least relevant bullets for this job, or drop
-  the least relevant ones.
-- Use only commands already used in the body. Never use \\input, \\include,
-  \\write, \\def, \\newcommand, \\usepackage or anything that reads or
-  writes files. \\includegraphics only with images already in the body.
+- It must be ONE page. If it runs over, tighten the wording of the least
+  relevant lines for this job, or drop the least relevant ones.
+- Use only commands already used in the template. Never use \\input,
+  \\include, \\write, \\def, \\newcommand, \\usepackage or anything that
+  reads or writes files. \\includegraphics only with images already in the
+  template.
 
 When `current_body` and `notes` are given, this is a revision: start from
 `current_body`, make the changes the notes ask for, and keep everything
-else. When `compile_problem` is given, your last body failed (a LaTeX
-error, or it ran past one page); fix exactly that.
+else; anything new must still come from the bank. When `compile_problem` is
+given, your last body failed (a LaTeX error, or it ran past one page); fix
+exactly that.
 
 Return the body only, without \\begin{document} or \\end{document}.
 
@@ -270,10 +293,11 @@ TEX_SCHEMA = {
 class TexRequest:
     company: str
     title: str
-    base_body: str
+    template_body: str  # format only: no content is taken from it (#268)
     approved: dict = field(default_factory=dict)
     description: str = ""
     experience: str = ""
+    contact: dict = field(default_factory=dict)
     current_body: str = ""  # the version being revised or fixed
     notes: str = ""
     compile_problem: str = ""
@@ -283,8 +307,9 @@ class TexRequest:
 def render_tex_request(request: TexRequest) -> str:
     payload = {
         "today": request.today,
-        "base_body": request.base_body,
-        "experience_bank": request.experience[:BANK_CHARS],
+        "template_body": request.template_body,
+        "experience_bank": request.experience,  # the whole bank (#268)
+        "contact": request.contact,
         "job": {
             "company": request.company,
             "title": request.title,

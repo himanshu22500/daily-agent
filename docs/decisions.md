@@ -1,5 +1,76 @@
 # Decisions
 
+## 2026-12-07 — Tailored resumes come from the experience bank alone (#268)
+
+Tailoring used to treat the picked resume, every other resume and the bank
+as the reader's record. That included ~20 resumes tailored for other jobs
+(`made_for`), so a stretch written for one job came back as a "fact" for
+the next. The owner decided the **experience bank** is the one place for
+approved work, and every tailored resume is built from it alone.
+
+- **The plan selects and writes** (`agents/resume_tailor.py`). Given the
+  job, the whole bank (no 12k cut; `MAX_BANK` 30k → 60k) and the profile,
+  Claude picks the bank items that fit, leaves out the rest and writes every
+  line of a new one-page resume in order: the headline, the bullets per role
+  and project, the Skills lines. No resume text is sent. The honesty rules
+  are unchanged: `basis` grounded / stretch with `built_on` (the bank item)
+  and `defend`, `estimated` figures, never an invented employer, title,
+  date, degree or certification, the JD's tech in as a stretch (#250), gaps
+  stay gaps.
+- **Schema.** Claude returns `lines` (section, text, basis, built_on,
+  defend, why, estimated; up to 30), and each is stored as the old `Edit`
+  shape: `kind="add"`, `before=""`, in its section. Stored plans, the
+  approval page and `approved_from_*` keep working; the reader still unticks
+  and edits lines before Build. `Plan.bank` holds a fingerprint of the bank
+  text the plan was made from (stamped by `TailorSync`); a plan without one
+  is from before this change. No table changes: `resume_tailoring.resume_id`
+  / `plan_resume_id` and `resume_drafts.base_resume_id` stay, written as "".
+- **The writer composes from the bank** (`agents/resume_writer.py`).
+  Content lines come only from the approved lines, the headline and the gap
+  lines; identity facts (name, employers, titles, dates, places, education)
+  from the bank, with the job profile's contact details winning. Every role
+  in the bank is listed so the history has no holes; its bullets are only
+  the approved lines. In LaTeX, the reader's `.tex` file picked with
+  `latex.pick` on their **default** resume is the format template only: the
+  prompt forbids taking any content from its body. The one-page rule and
+  the compile-retry loop are unchanged. Approved changes from before
+  (`from_bank` missing: edits against a base resume) fail a first build at
+  once with "make a new plan"; revising an existing version still works.
+- **The prep** (`feed/resume_prep.py`) no longer asks Claude to pick a
+  resume; `agents/resume_choice.py` is gone. A job goes plan → build →
+  (auto_finalise) check → save. The "original" sent as is when tailoring
+  fails is the reader's default resume among their own uploads
+  (`Resumes.original`: their last "Make default", else their newest), never
+  a `made_for` one, even on rows that hold an old pick. Re-planning keys on
+  the bank fingerprint (stored in the existing `resume_set` column), only
+  for jobs the prep still owns (the reader hasn't revised, finalised or
+  discarded the draft), at most `per_run` a pass; until its turn, a job
+  planned from an older bank is neither built nor finalised. A prep build
+  that finds the draft mid-build now waits instead of handing the job to the
+  reader.
+- **Old plans.** Jobs still in the Resume stage that the prep owns were
+  planned from no bank, so the first pass after the bank is filled remakes
+  them the same way (throttled), and rebuilds their drafts. Jobs the reader
+  took over, and finalised or saved resumes, are left alone. On the page an
+  old plan can't be built; it says to make a new plan. With `TailorSync`'s
+  `auto` on (off in production), old plans of matches with no draft are
+  remade a few a pass, as #222's were.
+- **An empty bank: nothing runs.** `TailorSync`, `ResumePrep` and
+  `DraftSync`'s builds make no Claude call; asks and jobs wait (not failed).
+  Saves and folder copies still run. The tailoring page says "Add your work
+  to the experience bank on /resume first", and job cards say tailoring
+  waits for it.
+- **UI.** The tailoring page no longer offers a base resume to tailor; its
+  dropdown only sends a resume as is. Wording says the resume is built from
+  the experience bank. The /resume bank box is "the one place for your
+  approved work", with the 60,000-character limit.
+
+Deploy: the bank was empty when this was written; the owner fills it
+(~25-35k characters) before merging. Were it empty at deploy, tailoring
+would pause rather than fail. Out of scope: the matcher still reads
+every resume and its own cut of the bank; `chrome_apply` answers and the
+resume upload/check are unchanged.
+
 ## 2026-12-05 — The hands-off tailored lane: approve, finalise, queue and submit by itself (#258)
 
 Goal: 30+ applications a day, each company-site one with a resume tailored to

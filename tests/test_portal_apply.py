@@ -367,10 +367,7 @@ def test_resume_prep_and_tailoring_leave_instahyre_jobs_alone(db):
     ih = add(db, 1, score=90, state=APPROVED)
     other = add(db, 2, source="linkedin", score=90, state=APPROVED)
 
-    async def never(_request):
-        raise AssertionError("not called")
-
-    prep = ResumePrep(db, never, today=lambda: date(2026, 12, 4), clock=lambda: NOW)
+    prep = ResumePrep(db, clock=lambda: NOW)
     prep.queue("fingerprint")
     assert prep.store._raw(ih.id) is None
     assert prep.store._raw(other.id) is not None
