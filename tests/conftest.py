@@ -37,17 +37,29 @@ def _no_real_claude(monkeypatch, tmp_path_factory):
     # running the signed-in Claude Code CLI on the developer's machine.
     missing = tmp_path_factory.getbasetemp() / "no-claude-in-tests"
     monkeypatch.setenv("DAILY_AGENT_CLAUDE_BIN", str(missing))
+    # Nor the signed-in Antigravity CLI (#274), and the backup is off unless a
+    # test turns it on (a developer's .env may set it).
+    monkeypatch.setenv(
+        "DAILY_AGENT_AGY_BIN", str(tmp_path_factory.getbasetemp() / "no-agy-in-tests")
+    )
+    monkeypatch.delenv("DAILY_AGENT_ANTIGRAVITY", raising=False)
+    monkeypatch.delenv("DAILY_AGENT_ANTIGRAVITY_MODEL", raising=False)
 
 
 @pytest.fixture(autouse=True)
 def _plan_limit_not_paused():
     # The Claude plan-limit pause (#259) is process-wide: one test's fake 429
-    # must not make the next test's Claude calls fail fast.
-    from daily_agent.agents.claude_code import PLAN_GATE
+    # must not make the next test's Claude calls fail fast. The same goes for
+    # the lost-access and Antigravity quota pauses (#274).
+    from daily_agent.agents.antigravity import AGY_GATE
+    from daily_agent.agents.claude_code import ACCESS_GATE, PLAN_GATE
 
-    PLAN_GATE.reset()
+    gates = (PLAN_GATE, ACCESS_GATE, AGY_GATE)
+    for gate in gates:
+        gate.reset()
     yield
-    PLAN_GATE.reset()
+    for gate in gates:
+        gate.reset()
 
 
 @pytest.fixture(autouse=True)

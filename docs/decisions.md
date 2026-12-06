@@ -2021,6 +2021,45 @@ prompt always declined too, so a banked answer was never used. Now:
 A banked answer that itself declines ("Prefer not to say") counts as no
 answer, so behaviour is unchanged for anyone who hasn't banked one.
 
+## 2026-12-07 — Antigravity (`agy`) is the backup for Claude Code (#274)
+
+The maintainer asked whether daily-agent could use Antigravity because it's
+cheaper and has generous limits. After the feasibility check they chose to
+move nothing: Antigravity is only a backup in case Claude Code access is
+lost. Every task stays on Claude Opus 5.5 while Claude works.
+
+- **One choke point.** Every writer calls `claude_code.run_claude`, which
+  now routes by `DAILY_AGENT_ANTIGRAVITY`: `off` (default), `auto` (Antigravity
+  while Claude Code is signed out, has lost access or isn't installed) or
+  `always`. No writer changed.
+- **Lost access is not the plan limit.** "Not logged in · Please run
+  /login" (checked live), an invalid key or token, or HTTP 401/403 raises
+  `AccessLostError`. That is a `PlanLimitError`, so queued work waits
+  instead of being marked failed, and `ACCESS_GATE` pauses Claude for 30
+  minutes. In `auto` the backup answers meanwhile. The 5-hour and weekly
+  limits still only pause: the backup isn't a way to get past them.
+- **Tools on.** Headless `agy` has no `--tools ""`. In testing, a default
+  run executed a shell command, and `--sandbox` didn't stop it; only
+  `--mode=plan` did. The maintainer chose to let it run anything
+  (`--dangerously-skip-permissions`), knowing emails, job posts and
+  transcripts reach the prompts.
+- **Mapping (agy 1.2.4):**
+  - The task's system prompt heads the prompt, because agy's own can't be
+    replaced (about 10.7k tokens of overhead per call).
+  - The prompt is a single `--print=` argument with stdin closed. Prompts
+    over 200 kB go in `task.md` in the run's folder.
+  - Images are written as files in that folder, since headless agy accepts
+    only text blocks.
+  - `--json-schema` returns `structured_output`.
+  - A quota error pauses `AGY_GATE` until the reset `agy usage` reports.
+  - A model agy doesn't know is retried on its default model.
+- **Not covered yet:** Chrome apply (it needs the Chrome DevTools MCP server
+  on agy) and a scheduled backup check with an alert. `daily-agent backup
+  check` runs the check by hand.
+- **Terms:** Google hasn't clearly said whether scripting `agy -p` on a
+  consumer plan is allowed; forum replies disagree. That's acceptable for
+  backup-only use.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

@@ -26,6 +26,18 @@ The Claude plan's usage limit (issue #259): a reply saying the limit was hit
 raises ``PlanLimitError`` with the reset time, and pauses ``PLAN_GATE`` until
 then. While it's paused every call fails fast with ``PlanLimitError`` without
 starting ``claude``, so the background loops wait instead of burning attempts.
+
+Lost access (issue #274): "Not logged in · Please run /login", an expired or
+revoked token, or an account without Claude Code raises ``AccessLostError`` (a
+``PlanLimitError``) and pauses ``ACCESS_GATE`` for ``ACCESS_WAIT``, so queued
+work waits the same way instead of being marked failed.
+
+The Antigravity backup (issue #274, ``agents/antigravity.py``):
+``DAILY_AGENT_ANTIGRAVITY`` (``backup_mode``) is ``off`` (the default: Claude
+only), ``auto`` (Claude first, and ``agy -p`` while Claude Code has lost access
+or isn't installed; not for the plan limit, which only pauses), or ``always``
+(every call goes to ``agy``). ``run_claude`` routes the call, so the writers
+work unchanged on either.
 """
 
 from __future__ import annotations
@@ -82,6 +94,12 @@ class PlanLimitError(ClaudeCodeError):
         self.resets_at = resets_at
 
 
+class AccessLostError(PlanLimitError):
+    """Claude Code can't be used (signed out, a revoked token, no access on the
+    account): like the plan limit, the work waits for ``resets_at`` instead of
+    counting a failed attempt (#274)."""
+
+
 # --- the plan's usage limit (#259) ------------------------------------------------ #
 # How long to pause when the reply doesn't say when the limit resets, and the
 # longest pause believed (a weekly limit resets within 7 days).
@@ -113,6 +131,29 @@ def is_plan_limit(text: str, status: Any = None) -> bool:
     if str(status or "").strip() == "429":
         return True
     return bool(_LIMIT_HIT.search(text) or (_RESETS.search(text) and "limit" in text))
+
+
+# --- lost access (#274) ----------------------------------------------------------- #
+# How long Claude work pauses when Claude Code has lost access, before it's
+# tried again (the backup, in `auto`, answers meanwhile).
+ACCESS_WAIT = timedelta(minutes=30)
+# "Not logged in · Please run /login" (what a signed-out `claude -p` says),
+# "Invalid API key · Please run /login", "OAuth token has expired", ...
+_ACCESS_LOST = re.compile(
+    r"not logged in|please run /login|invalid api key"
+    r"|oauth token (?:has )?(?:expired|been revoked|revoked)"
+    r"|does not have access to claude|credit balance is too low"
+    r"|organization has been disabled|authentication_error",
+    re.IGNORECASE,
+)
+
+
+def is_access_lost(text: str, status: Any = None) -> bool:
+    """Whether a failed call says Claude Code can't be used at all: signed out,
+    a bad or expired credential, no access (HTTP 401 / 403)."""
+    if str(status or "").strip() in ("401", "403"):
+        return True
+    return bool(_ACCESS_LOST.search(text))
 
 
 # Old zone names Claude Code may print (it reads the zone from the OS), and the
@@ -201,7 +242,14 @@ class PlanGate:
     """Process-wide pause for Claude calls while the plan's limit holds.
 
     ``limit_hit`` pauses it (one log line); ``check`` raises ``PlanLimitError``
-    while paused, and logs one line when the pause is over."""
+    while paused, and logs one line when the pause is over. Subclasses pause
+    other work the same way (``AccessGate``; Antigravity's quota)."""
+
+    HIT = "Claude plan limit hit (%s): pausing Claude work until %s."
+    OVER = "Claude plan limit has reset: resuming Claude work."
+    PAUSED = "Claude plan limit: paused until {}"
+    ERROR: type[PlanLimitError] = PlanLimitError
+    WAIT = PLAN_LIMIT_WAIT  # when the reply doesn't say
 
     def __init__(self, clock=_now) -> None:
         self.clock = clock
@@ -215,40 +263,53 @@ class PlanGate:
         if (now or self.clock()) < until:
             return until
         self._until = None
-        _LOG.warning("Claude plan limit has reset: resuming Claude work.")
+        _LOG.warning(self.OVER)
         return None
 
     def limit_hit(
-        self, detail: str, *, text: str = "", now: datetime | None = None
+        self,
+        detail: str,
+        *,
+        text: str = "",
+        now: datetime | None = None,
+        until: datetime | None = None,
     ) -> PlanLimitError:
-        """Pause until the reset that ``detail`` (or the whole reply,
-        ``text``) names, else for ``PLAN_LIMIT_WAIT``; the error to raise."""
+        """Pause until ``until``, else the reset that ``detail`` (or the whole
+        reply, ``text``) names, else for ``WAIT``; the error to raise."""
         moment = now or self.clock()
-        until = plan_reset(f"{detail}\n{text}", now=moment) or moment + PLAN_LIMIT_WAIT
+        until = (
+            until or plan_reset(f"{detail}\n{text}", now=moment) or moment + self.WAIT
+        )
         current = self.paused_until(moment)
         if current is None:
-            _LOG.warning(
-                "Claude plan limit hit (%s): pausing Claude work until %s.",
-                detail[:120],
-                _shown(until),
-            )
+            _LOG.warning(self.HIT, detail[:120], _shown(until))
         if current is None or until > current:
             self._until = until
-        return PlanLimitError(detail, resets_at=self._until or until)
+        return self.ERROR(detail, resets_at=self._until or until)
 
     def check(self, now: datetime | None = None) -> None:
         """Raise ``PlanLimitError`` while paused."""
         until = self.paused_until(now)
         if until is not None:
-            raise PlanLimitError(
-                f"Claude plan limit: paused until {_shown(until)}", resets_at=until
-            )
+            raise self.ERROR(self.PAUSED.format(_shown(until)), resets_at=until)
 
     def reset(self) -> None:
         self._until = None
 
 
+class AccessGate(PlanGate):
+    """Process-wide pause for Claude calls while Claude Code has lost access
+    (#274): tried again after ``ACCESS_WAIT``."""
+
+    HIT = "Claude Code unavailable (%s): pausing Claude work until %s."
+    OVER = "Claude Code pause is over: trying Claude again."
+    PAUSED = "Claude Code unavailable: paused until {}"
+    ERROR = AccessLostError
+    WAIT = ACCESS_WAIT
+
+
 PLAN_GATE = PlanGate()
+ACCESS_GATE = AccessGate()
 
 
 @dataclass(frozen=True)
@@ -270,9 +331,28 @@ class Spend:
 
     calls: int = 0
     cost_usd: float = 0.0
+    antigravity_calls: int = 0  # the backup (#274) reports no cost
 
 
 SPEND = Spend()
+
+# --- the Antigravity backup (#274) ------------------------------------------------ #
+BACKUP_MODES = ("off", "auto", "always")
+_BACKUP_ALIASES = {"": "off", "false": "off", "no": "off", "0": "off",
+                   "on": "auto", "true": "auto", "yes": "auto", "1": "auto"}  # fmt: skip
+
+
+def backup_mode() -> str:
+    """``DAILY_AGENT_ANTIGRAVITY``: ``off`` (Claude only, the default),
+    ``auto`` (Antigravity while Claude Code has lost access or isn't
+    installed) or ``always`` (Antigravity for every call). Read on each call,
+    like ``DAILY_AGENT_CLAUDE_BIN``; anything else is ``off``, with a warning."""
+    raw = os.environ.get("DAILY_AGENT_ANTIGRAVITY", "").strip().lower()
+    mode = _BACKUP_ALIASES.get(raw, raw)
+    if mode in BACKUP_MODES:
+        return mode
+    _LOG.warning("DAILY_AGENT_ANTIGRAVITY=%r isn't off, auto or always: off.", raw)
+    return "off"
 
 
 def is_claude_code(model: str) -> bool:
@@ -298,10 +378,25 @@ def claude_binary() -> str:
     return str(fallback)
 
 
-def claude_available() -> bool:
-    """Whether the ``claude`` CLI is installed here (the feed server has none)."""
-    path = claude_binary()
+def _installed(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def claude_installed() -> bool:
+    """Whether the ``claude`` CLI itself is installed here."""
+    return _installed(claude_binary())
+
+
+def claude_available() -> bool:
+    """Whether model work can run here: the ``claude`` CLI is installed, or
+    ``agy`` is and the backup would use it (``backup_mode``). The feed server
+    has neither."""
+    from .antigravity import agy_available  # it imports this module
+
+    mode = backup_mode()
+    if mode == "always":
+        return agy_available()
+    return claude_installed() or (mode == "auto" and agy_available())
 
 
 def inline_refs(schema: dict) -> dict:
@@ -413,6 +508,8 @@ def parse_output(stdout: bytes, *, want_structured: bool) -> ClaudeResult:
         error = f"claude error{f' {status}' if status else ''}: {detail}"
         if is_plan_limit(message, status):  # pauses every Claude call (#259)
             raise PLAN_GATE.limit_hit(error, text=message)
+        if is_access_lost(message, status):  # so does lost access (#274)
+            raise ACCESS_GATE.limit_hit(error)
         raise ClaudeCodeError(error)
     structured = data.get("structured_output")
     if want_structured and structured is None:
@@ -450,13 +547,87 @@ async def run_claude(
     tools: Sequence[str] = (),
     effort: str | None = None,
 ) -> ClaudeResult:
+    """One model call: locked-down ``claude -p`` (``call_claude``), or the
+    Antigravity backup when ``backup_mode`` says so (#274).
+
+    In ``auto``, a call that finds Claude Code signed out or without access
+    is answered by ``agy`` instead, and so is every call while ``ACCESS_GATE``
+    holds or ``claude`` isn't installed. The plan limit isn't lost access:
+    ``PlanLimitError`` is raised as always, and the work waits for the reset.
+    """
+    for image in images:
+        if image.media_type not in IMAGE_TYPES:
+            raise ValueError(f"unsupported image type {image.media_type!r}")
+    mode = backup_mode()
+    backup = {
+        "system_prompt": system_prompt,
+        "json_schema": json_schema,
+        "images": images,
+        "timeout": timeout,
+        "tools": tools,
+    }
+    if _use_backup(mode):
+        return await _run_backup(prompt, **backup)
+    try:
+        return await call_claude(
+            prompt,
+            model=model,
+            system_prompt=system_prompt,
+            json_schema=json_schema,
+            images=images,
+            timeout=timeout,
+            binary=binary,
+            tools=tools,
+            effort=effort,
+        )
+    except AccessLostError as exc:
+        if not _use_backup(mode):
+            raise
+        _LOG.warning("The Antigravity backup answers until %s.", _shown(exc.resets_at))
+        return await _run_backup(prompt, **backup)
+
+
+def _use_backup(mode: str) -> bool:
+    """Whether this call goes to Antigravity: always, or in ``auto`` while
+    Claude Code can't be used (and ``agy`` is here to take over)."""
+    if mode == "always":
+        return True
+    if mode != "auto":
+        return False
+    from .antigravity import agy_available  # it imports this module
+
+    if not agy_available():
+        return False
+    return ACCESS_GATE.paused_until() is not None or not claude_installed()
+
+
+async def _run_backup(prompt: str, **kwargs: Any) -> ClaudeResult:
+    from .antigravity import run_agy  # it imports this module
+
+    return await run_agy(prompt, **kwargs)
+
+
+async def call_claude(
+    prompt: str,
+    *,
+    model: str,
+    system_prompt: str,
+    json_schema: dict | None = None,
+    images: Sequence[ImageInput] = (),
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    binary: str | None = None,
+    tools: Sequence[str] = (),
+    effort: str | None = None,
+) -> ClaudeResult:
     """One locked-down ``claude -p`` call; the prompt goes in on stdin (a
     file, ``stdin_file``).
 
     ``images`` are shown to the model before the prompt. While the plan's
-    limit holds (``PLAN_GATE``), raises ``PlanLimitError`` without calling.
+    limit holds (``PLAN_GATE``) or Claude Code has lost access
+    (``ACCESS_GATE``), raises ``PlanLimitError`` without calling.
     """
     PLAN_GATE.check()
+    ACCESS_GATE.check()
     for image in images:
         if image.media_type not in IMAGE_TYPES:
             raise ValueError(f"unsupported image type {image.media_type!r}")
@@ -499,6 +670,8 @@ async def run_claude(
         tail = "\n".join(detail[-5:])
         if is_plan_limit(tail):
             raise PLAN_GATE.limit_hit(error, text=tail)
+        if is_access_lost(tail):
+            raise ACCESS_GATE.limit_hit(error)
         raise ClaudeCodeError(error)
     result = parse_output(stdout, want_structured=json_schema is not None)
     SPEND.calls += 1

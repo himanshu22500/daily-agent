@@ -46,6 +46,40 @@ and run from an empty directory. `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`
 are not passed on, so a key in `.env` can't override Claude Code's own sign-in.
 Usage counts against the signed-in Claude plan. Set `DAILY_AGENT_CLAUDE_BIN` if `claude` isn't on `PATH`.
 
+#### Backup: Antigravity (`agy`)
+
+If Claude Code stops working (signed out, an expired token, no access on the
+account, or uninstalled), the Antigravity CLI already signed in on the Mac can
+take over every Claude Code call (#274). `DAILY_AGENT_ANTIGRAVITY` picks when:
+
+| Value | What happens |
+|---|---|
+| `off` (default) | Claude only. |
+| `auto` | Claude first. When Claude Code says it's signed out or has lost access, or isn't installed, `agy -p` answers instead, and Claude is tried again every 30 minutes. The plan's 5-hour or weekly limit isn't lost access: that work still waits for the reset. |
+| `always` | Every call goes to `agy`. |
+
+`DAILY_AGENT_ANTIGRAVITY_MODEL` picks the model (default
+`gemini-4-hydrogen-high`; `agy models` lists them). If `agy` no longer knows
+it, the call is retried on agy's default model. Set `DAILY_AGENT_AGY_BIN` if
+`agy` isn't on `PATH`.
+
+Unlike Claude calls, `agy` calls run with tools on
+(`--dangerously-skip-permissions`). This was the maintainer's choice, made
+knowing that prompts carry untrusted text (emails, job posts, transcripts).
+Each call runs in an empty temporary folder. Images are written there as
+files for `agy` to open, since headless `agy` takes no image blocks. When the
+quota runs out, Antigravity work waits for the reset `agy usage` reports.
+Chrome apply still needs Claude.
+
+Whatever the setting, Claude work that finds Claude Code signed out now waits
+30 minutes instead of using up its tries.
+
+Check both from the Mac (it exits 1 if the backup can't answer):
+
+```bash
+uv run daily-agent backup check
+```
+
 Gemini still works for extraction and covers with a pydantic-ai model string
 (`google:gemini-3.8-flash` with `GEMINI_API_KEY`, or `google-cloud:...` on
 Vertex AI with `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global` and
