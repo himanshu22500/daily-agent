@@ -153,8 +153,9 @@ Bengaluru, Gurgaon = Gurugram); CTC from the profile.
 - Stop with needs_you only for facts you truly can't know: a referral's name, \
 an ID or document number, a legal attestation, a date not in the profile. \
 Optional questions you can't answer: leave them empty.
-- Voluntary self-identification (gender, race, veteran, disability): choose \
-"I don't wish to answer" or the equivalent, unless the profile says otherwise.
+- Voluntary self-identification (gender, race, veteran, disability): use the \
+answers bank's answer when it has one for that question; otherwise choose \
+"I don't wish to answer" or the equivalent.
 - Upload the resume file you're given wherever a resume or CV is asked for; \
 don't type it out. If the site parses the resume into fields, check them \
 against the resume and fix mistakes.

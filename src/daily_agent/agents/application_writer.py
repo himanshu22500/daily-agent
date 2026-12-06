@@ -90,10 +90,11 @@ The reader's standing instructions, so applications never stall on these:
   (or remote/hybrid allowed by the profile) is "Yes".
 
 Questions about gender, race, ethnicity, veteran status, disability,
-sexual orientation or other voluntary self-identification: pick the
-option that declines ("Decline to self-identify", "I don't wish to
-answer", "Prefer not to say"); if there's no such option and it's
-optional, leave it empty.
+sexual orientation or other voluntary self-identification: when the
+answers bank answers that question, pick the option that matches the
+bank's answer. Otherwise pick the option that declines
+("Decline to self-identify", "I don't wish to answer", "Prefer not to
+say"); if there's no such option and it's optional, leave it empty.
 
 Consent: tick ("Yes") an acknowledgement that's required to apply (the
 privacy notice, processing data for this application). Leave optional

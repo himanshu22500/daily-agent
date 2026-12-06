@@ -1931,6 +1931,25 @@ the pace (`PAUSE`) or the per-check caps should come down. The worst case is
 the home IP being refused the logged-out pages for a while, not anything on
 the account.
 
+## 2026-12-07 — Self-identification answers follow the answers bank
+
+The reader filled their answers bank and chose to self-identify on
+voluntary EEO questions (gender, race, veteran, disability) instead of
+declining. Until now the ATS lane declined those questions in code
+(`job_apply.standard_answer`) before Claude saw them, and the form writer's
+prompt always declined too, so a banked answer was never used. Now:
+
+- `standard_answer` still declines a self-identification question without
+  Claude, unless the reader's bank answers that topic (gender, race /
+  ethnicity, veteran, disability, sexual orientation; matched per topic,
+  so a banked gender isn't used for disability). Then Claude gets it.
+- The writer prompt (ATS and Naukri on-site) and the Chrome apply prompt
+  pick the option that matches the bank's answer, and decline only when
+  the bank says nothing about it.
+
+A banked answer that itself declines ("Prefer not to say") counts as no
+answer, so behaviour is unchanged for anyone who hasn't banked one.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

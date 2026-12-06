@@ -179,6 +179,30 @@ _DECLINE = re.compile(
     r"decline|prefer not|don.?t wish|do not wish|not wish to|choose not|"
     r"rather not|not to (say|answer|disclose|self)|wish to answer"
 )
+# The self-identification topics, so an answer the reader banked for one
+# (their gender, say) isn't taken as an answer to another (disability).
+_SELF_ID_TOPICS = (
+    ("gender", re.compile(r"gender|transgender|pronoun")),
+    ("race", re.compile(r"\brac(e|ial)\b|ethnic|hispanic|latin[oa]")),
+    ("veteran", re.compile(r"veteran")),
+    ("disability", re.compile(r"disabilit")),
+    ("orientation", re.compile(r"sexual orientation|lgbt")),
+)
+
+
+def _self_id_topics(text: str) -> set[str]:
+    low = text.lower()
+    return {name for name, pattern in _SELF_ID_TOPICS if pattern.search(low)}
+
+
+def _banked_self_id(profile: Profile) -> set[str]:
+    """The self-identification topics the reader answered in their answers
+    bank (an answer that itself declines doesn't count)."""
+    topics: set[str] = set()
+    for a in profile.answers:
+        if a.answer.strip() and not _DECLINE.search(a.answer.lower()):
+            topics |= _self_id_topics(a.question)
+    return topics
 
 
 def _contact_value(profile: Profile, name: str) -> str:
@@ -190,7 +214,8 @@ def standard_answer(
 ) -> PacketField | None:
     """An answer without Claude, or ``None`` to ask Claude: contact details
     from the profile, the resume upload, and voluntary self-identification
-    declined."""
+    declined, unless the reader answered that topic in their answers bank
+    (then Claude answers it from the bank)."""
     label = _label(field.label)
     if field.kind == FILE:
         if _RESUME.search(label):
@@ -208,6 +233,8 @@ def standard_answer(
             note="Attach it on the form yourself" if field.required else "",
         )
     if _SELF_ID.search(label) and field.kind in (SELECT, MULTISELECT):
+        if _self_id_topics(label) & _banked_self_id(profile):
+            return None  # the reader's own answer is in the bank: Claude's
         decline = next((o for o in field.options if _DECLINE.search(o.lower())), None)
         if decline is not None:
             return PacketField.of(field, value=decline, source=FROM_DECLINE)
