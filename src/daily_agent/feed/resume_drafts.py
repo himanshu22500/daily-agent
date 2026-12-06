@@ -662,7 +662,10 @@ OLD_PLAN = (
 Writer = Callable[[WriteRequest], Awaitable[dict]]
 Printer = Callable[[str], Awaitable[bytes]]
 TexWriter = Callable[[TexRequest], Awaitable[str]]
-MAX_FIXES = 2  # extra Claude calls for a LaTeX error or a second page
+# Extra Claude calls for a LaTeX error, a second page or a parser problem. At
+# BUILD_EFFORT a call takes ~30 s; on the real bank a build needed 3 tries to
+# reach one page (2026-12-07), so there's room for more.
+MAX_FIXES = 4
 
 
 class DraftSync:
@@ -878,6 +881,8 @@ class DraftSync:
                 )
                 current = body
                 continue
+            if pages > 1:  # never save a two-page resume; the step is retried
+                raise RuntimeError(f"it still came out {pages} pages after the fixes")
             # #226: it must read correctly in resume parsers, not just look right.
             unreadable = resume_check.blocking(
                 await asyncio.to_thread(

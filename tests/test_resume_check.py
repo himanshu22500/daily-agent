@@ -269,9 +269,11 @@ def test_the_cli_checks_files_and_stored_resumes(db, tmp_path, monkeypatch):
 def test_a_build_parsers_cant_read_goes_back_to_claude_then_fails(db, folder):  # noqa: F811
     base, posting = _setup(db)
     DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
-    kit, seen = FakeKit(folder, [JUNK, JUNK, JUNK]), []
+    from daily_agent.feed.resume_drafts import MAX_FIXES
+
+    kit, seen = FakeKit(folder, [JUNK] * (1 + MAX_FIXES)), []
     asyncio.run(_sync(db, kit, seen).run_once())
-    assert len(seen) == 3
+    assert len(seen) == 1 + MAX_FIXES
     assert "doesn't read correctly in resume parsers" in seen[1].compile_problem
     assert "junk" in seen[1].compile_problem
     draft = DraftStore(db).get(posting.id)
