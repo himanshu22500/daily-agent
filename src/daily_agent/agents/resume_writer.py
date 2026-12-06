@@ -234,7 +234,8 @@ async def write_resume(model: str, request: WriteRequest) -> dict:
 TEX_SYSTEM_PROMPT = """\
 You write the reader's resume for one job application, from scratch, in
 their own LaTeX format. You get a FORMAT TEMPLATE (`template_body`: the
-body of one of their LaTeX resumes, everything between \\begin{document}
+body of one of their LaTeX resumes with every bullet's text replaced by a
+sample, everything between \\begin{document}
 and \\end{document}; the preamble with their macros and style stays theirs
 and is not yours to change), their experience bank (`experience_bank`: the
 one record of their work, with their employers, job titles, dates, places
