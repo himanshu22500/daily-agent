@@ -10,8 +10,11 @@ from pathlib import Path
 from daily_agent.feed.chrome_apply import DriveRequest
 from daily_agent.sources import chrome_driver as cd
 from daily_agent.sources.site_accounts import (
+    SERVICE,
+    WORKDAY,
     Keychain,
     SiteAccount,
+    is_workday,
     make_password,
     site_of,
 )
@@ -65,6 +68,54 @@ def test_keychain_makes_once_then_reuses():
     other = chain.account("beta.wd3.myworkdayjobs.com", "me@example.com")
     assert other.password != first.password
     assert any("-U" in c for c in fake.calls)
+
+
+def test_is_workday():
+    assert is_workday("acme.wd1.myworkdayjobs.com")
+    assert is_workday("wd3.myworkdaysite.com")
+    assert is_workday("WD5.MYWORKDAY.COM")
+    assert not is_workday("jobs.lever.co")
+    assert not is_workday("notmyworkdayjobs.com")
+    assert not is_workday("")
+
+
+def test_every_workday_site_gets_the_one_workday_password():
+    fake = FakeSecurity()
+    fake.items[(SERVICE, WORKDAY)] = "Shared!pw1"
+    chain = Keychain(run=fake)
+    first = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
+    assert first.password == "Shared!pw1" and first.new
+    # The site's entry is recorded, so the next run knows the account exists.
+    assert fake.items[(SERVICE, "acme.wd1.myworkdayjobs.com")] == "Shared!pw1"
+    again = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
+    assert again.password == "Shared!pw1" and not again.new
+    other = chain.account("beta.wd3.myworkdayjobs.com", "me@example.com")
+    assert other.password == "Shared!pw1" and other.new
+
+
+def test_an_older_workday_password_is_kept_but_the_shared_one_is_given():
+    fake = FakeSecurity()
+    fake.items[(SERVICE, "acme.wd1.myworkdayjobs.com")] = "OldRandom#9"
+    fake.items[(SERVICE, WORKDAY)] = "Shared!pw1"
+    got = Keychain(run=fake).account("acme.wd1.myworkdayjobs.com", "me@example.com")
+    # Known account: Claude signs in, and resets it to the shared one if needed.
+    assert got.password == "Shared!pw1" and not got.new
+    assert fake.items[(SERVICE, "acme.wd1.myworkdayjobs.com")] == "OldRandom#9"
+
+
+def test_other_sites_keep_their_own_passwords():
+    fake = FakeSecurity()
+    fake.items[(SERVICE, WORKDAY)] = "Shared!pw1"
+    got = Keychain(run=fake).account("jobs.lever.co", "me@example.com")
+    assert got.new and got.password != "Shared!pw1"
+
+
+def test_without_a_workday_password_workday_sites_get_their_own():
+    fake = FakeSecurity()
+    chain = Keychain(run=fake)
+    a = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
+    b = chain.account("beta.wd3.myworkdayjobs.com", "me@example.com")
+    assert a.password != b.password
 
 
 def request(**over) -> DriveRequest:
