@@ -12,6 +12,17 @@ email and a password made here, and signs in with it the next time.
   is already signed in to (LinkedIn, Google, the job boards).
 - The reader can see or copy it in Keychain Access, and Chrome offers to save
   it to Google Password Manager when Claude submits it.
+
+**Workday: one login for every site** (#281). When the Keychain has the
+reader's Workday password (same service, account ``workday``), every Workday
+host gets that one instead of its own. Set or change it with::
+
+    security add-generic-password -U -s daily-agent-apply -a workday -w '<password>'
+
+A Workday site with no account yet has its entry recorded with the shared
+password, so the next run knows an account exists. A site that already has an
+older password of its own keeps that entry: the shared password is given, and
+when sign-in fails Claude resets the account to it ("Forgot password").
 """
 
 from __future__ import annotations
@@ -37,6 +48,10 @@ NOT_APPLY_SITES = (
     "wellfound.com",
 )
 _SYMBOLS = "!@#$%^*-_=+"
+# The Keychain account holding the one password for every Workday site (#281).
+# Not a host (no dot), so it never clashes with a site's own entry.
+WORKDAY = "workday"
+WORKDAY_HOSTS = ("myworkdayjobs.com", "myworkdaysite.com", "myworkday.com")
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess]
 
@@ -60,6 +75,12 @@ def site_of(*urls: str) -> str:
             continue
         return host
     return ""
+
+
+def is_workday(site: str) -> bool:
+    """Whether ``site`` (a host) is a Workday application site."""
+    host = str(site or "").lower()
+    return any(host == h or host.endswith("." + h) for h in WORKDAY_HOSTS)
 
 
 def make_password(length: int = 20) -> str:
@@ -113,8 +134,15 @@ class Keychain:
             )
 
     def account(self, site: str, email: str) -> SiteAccount:
-        """The site's account, making (and keeping) a password the first time."""
+        """The site's account, making (and keeping) a password the first time.
+        A Workday site gets the reader's one Workday password when it's set
+        (#281)."""
         found = self.get(site)
+        shared = self.get(WORKDAY) if is_workday(site) else None
+        if shared:
+            if found is None:  # remember an account is made with it
+                self.put(site, shared)
+            return SiteAccount(site, email, shared, new=found is None)
         if found:
             return SiteAccount(site, email, found, new=False)
         password = make_password()

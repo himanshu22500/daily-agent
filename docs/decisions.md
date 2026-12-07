@@ -1,5 +1,18 @@
 # Decisions
 
+## 2026-12-07 — One login for every Workday site (#281)
+
+The reader asked for Workday applications to always use their profile email
+and one password they chose, and to create the account with them where none
+exists. That password is kept only in the Mac's login Keychain (service
+`daily-agent-apply`, account `workday`), never in the repo, the DB or on the
+server. When it's set, every Workday host (`*.myworkdayjobs.com`,
+`*.myworkdaysite.com`, `*.myworkday.com`) gets it in place of the per-site
+password from #246. A site that already had an older random password keeps
+that Keychain entry, in case the reset never happens; Claude is given the
+shared one and resets the account to it ("Forgot password"). Other ATSs still
+get a password per site.
+
 ## 2026-12-07 — Projects as a one-line list; no summary on top (#278)
 
 The owner reviewed a real build after #276. Projects in the job layout
