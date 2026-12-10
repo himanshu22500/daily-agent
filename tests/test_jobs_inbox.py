@@ -31,11 +31,11 @@ from daily_agent.agents.job_matcher import (
 from daily_agent.db_copy import STORE_MODULES, store_tables
 from daily_agent.feed.job_postings import (
     APPLIED,
-    APPROVED,
     ATS,
     CLAIM_TTL,
     MAX_SCORE_ATTEMPTS,
     NEW,
+    READY,
     SCORED,
     SKIPPED,
     JobPostings,
@@ -164,20 +164,20 @@ def test_scores_move_jobs_and_low_ones_are_skipped(db):
     assert skipped.state == SKIPPED
     assert skipped.skip_reason == "Scored 41, below your minimum of 60"
     # The reader approved it while Claude was scoring: the state stays.
-    store.approve(mine.id)
-    assert store.score(mine.id, 10, ["x"], [], min_score=60).state == APPROVED
+    store.approve(mine.id)  # straight to Ready to apply (#283)
+    assert store.score(mine.id, 10, ["x"], [], min_score=60).state == READY
     with pytest.raises(KeyError):
         store.score("nope", 50, ["x"], [], min_score=60)
 
     matches = store.by_state(SCORED, NEW, best_first=True)
     assert [p.id for p in matches] == [good.id]
-    assert store.counts() == {SCORED: 1, SKIPPED: 1, APPROVED: 1}
+    assert store.counts() == {SCORED: 1, SKIPPED: 1, READY: 1}
 
     back = store.unskip(low.id)
     assert back.state == SCORED and back.skip_reason == ""
     assert store.skip(good.id, "Too far").skip_reason == "Too far"
     assert store.skip(back.id).skip_reason == "Skipped by you"
-    assert store.approve(good.id).state == APPROVED  # approving a skipped job
+    assert store.approve(good.id).state == READY  # approving a skipped job
 
     unscored = store.add(job(4, title="Unscored"))
     store.skip(unscored.id)
@@ -497,8 +497,8 @@ def test_job_sync_finds_scores_and_keeps_going_past_a_failing_source(db):
     assert "Skip me" not in [r.title for r in seen]  # never sent to Claude
     request = next(r for r in seen if r.title == "Great")
     assert request.profile["roles"] == ["Backend"]
-    assert [r.name for r in request.resumes] == ["cv"]
-    assert "Node.js" in request.resumes[0].text
+    # #283: one resume, unnamed: the default's text.
+    assert request.resumes == () and "Node.js" in request.resume
     assert (request.source, request.today) == ("Greenhouse", "2026-12-01")
 
     states = {s.name: s for s in store.source_states()}
@@ -519,36 +519,77 @@ def test_job_sync_finds_scores_and_keeps_going_past_a_failing_source(db):
     assert store.source_state("linkedin").last_error == ""
 
 
-def test_the_sync_stores_claudes_resume_pick_or_the_default(db):
+def test_the_sync_picks_the_resume_for_the_posts_language(db):
+    # #283: Claude reads the default resume only; the one sent is picked by
+    # the language the post asks for, whatever Claude says.
     resumes = Resumes(db)
-    backend = resumes.upload("b.pdf", make_pdf("Kafka Go"), name="Backend", now=NOW)
-    full = resumes.upload(
-        "f.pdf", make_pdf("React"), name="Full-stack", now=NOW + timedelta(1)
+    python = resumes.upload("p.pdf", make_pdf("Asha Python"), name="Python", now=NOW)
+    golang = resumes.upload(
+        "g.pdf", make_pdf("Asha Go"), name="Go", now=NOW + timedelta(1)
     )
-    resumes.make_default(backend.id, now=NOW)
+    resumes.make_default(python.id, now=NOW)
     resumes.save_bank("Led the UPI reconciliation rewrite")
     seen: list[MatchRequest] = []
 
     async def score(request: MatchRequest) -> Match:
         seen.append(request)
-        pick = full.id if request.title == "Frontend" else ""
-        return Match(80, "ok", ["a", "b"], [], pick, "React matches" if pick else "")
+        return Match(80, "ok", ["a", "b"], [], golang.id, "Claude's pick")
 
     sync = JobSync(db, [], score, today=lambda: TODAY, clock=lambda: NOW)
-    sync.postings.add(job(1, title="Frontend"))
-    sync.postings.add(job(2, title="Backend"))
+    sync.postings.add(job(1, title="Golang Developer", description="Go and gRPC"))
+    sync.postings.add(job(2, title="AI Engineer", description="LLMs and RAG"))
     asyncio.run(sync.run_once())
-    assert [r.name for r in seen[0].resumes] == [
-        "Backend",
-        "Full-stack",
-    ]  # default first
+    assert all(r.resumes == () and "Asha Python" in r.resume for r in seen)
     assert seen[0].experience == "Led the UPI reconciliation rewrite"
     got = {p.title: p for p in sync.postings.by_state(SCORED)}
-    assert (got["Frontend"].resume_id, got["Frontend"].resume_why) == (
-        full.id,
-        "React matches",
+    assert (got["Golang Developer"].resume_id, got["Golang Developer"].resume_why) == (
+        golang.id,
+        "The post asks for Go",
     )
-    assert (got["Backend"].resume_id, got["Backend"].resume_why) == (backend.id, "")
+    assert (got["AI Engineer"].resume_id, got["AI Engineer"].resume_why) == (
+        python.id,
+        "Your default: the post asks for none of your languages",
+    )
+
+
+def test_a_job_applied_to_on_naukri_itself_is_skipped_unscored(db):
+    # #283: applying on Naukri / Instahyre isn't used; no Claude call for it.
+    Resumes(db).save_bank("Five years of Go")
+    seen: list = []
+    sync = JobSync(
+        db,
+        [],
+        _scorer({"On site": 90, "Company site": 90}, seen),
+        today=lambda: TODAY,
+        clock=lambda: NOW,
+    )
+    on_site = sync.postings.add(
+        job(
+            1,
+            source="naukri",
+            external_id="111",
+            title="On site",
+            url="https://www.naukri.com/job-listings-1",
+        )
+    )
+    elsewhere = sync.postings.add(
+        job(
+            2,
+            source="naukri",
+            external_id="222",
+            title="Company site",
+            url="https://www.naukri.com/job-listings-2",
+            apply_url="https://jobs.lever.co/acme/2",
+        )
+    )
+    asyncio.run(sync.run_once())
+    assert [r.title for r in seen] == ["Company site"]
+    skipped = sync.postings.get(on_site.id)
+    assert skipped.state == SKIPPED
+    assert (
+        skipped.skip_reason == "Applied to on Naukri itself, which isn't used any more"
+    )
+    assert sync.postings.get(elsewhere.id).state == SCORED
 
 
 def test_the_bank_alone_is_enough_to_score(db):
@@ -562,7 +603,7 @@ def test_the_bank_alone_is_enough_to_score(db):
     )
     sync.postings.add(job(1))
     assert asyncio.run(sync.run_once()).written == 1
-    assert seen[0].resumes == () and seen[0].experience == "Five years of Go"
+    assert seen[0].resume == "" and seen[0].experience == "Five years of Go"
 
 
 def test_nothing_is_scored_without_a_profile_or_resume(db):
@@ -705,9 +746,9 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
     )
     assert res.status_code == 303
     store = JobPostings(db)
-    # A pasted job is approved straight away (#242): its resume comes next.
-    (posting,) = store.by_state(APPROVED)
-    assert res.headers["location"] == f"/jobs?tab=resume#job-{posting.id}"
+    # A pasted job is approved straight away (#242): Ready to apply (#283).
+    (posting,) = store.by_state(READY)
+    assert res.headers["location"] == f"/jobs?tab=ready#job-{posting.id}"
     assert posting.source == "manual" and posting.apply_kind == ATS
     # The same job again (spelled differently) goes to the one already there.
     again = client.post(
@@ -719,8 +760,8 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
             "location": "Bengaluru",
         },
     )
-    assert again.headers["location"] == f"/jobs?tab=resume#job-{posting.id}"
-    assert len(store.by_state(APPROVED)) == 1 and not store.by_state(NEW)
+    assert again.headers["location"] == f"/jobs?tab=ready#job-{posting.id}"
+    assert len(store.by_state(READY)) == 1 and not store.by_state(NEW)
 
     # A job a source found waits for Claude's score in Matches.
     posting = store.add(
@@ -743,9 +784,10 @@ def test_the_jobs_page_nudges_adds_and_acts(db, client):
         f"/jobs/{posting.id}", data={"do": "approve", "next": "/jobs?tab=matches"}
     )
     assert res.headers["location"] == "/jobs?tab=matches"
+    ready_tab = client.get("/jobs?tab=ready").text
+    assert "I applied" in ready_tab and f'id="job-{posting.id}"' in ready_tab
     resume_tab = client.get("/jobs?tab=approved").text  # the old tab's link
     assert 'class="tab on" href="/jobs?tab=resume"' in resume_tab
-    assert "I applied" in resume_tab and f'id="job-{posting.id}"' in resume_tab
     res = client.post(f"/jobs/{posting.id}", data={"do": "applied"})
     assert res.headers["location"] == f"/jobs?tab=applied#job-{posting.id}"
     company_id = store.get(posting.id).company_id
@@ -794,7 +836,7 @@ def test_bad_job_posts_are_refused(db, client):
     res = client.post(
         f"/jobs/{other.id}", data={"do": "approve", "next": "//evil.example"}
     )
-    assert res.headers["location"] == f"/jobs?tab=resume#job-{other.id}"
+    assert res.headers["location"] == f"/jobs?tab=ready#job-{other.id}"
 
 
 def test_the_profile_page_saves(db, client):

@@ -1934,7 +1934,8 @@ html.reading .ai-fab { display: none; }
 .resume-name { min-width: 0; flex: 1 1 160px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 .job-resume { margin: 6px 0 2px; }
 .job-resume.is-final > span:first-child { color: var(--right); font-weight: 700; }
-.job-folder { margin: -4px 0 8px; }
+.job-pick { display: inline-flex; align-items: center; gap: 6px; }
+.job-pick select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 /* Does it read correctly in resume parsers? (#226) */
 .resume-parse { margin: 4px 16px 10px; font-size: 0.9rem; }
 .resume-parse-ok { color: var(--good); }
@@ -1942,42 +1943,6 @@ html.reading .ai-fab { display: none; }
 .resume-parse-bad p { margin: 0 0 4px; }
 .resume-parse-bad ul { margin: 0; padding-left: 18px; }
 .job-resume a { color: var(--new); font-weight: 600; text-decoration: none; }
-/* Resume tailoring (#216) */
-.job-tailor { margin: 4px 0 2px; }
-.job-tailor a { color: var(--new); font-weight: 600; text-decoration: none; }
-.inline-form-left { display: inline; margin: 0; }
-.tailor-ask { flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
-.tailor-ask select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
-.kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.kw { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--code); font-size: 0.8rem; }
-.kw.is-have { color: var(--muted); }
-.kw.is-missing { outline: 1px dashed var(--new); color: var(--new); }
-.basis { padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
-.basis.is-grounded { background: var(--code); color: var(--muted); }
-.basis.is-stretch { background: #f59e0b22; color: #b45309; }
-.tailor-edits, .tailor-gaps, .tailor-order { margin: 0; padding-left: 20px; }
-.tailor-edit, .tailor-gaps li { margin: 0 0 16px; }
-.tailor-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 4px; }
-.tailor-before { margin: 2px 0; color: var(--muted); text-decoration: line-through; }
-.tailor-after { margin: 2px 0; font-weight: 600; }
-.tailor-defend { color: #b45309; }
-/* Build the tailored resume (#220) */
-.tailor-pick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.tailor-pick h2 { margin: 0; }
-.tailor-pick input { width: 18px; height: 18px; flex: none; }
-.tailor-line { field-sizing: content; min-height: 3.2em; width: 100%; margin: 4px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; line-height: 1.4; resize: vertical; }
-.tailor-edit:has(input[type=checkbox]:not(:checked)) .tailor-line, .tailor-edit:has(input[type=checkbox]:not(:checked)) .tailor-before { opacity: 0.45; }
-.tailor-est { margin: 0 0 2px; color: #b45309; }
-.tailor-build { margin: 0 0 16px; flex-wrap: wrap; gap: 10px; }
-.resume-preview { overflow: hidden; border: 1px solid var(--card-line); border-radius: 10px; background: #fff; }
-.resume-preview.is-image img { display: block; width: 100%; height: auto; }
-.resume-peek summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.resume-peek .resume-preview { display: block; max-width: 640px; margin: 10px 0 6px; }
-.resume-peek [hidden] { display: none; }
-.resume-preview iframe { display: block; width: 100%; height: 80vh; border: 0; background: #fff; }
-.tailor-revise, .tailor-save, .tailor-export { margin-top: 12px; }
-.export-path { font-size: 0.85em; overflow-wrap: anywhere; }
-
 /* Company research (#187) */
 .research-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .research-head h2 { margin: 0; }

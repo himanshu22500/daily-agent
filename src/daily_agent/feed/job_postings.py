@@ -15,11 +15,12 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
 - **Approve.** The reader approves or skips each match on ``/jobs``. Nothing
   is ever submitted without an approval. A match scored at least
   ``DAILY_AGENT_JOB_AUTO_APPROVE_SCORE`` is approved automatically
-  (``auto_approve``, #258), and marked so on the page.
-- **Resume** (#232). An approved job's resume is settled next: sent as is,
-  or tailored and finalised (``feed/resume_drafts.py``). ``mark_ready``
-  records the final resume and moves the job to ``ready`` ("Ready to
-  apply"); ``reopen_resume`` moves it back to change the resume.
+  (``auto_approve``, #258), and marked so on the page. Approving moves the
+  job straight to ``ready`` ("Ready to apply") with the resume picked for
+  its language (#283; resumes aren't tailored per job any more).
+- **Resume** (#232). ``reopen_resume`` moves a ready job back to
+  ``approved`` (the Resume stage) to send another resume; ``mark_ready``
+  records the chosen one and moves it to ``ready`` again.
 - **Apply / track.** ``mark_applied`` creates the ``job_companies`` row
   (stage Applied) and links it, so the application is tracked on Companies.
   Submitting applications for ready jobs (#197, ``feed/job_apply.py``)
@@ -28,11 +29,13 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
 
 States::
 
-    new ──score──▶ scored ──approve──▶ approved ──mark_ready──▶ ready ──mark_applied──▶ applied
-     │               │                    │      ◀─reopen_resume─  │
-     └───────────────┴──skip / low score──┴───────────────────────┴──▶ skipped ──unskip──▶ scored/new
+    new ──score──▶ scored ──approve──▶ ready ──mark_applied──▶ applied
+     │               │                 │  ▲
+     │               │   reopen_resume ▼  │ mark_ready
+     │               │               approved
+     └───────────────┴──skip / low score──┴───────▶ skipped ──unskip──▶ scored/new
 
-``approved`` is the Resume stage: the resume isn't final yet.
+``approved`` is the Resume stage: the reader is changing the resume.
 ``failed`` (an application attempt stopped and handed over, #197) keeps why
 in ``skip_reason``; ``mark_ready`` again tries again.
 ``expired`` (the post is gone) is set by ``expire``, for sources that list
@@ -93,14 +96,15 @@ _VERBS = {
     FAILED: "handed back to you",
     READY: "marked ready to apply",
 }
+_APPROVE_VERB = "approved"
 # Which states each move may start from.
 _APPROVE_FROM = (NEW, SCORED, SKIPPED, FAILED)
-_READY_FROM = (NEW, SCORED, APPROVED, FAILED)  # finalising a resume approves too
+# Ready again: a ready job's resume changed (#283: approving makes it ready).
+_READY_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
 _REOPEN_FROM = (READY, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
 _EXPIRE_FROM = (NEW, SCORED, APPROVED, READY)
-# Scored: a job the Mac couldn't apply to on its site (#238, #240).
-_FAIL_FROM = (SCORED, APPROVED, READY, FAILED)
+_FAIL_FROM = (APPROVED, READY, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
 ATS, EASY_APPLY, EXTERNAL, UNKNOWN = "ats", "easy_apply", "external", "unknown"
@@ -127,12 +131,10 @@ _ATS_HOSTS = (
 # --- sources -------------------------------------------------------------------- #
 MANUAL = "manual"
 # Sites whose own Apply sends the resume on the reader's profile there:
-# Instahyre (#238) and Naukri (#240). Their jobs have no resume to pick or
-# tailor, so they skip Matches, Resume and Ready to apply, and the Mac applies
-# to the good fits itself (sources/portal_apply.py). Not a Naukri job that
-# sends applicants to the company's own site (it has an apply link): that one
-# goes through the catalogue, where a tailored resume can be sent
-# (``Posting.applies_on_site``).
+# Instahyre (#238) and Naukri (#240). Applying there isn't used any more
+# (#283): such a job is skipped at scoring. Not a Naukri job that sends
+# applicants to the company's own site (it has an apply link): that one goes
+# through the inbox like any other (``Posting.applies_on_site``).
 SITE_APPLIED = frozenset({"instahyre", "naukri"})
 SOURCE_NAMES: dict[str, str] = {
     MANUAL: "Added by you",
@@ -281,8 +283,8 @@ class Posting:
     @property
     def applies_on_site(self) -> bool:
         """Applied to on the site it came from, with the resume on the
-        reader's profile there (``SITE_APPLIED``): never a job with a link to
-        the company's own site."""
+        reader's profile there (``SITE_APPLIED``), which isn't used any more
+        (#283): never a job with a link to the company's own site."""
         return self.source in SITE_APPLIED and not self.apply_url
 
     @property
@@ -826,29 +828,6 @@ class JobPostings:
             )
         return self.get(posting_id)
 
-    def set_resume(
-        self,
-        posting_id: str,
-        resume_id: str,
-        why: str = "",
-        *,
-        now: datetime | None = None,
-    ) -> None:
-        """Send ``resume_id`` for this job (a resume tailored to it, #220)."""
-        with session_scope(self._engine) as session:
-            got = session.execute(
-                update(PostingRow)
-                .where(PostingRow.id == posting_id)
-                .values(
-                    resume_id=str(resume_id)[:MAX_ID],
-                    resume_why=" ".join(str(why or "").split())[:MAX_POINT],
-                    updated_at=_iso(_now(now)),
-                )
-                .returning(PostingRow.id)
-            ).first()
-        if got is None:
-            raise KeyError(posting_id)
-
     def score_failed(
         self, posting_id: str, error: str, *, now: datetime | None = None
     ) -> None:
@@ -879,6 +858,8 @@ class JobPostings:
         to: str,
         allowed: tuple[str, ...],
         now: datetime | None,
+        *,
+        verb: str = "",
         **values,
     ) -> Posting:
         with session_scope(self._engine) as session:
@@ -895,14 +876,29 @@ class JobPostings:
         if got is None:
             raise PostingError(
                 f"This job is {posting.state_label.lower()} now, so it can't be "
-                f"{_VERBS[to]}."
+                f"{verb or _VERBS[to]}."
             )
         return posting
 
-    def approve(self, posting_id: str, *, now: datetime | None = None) -> Posting:
-        """The reader wants this job: ``approved`` (from new, scored, skipped
-        or failed). Nothing is submitted until a later step applies."""
-        return self._move(posting_id, APPROVED, _APPROVE_FROM, now, skip_reason="")
+    def approve(
+        self,
+        posting_id: str,
+        resume_id: str = "",
+        why: str = "",
+        *,
+        now: datetime | None = None,
+    ) -> Posting:
+        """The reader wants this job: straight to ``ready`` (from new, scored,
+        skipped or failed), sending ``resume_id`` (the current pick when
+        empty; #283: there's nothing to settle). Nothing is submitted until a
+        later step applies."""
+        values = {"skip_reason": ""}
+        if resume_id:
+            values["resume_id"] = str(resume_id)[:MAX_ID]
+            values["resume_why"] = " ".join(str(why or "").split())[:MAX_POINT]
+        return self._move(
+            posting_id, READY, _APPROVE_FROM, now, verb=_APPROVE_VERB, **values
+        )
 
     def auto_approve(
         self,
@@ -912,11 +908,11 @@ class JobPostings:
         now: datetime | None = None,
     ) -> list[Posting]:
         """Approve each match scored at least ``min_score`` as if the reader
-        had (#258): ``approved``, stamped ``auto_approved``. Never a job
-        applied to on its own site (``applies_on_site``: it has its own
-        lane), a company ``skips`` names, or one approved automatically
-        before (the reader skipped it and un-skipped it: theirs now).
-        ``min_score`` 0 is off. Returns the jobs approved."""
+        had (#258): ``ready``, stamped ``auto_approved``. Never a job applied
+        to on its own site (``applies_on_site``), a company ``skips`` names,
+        or one approved automatically before (the reader skipped it and
+        un-skipped it: theirs now). ``min_score`` 0 is off. Returns the jobs
+        approved."""
         if min_score <= 0:
             return []
         stamp = _iso(_now(now))
@@ -944,7 +940,7 @@ class JobPostings:
                     .where(PostingRow.id == posting.id)
                     .where(PostingRow.state == SCORED)  # the reader didn't move it
                     .values(
-                        state=APPROVED,
+                        state=READY,
                         skip_reason="",
                         claimed_at=None,
                         auto_approved=stamp,
@@ -966,7 +962,7 @@ class JobPostings:
     ) -> Posting:
         """The job's resume is final: ``ready`` ("Ready to apply"), sending
         ``resume_id`` (the current pick when empty). From new, scored,
-        approved or failed: finalising a resume for a match approves it."""
+        approved, ready (another resume) or failed."""
         values = {"skip_reason": ""}
         if resume_id:
             values["resume_id"] = str(resume_id)[:MAX_ID]
@@ -998,28 +994,6 @@ class JobPostings:
             raise KeyError(posting_id)
         back = SCORED if posting.scored else NEW
         return self._move(posting_id, back, (SKIPPED,), now, skip_reason="")
-
-    def set_apply_link(
-        self,
-        posting_id: str,
-        apply_url: str,
-        *,
-        now: datetime | None = None,
-    ) -> Posting:
-        """Where the job is applied to, found out later (#240: a Naukri job
-        that sends applicants to the company's site), and its apply kind
-        from the link. The state is kept."""
-        url = _url(apply_url, "The apply link", required=True)
-        kind = apply_kind_for(url)
-        with session_scope(self._engine) as session:
-            row = session.get(PostingRow, posting_id)
-            if row is None:
-                raise KeyError(posting_id)
-            row.apply_url = url
-            row.apply_kind = EXTERNAL if kind == UNKNOWN else kind
-            row.updated_at = _iso(_now(now))
-            session.add(row)
-        return self.get(posting_id)
 
     def mark_failed(
         self, posting_id: str, reason: str, *, now: datetime | None = None

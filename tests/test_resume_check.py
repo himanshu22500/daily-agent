@@ -4,19 +4,15 @@ hyphenated line ends, links without text)."""
 
 from __future__ import annotations
 
-import asyncio
 
 import pytest
 from starlette.testclient import TestClient
 from test_jobs_inbox import NOW
-from test_latex_resume import FakeKit, _sync, folder  # noqa: F401
-from test_resume_drafts import APPROVED, _setup
 from typer.testing import CliRunner
 
 from daily_agent.cli import app as cli_app
 from daily_agent.feed import resume_check as rc
 from daily_agent.feed.resume import ResumeRow, Resumes, pdf_text
-from daily_agent.feed.resume_drafts import BUILD, FAILED, READY, DraftStore
 from daily_agent.web.app import create_app
 
 HELVETICA = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
@@ -263,28 +259,3 @@ def test_the_cli_checks_files_and_stored_resumes(db, tmp_path, monkeypatch):
         config.get_settings.cache_clear()
     assert stored.exit_code == 0
     assert "Backend: reads cleanly" in " ".join(stored.output.split())
-
-
-# --- tailored LaTeX builds (#224) ------------------------------------------------------ #
-def test_a_build_parsers_cant_read_goes_back_to_claude_then_fails(db, folder):  # noqa: F811
-    base, posting = _setup(db)
-    DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
-    from daily_agent.feed.resume_drafts import MAX_FIXES
-
-    kit, seen = FakeKit(folder, [JUNK] * (1 + MAX_FIXES)), []
-    asyncio.run(_sync(db, kit, seen).run_once())
-    assert len(seen) == 1 + MAX_FIXES
-    assert "doesn't read correctly in resume parsers" in seen[1].compile_problem
-    assert "junk" in seen[1].compile_problem
-    draft = DraftStore(db).get(posting.id)
-    assert draft.state in (FAILED, BUILD) and not draft.has_version
-    assert "read correctly in resume parsers" in draft.error
-
-
-def test_a_build_that_reads_cleanly_is_kept(db, folder):  # noqa: F811
-    base, posting = _setup(db)
-    DraftStore(db).build(posting.id, base.id, APPROVED, now=NOW)
-    kit, seen = FakeKit(folder, [RUN_TOGETHER]), []  # then a clean one
-    asyncio.run(_sync(db, kit, seen).run_once())
-    assert len(seen) == 2 and "run together" in seen[1].compile_problem
-    assert DraftStore(db).get(posting.id).state == READY

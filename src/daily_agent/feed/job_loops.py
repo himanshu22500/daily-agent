@@ -2,40 +2,36 @@
 
 The Ask loop (``QuestionSync``) answers questions and runs mock interviews,
 the assistant, company research and messages. The job pipeline runs beside
-it in loops of its own, so a tailored resume build (several Claude calls,
-minutes) never holds up an answer, and scoring never waits behind tailoring:
+it in loops of its own, so an application pass (minutes) never holds up an
+answer, and scoring never waits behind applying:
 
 - ``jobs``: find jobs and score them (``JobSync``, a few scored at once);
-- ``resumes``: approved jobs' resumes, in this order: decide (``ResumePrep``),
-  plan (``TailorSync``), build what's planned (``ResumePrep.advance``), then
-  write and save drafts (``DraftSync``, also "Save to my resumes folder");
-- ``applying``: applications on Greenhouse / Lever / Ashby (``ApplySync``),
-  on Naukri and Instahyre (``PortalApply``), and the mail that moves them on
-  (``JobMailSync``);
-- ``quick``: what the reader expects at once, never behind a resume build or
-  an application pass: starting Apply in my Chrome runs (``ChromeApply``; the
-  run goes on in the background) and "Save to my resumes folder"
-  (``DraftSync.run_exports``; no Claude). The resume loop copies to the folder
-  too; a copy is claimed once, so it's done by whichever loop gets it first.
+- ``applying``: applications on Greenhouse / Lever / Ashby (``ApplySync``)
+  and the mail that moves them on (``JobMailSync``);
+- ``quick``: what the reader expects at once, never behind an application
+  pass: starting Apply in my Chrome runs (``ChromeApply``; the run goes on
+  in the background).
+
+Resumes aren't tailored any more (#283): each job is sent one of the
+reader's resumes, picked by the language the post asks for
+(``feed/resume.pick_resume``), so there is no resume loop.
 
 The web app runs each one with ``sync_forever`` and wakes the right one when
 the reader acts (``create_app``, ``job_loops``). Like the Ask loop they only
 run where ``claude`` is installed (#114). They all share the Claude plan:
 when its limit is hit, every Claude call fails fast until the reset
 (``agents/claude_code.PLAN_GATE``) and claimed work goes back uncounted.
-The Naukri / Instahyre sources and applies share one browser profile, so
-they take turns opening it (``sources/browser_lock``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from .story_queue import SyncReport, Syncer
 
-JOBS, RESUMES, APPLYING, QUICK = "jobs", "resumes", "applying", "quick"
-LOOPS = (JOBS, RESUMES, APPLYING, QUICK)
+JOBS, APPLYING, QUICK = "jobs", "applying", "quick"
+LOOPS = (JOBS, APPLYING, QUICK)
 
 
 def _add(report: SyncReport, part: SyncReport, *, remaining: bool = False) -> None:
@@ -48,40 +44,16 @@ def _add(report: SyncReport, part: SyncReport, *, remaining: bool = False) -> No
 
 
 @dataclass
-class ResumeWork:
-    """Approved jobs' resumes: decide, plan, build, save (in that order)."""
-
-    resume_prep: Any = None  # ResumePrep (#233)
-    tailor: Any = None  # TailorSync (#216)
-    drafts: Any = None  # DraftSync (#220)
-
-    async def run_once(self) -> SyncReport:
-        report = SyncReport()
-        if self.resume_prep is not None:  # before tailoring: it asks for plans
-            _add(report, await self.resume_prep.run_once())
-        if self.tailor is not None:
-            _add(report, await self.tailor.run_once())
-        if self.resume_prep is not None:  # a plan just made is built this pass
-            self.resume_prep.advance()
-        if self.drafts is not None:
-            _add(report, await self.drafts.run_once())
-        return report
-
-
-@dataclass
 class ApplyWork:
     """Applications sent from the Mac, and the mail about them."""
 
     apply: Any = None  # ApplySync (#197)
-    portal_apply: list = field(default_factory=list)  # Instahyre, Naukri
     job_mail: Any = None  # JobMailSync (#196)
 
     async def run_once(self) -> SyncReport:
         report = SyncReport()
         if self.apply is not None:
             _add(report, await self.apply.run_once())
-        for site in self.portal_apply:
-            _add(report, await site.run_once())
         if self.job_mail is not None:
             _add(report, await self.job_mail.run_once(), remaining=True)
         return report
@@ -89,10 +61,9 @@ class ApplyWork:
 
 @dataclass
 class QuickWork:
-    """What starts at once: Apply in my Chrome runs, folder copies."""
+    """What starts at once: Apply in my Chrome runs."""
 
     chrome_apply: Any = None  # ChromeApply (#243)
-    drafts: Any = None  # DraftSync (#220): only its folder copies (#228)
 
     async def run_once(self) -> SyncReport:
         report = SyncReport()
@@ -100,8 +71,6 @@ class QuickWork:
             started = await self.chrome_apply.run_once()
             report.failed += started.failed
             report.queued += started.queued
-        if self.drafts is not None:
-            _add(report, await self.drafts.run_exports())
         return report
 
 
@@ -110,7 +79,6 @@ class JobLoops:
     """The job pipeline's loops; a stage left ``None`` doesn't run."""
 
     jobs: Syncer | None = None  # JobSync (#192)
-    resumes: ResumeWork | None = None
     applying: ApplyWork | None = None
     quick: QuickWork | None = None
 
@@ -118,7 +86,6 @@ class JobLoops:
         """``(stage, sync)`` for each loop to run."""
         stages = (
             (JOBS, self.jobs),
-            (RESUMES, self.resumes),
             (APPLYING, self.applying),
             (QUICK, self.quick),
         )

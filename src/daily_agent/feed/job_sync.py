@@ -10,16 +10,19 @@ its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
    it never stops the others or the scoring. One that stops partway
    (``SourceStopped``) has what it found stored, and the stop recorded.
 2. **Score.** Up to ``per_run`` new postings are claimed and Claude scores
-   each against the job profile, every resume and the experience bank
-   (``agents/job_matcher.py``); Claude also picks the resume to send (#215). Below ``min_score`` a job is skipped (it
-   stays under Skipped). A company on the profile's skip list is skipped
-   without asking Claude. Nothing is scored while there's neither a profile
+   each against the job profile, the default resume and the experience bank
+   (``agents/job_matcher.py``). The resume to send is the one for the
+   language the post asks for (``feed/resume.pick_resume``, #283; no Claude
+   call). Below ``min_score`` a job is skipped (it stays under Skipped). A
+   company on the profile's skip list is skipped without asking Claude, and
+   so is a job applied to on Naukri or Instahyre itself
+   (``Posting.applies_on_site``: not used any more, #283). Nothing is scored while there's neither a profile
    nor a resume to score against. Up to ``parallel`` are scored at once
    (#259). When the Claude plan's limit is hit (``PlanLimitError``) the
    posting is put back without counting the attempt.
 3. **Approve** (#258). A match scored at least ``auto_approve`` (0 = off) is
-   approved automatically (``JobPostings.auto_approve``), so the resume prep
-   picks it up; never a company on the skip list.
+   approved automatically (``JobPostings.auto_approve``): straight to Ready to
+   apply with its picked resume; never a company on the skip list.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ from .job_postings import (
     SourceStopped,
 )
 from .job_profile import JobProfile, Profile
-from .resume import Resumes
+from .resume import Resumes, pick_resume
 from .story_queue import SyncReport, first_line, now_utc
 
 _LOG = logging.getLogger(__name__)
@@ -173,26 +176,28 @@ class JobSync:
         """Claim and score up to ``limit`` new postings, ``parallel`` at once."""
         report = SyncReport()
         profile = self.profiles.get()
-        # The default first, then the reader's base resumes, then ones
-        # tailored to a job (#220), newest first within each.
-        everyone = sorted(
-            self.resumes.all(), key=lambda r: (not r.is_default, bool(r.made_for))
-        )
-        resumes = tuple(ResumeText(r.id, r.label, r.text) for r in everyone)
+        # Claude reads the default resume only: the reader's resumes differ
+        # only in the language they list, and that picks the one to send
+        # (#283) without a Claude call.
+        everyone = self.resumes.all()
+        default_text = everyone[0].text if everyone else ""
         experience = self.resumes.bank()
-        default_id = everyone[0].id if everyone else ""
         if profile.is_empty and not everyone and not experience:
             return report  # nothing to score against; /jobs asks for a profile
         slots = asyncio.Semaphore(self.parallel)
 
         async def score_one(posting: Posting) -> None:
+            unwanted = ""
             if profile.skips(posting.company):
+                unwanted = f"{posting.company} is on your skip list"
+            elif posting.applies_on_site:  # #283: not applied to on the site
+                unwanted = (
+                    f"Applied to on {posting.source_label} itself, which isn't "
+                    "used any more"
+                )
+            if unwanted:
                 try:
-                    self.postings.skip(
-                        posting.id,
-                        f"{posting.company} is on your skip list",
-                        now=self.clock(),
-                    )
+                    self.postings.skip(posting.id, unwanted, now=self.clock())
                 except PostingError:
                     pass  # the reader moved it meanwhile; their call stands
                 return
@@ -200,7 +205,7 @@ class JobSync:
                 async with slots:
                     match = await self.score(
                         self.request_for(
-                            posting, profile, resumes=resumes, experience=experience
+                            posting, profile, default_text, experience=experience
                         )
                     )
             except PlanLimitError as exc:  # not the job's fault: no attempt
@@ -216,14 +221,15 @@ class JobSync:
                 )
                 _LOG.warning("Scoring job %s: %s", posting.id, exc)
                 return
+            picked, why = pick_resume(posting.title, posting.description, everyone)
             self.postings.score(
                 posting.id,
                 match.score,
                 match.reasons,
                 match.concerns,
                 verdict=match.verdict,
-                resume_id=match.resume_id or default_id,
-                resume_why=match.resume_why if match.resume_id else "",
+                resume_id=picked.id if picked else "",
+                resume_why=why,
                 min_score=self.min_score,
                 now=self.clock(),
             )

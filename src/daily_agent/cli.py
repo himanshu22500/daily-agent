@@ -1654,26 +1654,18 @@ def _question_sync(settings, model: str | None = None) -> QuestionSync:
 
 def _job_loops(settings, model: str | None = None):
     """The job pipeline on the Mac (#259), in loops beside the Ask loop: find
-    and score; resumes (decide, plan, build, save); applying (ATS, Naukri,
-    Instahyre, and application mail); quick (Apply in my Chrome starts and
-    "Save to my resumes folder")."""
-    from .feed.job_loops import ApplyWork, JobLoops, QuickWork, ResumeWork
+    and score; applying (ATS and application mail); quick (Apply in my Chrome
+    starts)."""
+    from .feed.job_loops import ApplyWork, JobLoops, QuickWork
 
     chosen = model or settings.ask_model
-    drafts = _draft_sync(settings, chosen)
     return JobLoops(
         jobs=_job_sync(settings, chosen),
-        resumes=ResumeWork(
-            resume_prep=_resume_prep(settings, chosen),
-            tailor=_tailor_sync(settings, chosen),
-            drafts=drafts,
-        ),
         applying=ApplyWork(
             apply=_apply_sync(settings, chosen),
-            portal_apply=_portal_apply(settings, chosen),
             job_mail=_job_mail_sync(settings, chosen),
         ),
-        quick=QuickWork(chrome_apply=_chrome_apply(settings, chosen), drafts=drafts),
+        quick=QuickWork(chrome_apply=_chrome_apply(settings, chosen)),
     )
 
 
@@ -1709,69 +1701,6 @@ def _chrome_apply(settings, model: str):
         per_day=settings.chrome_apply_per_day,
         submit=submit_policy(settings.chrome_apply_submit),
         skip=skip,
-    )
-
-
-def _draft_sync(settings, model: str):
-    """Tailored resumes written and saved as PDFs (#220), in the resume loop on
-    the Mac, and copied to the resumes folder there (#228). Chrome loads only
-    when a resume is saved."""
-    from datetime import datetime as _dt
-
-    from .agents.resume_writer import write_resume, write_tex_body
-    from .feed.prep_progress import local_zone
-    from .feed.resume_drafts import DraftSync
-    from .sources.latex_resume import LatexKit
-    from .sources.resume_pdf import html_to_pdf
-
-    zone = local_zone(settings.timezone)
-    latex = LatexKit(settings.resume_latex_dir) if settings.resume_latex_dir else None
-    return DraftSync(
-        settings.db,
-        lambda request: write_resume(model, request),
-        html_to_pdf,
-        today=lambda: _dt.now(zone).date(),
-        latex=latex,
-        write_tex=lambda request: write_tex_body(model, request),
-        export_dir=settings.resume_export_dir,
-    )
-
-
-def _resume_prep(settings, model: str):
-    """Approved jobs' resumes settled on the Mac (#233): a resume planned and
-    built from the experience bank (#268), finalised by itself once it reads
-    correctly (#258, DAILY_AGENT_AUTO_FINALISE). None when
-    DAILY_AGENT_AUTO_TAILOR is off. Its Claude calls are the tailor's and the
-    writer's; ``model`` is unused here."""
-    if not settings.auto_tailor:
-        return None
-    from .feed.resume_prep import ResumePrep
-    from .sources.resume_pdf import html_to_pdf
-
-    return ResumePrep(
-        settings.db,
-        auto_finalise=settings.auto_finalise,  # #258
-        to_pdf=html_to_pdf,  # an HTML draft is printed for the parse check
-    )
-
-
-def _tailor_sync(settings, model: str):
-    """Resume tailoring plans per job (#216), made from the experience bank
-    (#268) in the resume loop on the Mac."""
-    from datetime import datetime as _dt
-
-    from .agents.resume_tailor import tailor_resume
-    from .feed.prep_progress import local_zone
-    from .feed.resume_tailoring import TailorSync
-
-    zone = local_zone(settings.timezone)
-    return TailorSync(
-        settings.db,
-        lambda request: tailor_resume(model, request),
-        today=lambda: _dt.now(zone).date(),
-        min_score=settings.job_min_score,
-        per_run=settings.tailor_per_run,
-        auto=False,  # approved jobs' plans come from the resume prep (#233)
     )
 
 
@@ -1878,7 +1807,7 @@ def _apply_sync(settings, model: str, *, headless: bool | None = None):
 
 
 def _portal_sources(settings, *, headless: bool = True):
-    """Naukri and Instahyre (#236), read from the session `jobs login` saved:
+    """Naukri (#236), read from the session `jobs login` saved:
     only where that session exists (the Mac), never on the server."""
     from .sources.job_portals import PROFILE_DIR, chrome, portal_sources
 
@@ -1891,54 +1820,6 @@ def _portal_sources(settings, *, headless: bool = True):
         searches=settings.naukri_searches,
         browser=chrome(headless=headless),
     )
-
-
-def _instahyre_apply(settings, *, headless: bool = True):
-    """Instahyre jobs applied to on Instahyre (#238), from the session `jobs
-    login` saved: only where it exists (the Mac), never on the server."""
-    from .feed.prep_progress import local_zone
-    from .sources.job_portals import PROFILE_DIR, chrome
-    from .sources.portal_apply import InstahyreApply
-
-    if (
-        not (settings.job_portals and settings.instahyre_apply)
-        or not PROFILE_DIR.is_dir()
-    ):
-        return None
-    return InstahyreApply(
-        settings.db,
-        browser=chrome(headless=headless),
-        min_score=settings.job_min_score,
-        per_day=settings.instahyre_apply_per_day,
-        zone=local_zone(settings.timezone),
-    )
-
-
-def _naukri_apply(settings, model: str, *, headless: bool = True):
-    """Naukri jobs applied to on Naukri (#240), the recruiter's questions
-    answered by Claude (``model``): only where the `jobs login` session
-    exists (the Mac), never on the server."""
-    from .agents.application_writer import write_answers
-    from .feed.prep_progress import local_zone
-    from .sources.job_portals import PROFILE_DIR, chrome
-    from .sources.portal_apply import NaukriApply
-
-    if not (settings.job_portals and settings.naukri_apply) or not PROFILE_DIR.is_dir():
-        return None
-    return NaukriApply(
-        settings.db,
-        write=lambda request: write_answers(model, request),
-        browser=chrome(headless=headless),
-        min_score=settings.job_min_score,
-        per_day=settings.naukri_apply_per_day,
-        zone=local_zone(settings.timezone),
-    )
-
-
-def _portal_apply(settings, model: str) -> list:
-    """The sites the Mac applies on, in the applying loop (#238, #240)."""
-    sites = (_instahyre_apply(settings), _naukri_apply(settings, model))
-    return [site for site in sites if site is not None]
 
 
 def _linkedin_alerts(settings):
@@ -2519,8 +2400,7 @@ def jobs_sources() -> None:
         )
     if not _portal_sources(settings):
         console.print(
-            "Naukri / Instahyre: no saved session on this machine "
-            "(daily-agent jobs login).",
+            "Naukri: no saved session on this machine (daily-agent jobs login).",
             markup=False,
         )
 
@@ -2603,7 +2483,7 @@ def _portal_names(site: str) -> tuple[str, ...]:
 
     chosen = PORTALS if site == "all" else (site.strip().lower(),)
     if any(name not in PORTALS for name in chosen):
-        console.print("--site is naukri, instahyre or all.", markup=False)
+        console.print("--site is naukri or all.", markup=False)
         raise typer.Exit(2)
     return chosen
 
@@ -2658,12 +2538,12 @@ def _check_portals(settings, names: tuple[str, ...], *, headless: bool = True) -
 
 @jobs_app.command("login")
 def jobs_login(
-    site: str = typer.Option("all", help="naukri, instahyre or all."),
+    site: str = typer.Option("all", help="naukri or all."),
     check: bool = typer.Option(
         True, help="Check the sites for jobs once you're logged in."
     ),
 ) -> None:
-    """Log in to Naukri and Instahyre once, in the jobs browser on this Mac
+    """Log in to Naukri once, in the jobs browser on this Mac
     (#236). Its session is what `jobs portals` and the jobs loop read jobs with;
     run this again whenever a site signs you out."""
     from .sources.job_portals import PROFILE_DIR, open_for_login
@@ -2689,7 +2569,7 @@ def jobs_portals(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show what would be added; store nothing."
     ),
-    site: str = typer.Option("all", help="naukri, instahyre or all."),
+    site: str = typer.Option("all", help="naukri or all."),
     reads: int = typer.Option(
         None,
         help="Read at most N full posts per site (default: 3 with --dry-run, "
@@ -2697,7 +2577,7 @@ def jobs_portals(
     ),
     show: bool = typer.Option(False, "--show", help="Show the browser window."),
 ) -> None:
-    """Naukri and Instahyre jobs from your logged-in session (#236): check them
+    """Naukri jobs from your logged-in session (#236): check them
     now, or preview what they'd add with --dry-run."""
     from .feed.job_postings import APPLY_KINDS, source_label
     from .sources.job_portals import PortalStopped
@@ -2709,7 +2589,7 @@ def jobs_portals(
     ]
     if not sources:
         console.print(
-            "No saved Naukri / Instahyre session here (or DAILY_AGENT_JOB_PORTALS "
+            "No saved Naukri session here (or DAILY_AGENT_JOB_PORTALS "
             "is off): run `daily-agent jobs login` first.",
             markup=False,
         )
@@ -2753,78 +2633,6 @@ def jobs_portals(
             console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
     console.print("Dry run: nothing was stored.")
     if failed:
-        raise typer.Exit(1)
-
-
-@jobs_app.command("instahyre-apply")
-def jobs_instahyre_apply(
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Only check each job's page for Apply now."
-    ),
-    limit: int = typer.Option(3, help="Try at most N jobs."),
-    show: bool = typer.Option(False, "--show", help="Show the browser window."),
-) -> None:
-    """Apply to waiting Instahyre jobs on Instahyre now (#238); the applying loop
-    does this by itself. --dry-run clicks nothing."""
-    settings = get_settings()
-    _apply_on_site(
-        _instahyre_apply(settings, headless=not show),
-        "DAILY_AGENT_INSTAHYRE_APPLY",
-        limit=limit,
-        dry_run=dry_run,
-    )
-
-
-@jobs_app.command("naukri-apply")
-def jobs_naukri_apply(
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Only check each job's page for Apply."
-    ),
-    limit: int = typer.Option(3, help="Try at most N jobs."),
-    show: bool = typer.Option(False, "--show", help="Show the browser window."),
-    model: str = typer.Option(None, help="Claude Code model (default: ask_model)."),
-) -> None:
-    """Apply to waiting Naukri jobs on Naukri now (#240), Claude answering the
-    recruiter's questions; the applying loop does this by itself. --dry-run clicks
-    nothing."""
-    settings = get_settings()
-    _apply_on_site(
-        _naukri_apply(settings, model or settings.ask_model, headless=not show),
-        "DAILY_AGENT_NAUKRI_APPLY",
-        limit=limit,
-        dry_run=dry_run,
-    )
-
-
-def _apply_on_site(applier, switch: str, *, limit: int, dry_run: bool) -> None:
-    """``jobs instahyre-apply`` / ``jobs naukri-apply``: one pass, shown."""
-    if applier is None:
-        console.print(
-            "Off here: no saved job-site session (`daily-agent jobs login`), or "
-            f"{switch} / DAILY_AGENT_JOB_PORTALS is false.",
-            markup=False,
-        )
-        raise typer.Exit(1)
-    waiting = applier.waiting()
-    console.print(
-        f"{len(waiting)} {applier.label} job(s) waiting; {applier.applied_today()} "
-        f"applied today (limit {applier.per_day}).",
-        markup=False,
-    )
-    report = asyncio.run(applier.run_once(limit=max(1, limit), dry_run=dry_run))
-    for tried in applier.tried:
-        p, a = tried.posting, tried.attempt
-        console.print(
-            f"  {a.outcome}: {p.company} — {p.title}"
-            + (f" ({a.why})" if a.why else ""),
-            markup=False,
-            soft_wrap=True,
-        )
-    for error in report.errors:
-        console.print(f"  {error}", style="red", markup=False, soft_wrap=True)
-    if dry_run:
-        console.print("Dry run: nothing was clicked or changed.")
-    if report.errors:
         raise typer.Exit(1)
 
 

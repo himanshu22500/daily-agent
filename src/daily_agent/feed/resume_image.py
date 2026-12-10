@@ -1,7 +1,7 @@
 """Page 1 of a resume PDF as a PNG, for previews on any device (#230).
 
-Phone browsers don't show a PDF inside a page, so the tailoring page shows an
-image instead, drawn on the server with PDFium (``pypdfium2``, the engine in
+Phone browsers don't show a PDF inside a page, so a page can show an image
+instead, drawn on the server with PDFium (``pypdfium2``, the engine in
 Chrome). It needs no system packages, so the feed server can do it too.
 """
 

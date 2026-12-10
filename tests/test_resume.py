@@ -33,8 +33,9 @@ from daily_agent.feed.resume import (
     MAX_BANK,
     ResumeError,
     Resumes,
-    bank_fingerprint,
     clean_filename,
+    language_of,
+    pick_resume,
 )
 from daily_agent.sources.gmail import Gmail
 from daily_agent.sources.whatsapp import WhatsApp
@@ -285,26 +286,69 @@ def test_the_experience_bank(db):
     resumes.save_bank("x" * MAX_BANK)
     with pytest.raises(ResumeError, match="over 60,000"):
         resumes.save_bank("x" * (MAX_BANK + 1))
-    assert bank_fingerprint("a") == bank_fingerprint("a") != bank_fingerprint("b")
-    assert len(bank_fingerprint("")) == 12
 
 
-def test_the_original_is_never_a_resume_tailored_to_a_job(db):
-    # #268: what goes as is, and the LaTeX format's guide, is the reader's own.
+def _language_resumes(db):
     resumes = Resumes(db)
-    assert resumes.original() is None
-    older = resumes.upload("a.pdf", PDF, name="Backend", now=NOW)
-    newer = resumes.upload("b.pdf", PDF, name="AI", now=NOW + timedelta(1))
-    assert resumes.original().id == newer.id  # no default chosen: the newest
-    tailored = resumes.upload(
-        "t.pdf", PDF, name="Acme SDE-2", made_for="j1", now=NOW + timedelta(2)
+    for n, name in enumerate(("Java", "Go", "Node.js", "Python")):
+        resumes.upload(f"{n}.pdf", PDF, name=name, now=NOW + timedelta(n))
+    return resumes  # Python is the newest: the default
+
+
+def test_each_resume_is_for_the_language_its_name_says(db):
+    labels = {r.label: language_of(r) for r in _language_resumes(db).all()}
+    assert labels == {
+        "Python": "Python",
+        "Node.js": "Node.js",
+        "Go": "Go",
+        "Java": "Java",
+    }
+    other = Resumes(db).upload("x.pdf", PDF, name="Backend (JavaScript)")
+    assert language_of(other) == "Node.js"  # JavaScript is never Java
+    assert language_of(Resumes(db).upload("y.pdf", PDF, name="Backend")) == ""
+
+
+@pytest.mark.parametrize(
+    "title, post, sent",
+    [
+        ("Backend Developer, Golang", "Go services on Kubernetes.", "Go"),
+        ("Java Developer", "Java 17, Spring Boot. Some JavaScript.", "Java"),
+        ("SDE II", "Node.js, Express.js and MongoDB.", "Node.js"),
+        (
+            "Full Stack Engineer",
+            "React, TypeScript frontend; Python/Django API.",
+            "Python",
+        ),
+        ("AI Engineer", "LLMs, RAG and agents.", "Python"),  # none: the default
+        ("Platform Engineer", "Go-to-market tools; we go live weekly.", "Python"),
+        ("Backend Engineer", "Kubernetes node pools, graph nodes.", "Python"),
+        ("Backend Engineer (Java)", "Python scripting is a plus.", "Java"),  # title
+    ],
+)
+def test_a_job_is_sent_the_resume_for_the_language_it_asks_for(db, title, post, sent):
+    # #283: no tailoring; the resume for the post's language, no Claude call.
+    resumes = _language_resumes(db)
+    picked, why = resumes.pick(title, post)
+    assert picked.label == sent
+    if sent == "Python" and "ython" not in post:
+        assert why == "Your default: the post asks for none of your languages"
+    else:
+        assert why == f"The post asks for {sent}"
+
+
+def test_a_tie_goes_to_the_default_and_no_resume_is_no_pick(db):
+    resumes = _language_resumes(db)
+    picked, _ = resumes.pick("Backend Engineer", "Python or Go.")
+    assert picked.label == "Python"
+    resumes.make_default(next(r.id for r in resumes.all() if r.label == "Go"))
+    assert resumes.pick("Backend Engineer", "Python or Go.")[0].label == "Go"
+    assert pick_resume("Go dev", "Go", []) == (None, "")
+    # A resume named for no language is sent only as the default.
+    plain = Resumes(db).upload("p.pdf", PDF, name="Backend")
+    assert pick_resume("Go dev", "Golang", [plain]) == (
+        plain,
+        "Your default: the post asks for none of your languages",
     )
-    assert resumes.current().id == tailored.id  # newest overall
-    assert resumes.original().id == newer.id  # but never the tailored one
-    resumes.make_default(older.id, now=NOW + timedelta(3))
-    resumes.make_default(tailored.id, now=NOW + timedelta(4))
-    assert resumes.current().id == tailored.id
-    assert resumes.original().id == older.id  # their own last default
 
 
 def test_an_older_resumes_table_gains_the_new_columns(db):

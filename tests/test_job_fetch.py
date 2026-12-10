@@ -12,7 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from daily_agent.feed.job_fetch import FetchedJob, _workday_api, fetch_job, page_job
-from daily_agent.feed.job_postings import APPROVED, NEW, JobPostings, NewPosting
+from daily_agent.feed.job_postings import NEW, READY, JobPostings, NewPosting
 from daily_agent.web.app import create_app
 
 WORKDAY_LINK = (
@@ -266,8 +266,8 @@ def test_a_pasted_link_is_read_approved_and_typed_values_win(db):
     res = client.post("/jobs", data={"url": WORKDAY_LINK, "title": "", "company": ""})
     assert res.status_code == 303 and seen == [WORKDAY_LINK]
     store = JobPostings(db)
-    (posting,) = store.by_state(APPROVED)
-    assert res.headers["location"] == f"/jobs?tab=resume#job-{posting.id}"
+    (posting,) = store.by_state(READY)  # approved: Ready to apply (#283)
+    assert res.headers["location"] == f"/jobs?tab=ready#job-{posting.id}"
     assert (posting.title, posting.company, posting.location) == (
         "Software Engineer",
         "Morningstar",
@@ -289,7 +289,7 @@ def test_a_pasted_link_is_read_approved_and_typed_values_win(db):
         "Morningstar",  # read
         "Pune",  # typed
     )
-    assert other.state == APPROVED
+    assert other.state == READY
 
 
 def test_a_duplicate_paste_leaves_the_job_as_it_is(db):
@@ -307,7 +307,7 @@ def test_a_duplicate_paste_leaves_the_job_as_it_is(db):
     client = app_with(db, FetchedJob("Software Engineer", "Morningstar", "Mumbai"), [])
     res = client.post("/jobs", data={"url": WORKDAY_LINK})
     assert res.headers["location"] == f"/jobs?tab=matches#job-{there.id}"
-    assert store.get(there.id).state == NEW and len(store.by_state(APPROVED)) == 0
+    assert store.get(there.id).state == NEW and len(store.by_state(READY)) == 0
 
 
 def test_an_unreadable_link_asks_for_the_title_and_company(db):

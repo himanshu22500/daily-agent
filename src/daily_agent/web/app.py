@@ -39,17 +39,8 @@ from starlette.templating import Jinja2Templates
 from ..agents.company_researcher import SECTIONS as RESEARCH_SECTIONS
 from ..feed.company_research import ResearchStore
 from ..feed.contact_import import add_people
-from ..feed.resume import MAX_BANK, ResumeError, Resumes, bank_fingerprint
-from ..feed.resume_drafts import (
-    DraftError,
-    DraftStore,
-    approved_from_form,
-    default_label,
-    render_html as render_resume_doc,
-)
+from ..feed.resume import MAX_BANK, ResumeError, Resumes
 from ..feed.resume_image import PreviewError, first_page_png
-from ..feed.resume_prep import PrepStore as ResumePrepStore
-from ..feed.resume_tailoring import TailorStore
 from ..feed.messages import (
     CHANNELS,
     FIND_OUTREACH,
@@ -107,7 +98,7 @@ from ..feed.job_applications import (
     application_target,
 )
 from ..feed.job_apply import retry as retry_application
-from ..feed.job_loops import APPLYING, JOBS, LOOPS, QUICK, RESUMES, JobLoops
+from ..feed.job_loops import APPLYING, JOBS, LOOPS, QUICK, JobLoops
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
 from ..feed.prep import PrepStore, PrepSync
@@ -118,7 +109,7 @@ from ..feed.prep_tracks import DESIGN, DSA, RESUME, TRACKS, slug
 from ..feed.prep_view import reveal_label, steps_of, tag_label
 from ..feed.questions import QuestionError, QuestionStore, QuestionSync
 from ..feed.ratings import DOWN, UP, Ratings
-from ..feed.story_queue import now_utc, sync_forever
+from ..feed.story_queue import sync_forever
 from ..feed.videos import VideoStore, VideoSync
 from ..feed.web_feed import FOR_YOU, INTERVIEW, PREP_TYPES, VIEWS, WebFeed
 from ..sources.instagram import InstagramAuthError, InstagramError, is_instagram_link
@@ -163,8 +154,9 @@ MAX_JOB_FORM = 64 * 1024  # notes can be long
 # A pasted job description (up to 50,000 characters) or the answers bank.
 MAX_POSTING_FORM = 400 * 1024
 # The jobs inbox's tabs (#192): which posting states each one lists. An
-# approved job is in Resume until its resume is final, then Ready to apply
-# (#232); an auto-apply attempt that handed it back (failed) is there too.
+# approved job goes straight to Ready to apply (#283); it's in Resume only
+# while the reader changes its resume (#232). An auto-apply attempt that
+# handed it back (failed) is in Ready to apply too.
 _JOB_TABS: dict[str, tuple[str, tuple[str, ...]]] = {
     "matches": ("Matches", (JOB_SCORED, JOB_NEW)),
     "resume": ("Resume", (JOB_APPROVED,)),
@@ -172,11 +164,6 @@ _JOB_TABS: dict[str, tuple[str, tuple[str, ...]]] = {
     "applied": ("Applied", (JOB_APPLIED,)),
     "skipped": ("Skipped", (JOB_SKIPPED, JOB_EXPIRED)),
 }
-
-
-# States a site-applied job (#238, #240) is hidden in: still on its way to
-# applied.
-_SITE_WAITING = (JOB_NEW, JOB_SCORED, JOB_APPROVED, JOB_READY)
 
 
 def _job_tab(state: str) -> str:
@@ -397,9 +384,6 @@ def create_app(
     mail = MessageStore(db_path)
     chat_jobs = JobQueue(db_path)
     resumes = Resumes(db_path)
-    tailoring = TailorStore(db_path)
-    drafts = DraftStore(db_path)
-    resume_preps = ResumePrepStore(db_path)  # the Mac's resume work (#233)
     research = ResearchStore(db_path)
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
@@ -427,7 +411,7 @@ def create_app(
     ask_wake = asyncio.Event()
     # The job pipeline's loops (#259), each woken when the reader acts.
     job_wakes = {stage: asyncio.Event() for stage in LOOPS}
-    find_wake, resume_wake = job_wakes[JOBS], job_wakes[RESUMES]
+    find_wake = job_wakes[JOBS]
     apply_wake, quick_wake = job_wakes[APPLYING], job_wakes[QUICK]
 
     def post_media(key: str):
@@ -1364,14 +1348,6 @@ def create_app(
         tab = tab if tab in _JOB_TABS else "matches"
         counts = postings.counts()
         listed = postings.by_state(*_JOB_TABS[tab][1], best_first=tab == "matches")
-        # Jobs applied to on their site (Instahyre #238, Naukri #240) aren't
-        # listed until they're applied, skipped or handed back: the Mac
-        # applies.
-        on_site = [p for p in postings.by_state(*_SITE_WAITING) if p.applies_on_site]
-        for p in on_site:
-            counts[p.state] = counts.get(p.state, 0) - 1
-        hidden = {p.id for p in on_site}
-        listed = [p for p in listed if p.id not in hidden]
         return _jobs_page(
             request,
             "jobs.html",
@@ -1386,24 +1362,13 @@ def create_app(
                 "packets": applications.latest_for(p.id for p in listed),
                 # Apply in my Chrome (#243): the latest run per job.
                 "chrome": chrome_runs.latest_for(p.id for p in listed),
-                # The resume Claude picked per job (#215), by id.
+                # The resume picked per job (#283: by its language), by id.
                 "resumes_by_id": {r.id: r for r in resumes.all()},
-                # Resume tailoring plans (#216) and tailored drafts (#220).
-                "tailored": tailoring.for_postings(p.id for p in listed),
-                "drafts": drafts.for_postings(p.id for p in listed),
-                "preps": resume_preps.for_postings(p.id for p in listed),
-                # Nothing is tailored until the bank has their work (#268).
-                "bank_empty": not resumes.bank().strip(),
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
-                # Naukri / Instahyre checks that stopped (#236): what to do.
+                # Naukri checks that stopped (#236): what to do.
                 "portal_stops": _portal_stops(),
-                # Jobs the Mac will apply to on their site (#238, #240).
-                "site_applying": sum(p.state != JOB_NEW for p in on_site),
-                "site_names": " and ".join(
-                    sorted({p.source_label for p in on_site if p.state != JOB_NEW})
-                ),
                 "error": error,
                 "form": form or {},
                 # Watched careers boards (#194).
@@ -1455,19 +1420,19 @@ def create_app(
                 raise PostingError(
                     "Couldn't read this job from its link. Type its title and "
                     "company (and paste the job description, so Claude can "
-                    "tailor your resume to it)."
+                    "score it and the right resume is picked)."
                 )
             new = manual_posting(form)
             added = await run_in_threadpool(postings.add, new)
             found = added or await run_in_threadpool(postings.duplicate_of, new)
             if added is not None:
-                # Pasted means wanted: approved straight away, so the Mac's
-                # resume prep picks and tailors its resume.
-                found = await run_in_threadpool(postings.approve, added.id)
+                # Pasted means wanted: approved straight away, to Ready to
+                # apply with the resume for its language (#283).
+                found = await run_in_threadpool(_approve, added.id)
         except PostingError as exc:
             return _jobs_inbox(request, error=str(exc), form=form, status=400)
         if added is not None:
-            resume_wake.set()  # the Mac starts on its resume on its next pass
+            quick_wake.set()  # Apply in my Chrome may queue it at once
         if found is None:  # added and deleted meanwhile; nothing to show
             return RedirectResponse("/jobs", status_code=303)
         return RedirectResponse(
@@ -1475,9 +1440,9 @@ def create_app(
         )
 
     async def job_action(request: Request) -> Response:
-        """A job's ``do=approve|skip|unskip|applied``; ``do=ready`` sends its
-        picked resume as is (Ready to apply), ``do=reopen`` goes back to
-        change it (#232)."""
+        """A job's ``do=approve|skip|unskip|applied``; ``do=ready`` sends the
+        chosen resume (``resume_id``, else its pick) and moves it to Ready to
+        apply, ``do=reopen`` goes back to change it (#232)."""
         if not _same_origin(request):
             return PlainTextResponse("Cross-site request refused.", status_code=403)
         posting_id = request.path_params["id"]
@@ -1485,7 +1450,7 @@ def create_app(
         do = form.get("do", "")
         try:
             if do == "approve":
-                done = await run_in_threadpool(postings.approve, posting_id)
+                done = await run_in_threadpool(_approve, posting_id)
             elif do == "skip":
                 done = await run_in_threadpool(
                     postings.skip, posting_id, form.get("reason", "")
@@ -1494,9 +1459,7 @@ def create_app(
                 done = await run_in_threadpool(postings.unskip, posting_id)
             elif do == "ready":
                 done = await run_in_threadpool(
-                    lambda: postings.mark_ready(
-                        posting_id, why=_sent_as_is(postings.get(posting_id))
-                    )
+                    _send_resume, posting_id, str(form.get("resume_id") or "")
                 )
             elif do == "reopen":
                 done = await run_in_threadpool(postings.reopen_resume, posting_id)
@@ -1572,9 +1535,29 @@ def create_app(
             chrome_runs.stop(posting_id)
         return posting
 
-    def _sent_as_is(posting) -> str:
-        """The reason kept for a resume sent as is: the pick's own, if any."""
-        return (posting.resume_why if posting else "") or "Sent as is"
+    def _approve(posting_id: str):
+        """Approve a job (straight to Ready to apply, #283), picking its
+        resume by language when it has none (pasted, never scored) or its
+        pick was deleted since."""
+        posting = postings.get(posting_id)
+        if posting is None:
+            raise KeyError(posting_id)
+        if posting.resume_id and resumes.get(posting.resume_id) is not None:
+            return postings.approve(posting_id)
+        picked, why = resumes.pick(posting.title, posting.description)
+        return postings.approve(posting_id, picked.id if picked else "", why)
+
+    def _send_resume(posting_id: str, chosen: str):
+        """Ready to apply with ``chosen`` (one of the reader's resumes), or
+        the job's pick as is."""
+        posting = postings.get(posting_id)
+        if posting is None:
+            raise KeyError(posting_id)
+        if chosen and chosen != posting.resume_id:
+            if resumes.get(chosen) is None:
+                raise PostingError("That resume isn't there any more.")
+            return postings.mark_ready(posting_id, chosen, "Your choice")
+        return postings.mark_ready(posting_id, why=posting.resume_why or "Sent as is")
 
     async def jobs_boards(request: Request) -> Response:
         """Watch a careers board: a pasted link and an optional company."""
@@ -1604,174 +1587,6 @@ def create_app(
         except KeyError:
             return PlainTextResponse("No such board.", status_code=404)
         return RedirectResponse("/jobs?boards=1#boards", status_code=303)
-
-    # --- resume tailoring (#216) ------------------------------------------ #
-    def _tailor_page(request, posting, *, error="", status=200):
-        found = tailoring.get(posting.id)
-        plan = found.plan if found else None
-        bank = resumes.bank()
-        # What "Send it as is" sends, previewed under its dropdown (#230).
-        picked = resumes.for_job(posting.resume_id)
-        draft = drafts.get(posting.id)
-        return _jobs_page(
-            request,
-            "job_tailor.html",
-            {
-                "p": posting,
-                "export_label": (draft.export_label if draft else "")
-                or default_label(posting.title, posting.company),
-                "t": found,
-                "picked": picked,
-                "selected": picked,
-                "resumes": resumes.all(),
-                # #268: a plan is written from the bank alone.
-                "bank_empty": not bank.strip(),
-                "old_plan": plan is not None and not plan.from_bank,
-                "bank_changed": plan is not None
-                and plan.from_bank
-                and plan.bank != bank_fingerprint(bank),
-                "draft": draft,
-                "saved_resume": (
-                    resumes.get(draft.saved_resume_id)
-                    if draft and draft.saved_resume_id
-                    else None
-                ),
-                "error": error,
-            },
-            status,
-        )
-
-    async def job_tailor(request: Request) -> Response:
-        """A job's resume tailoring plan and its resume draft (GET). POST:
-        ask for a plan (from the experience bank, #268), send a ``resume`` as
-        is (``do=as_is``), or act on the draft (#220): ``do=build`` with the
-        approved lines, ``do=revise`` with ``notes``,
-        ``do=save`` with ``name``, ``do=export`` with ``folder`` (a copy in
-        the resumes folder on the Mac, #228), ``do=discard``."""
-        posting = postings.get(request.path_params["id"])
-        if posting is None:
-            return PlainTextResponse("No such job.", status_code=404)
-        if request.method == "GET":
-            return _tailor_page(request, posting)
-        if not _same_origin(request):
-            return PlainTextResponse("Cross-site request refused.", status_code=403)
-        form = await _form(request, MAX_POSTING_FORM)
-        do = form.get("do", "")
-        here = f"/jobs/{posting.id}/tailor"
-        try:
-            if do == "build":
-                found = tailoring.get(posting.id)
-                if found is None or found.plan is None:
-                    raise DraftError("There's no plan to build from yet.")
-                if not found.plan.from_bank:
-                    raise DraftError(
-                        "This plan was made against one of your resumes. Make a "
-                        "new plan: it's built from your experience bank."
-                    )
-                approved = approved_from_form(found.plan, form)
-                await run_in_threadpool(
-                    lambda: drafts.build(posting.id, "", approved, now=now_utc())
-                )
-                here += "#draft"
-            elif do == "revise":
-                await run_in_threadpool(
-                    lambda: drafts.revise(
-                        posting.id, form.get("notes", ""), now=now_utc()
-                    )
-                )
-                here += "#draft"
-            elif do == "save":
-                await run_in_threadpool(
-                    lambda: drafts.save(posting.id, form.get("name", ""), now=now_utc())
-                )
-                here += "#draft"
-            elif do == "export":
-                await run_in_threadpool(
-                    lambda: drafts.export(
-                        posting.id, form.get("folder", ""), now=now_utc()
-                    )
-                )
-                here += "#draft"
-            elif do == "discard":
-                await run_in_threadpool(drafts.discard, posting.id)
-            elif do == "as_is":  # this resume is final (#232)
-                chosen = str(form.get("resume") or "") or posting.resume_id
-                if resumes.get(chosen) is None:
-                    return PlainTextResponse("No such resume.", status_code=404)
-                why = (
-                    _sent_as_is(posting)
-                    if chosen == posting.resume_id
-                    else "Your choice, sent as is"
-                )
-                try:
-                    await run_in_threadpool(
-                        lambda: postings.mark_ready(posting.id, chosen, why)
-                    )
-                except PostingError as exc:
-                    return _tailor_page(request, posting, error=str(exc), status=400)
-                return RedirectResponse(
-                    f"/jobs?tab=ready#job-{posting.id}", status_code=303
-                )
-            elif do in ("", "tailor"):  # waits while the bank is empty (#268)
-                await run_in_threadpool(
-                    lambda: tailoring.request(posting.id, now=now_utc())
-                )
-            else:
-                return PlainTextResponse("Unknown action.", status_code=400)
-        except KeyError:
-            return PlainTextResponse("No draft yet.", status_code=404)
-        except DraftError as exc:
-            return _tailor_page(request, posting, error=str(exc), status=400)
-        if do == "export":
-            quick_wake.set()  # copied to the folder at once, even mid-build
-        elif do != "discard":
-            resume_wake.set()  # the Mac picks it up on its next pass
-        return RedirectResponse(here, status_code=303)
-
-    def job_resume_file(request: Request) -> Response:
-        """The LaTeX draft's PNG preview, compiled PDF or source (#224)."""
-        posting_id, kind = request.path_params["id"], request.path_params["kind"]
-        draft = drafts.get(posting_id)
-        if draft is None or not draft.tex:
-            return PlainTextResponse("No LaTeX draft yet.", status_code=404)
-        if kind == "tex":
-            name = (draft.tex_file or "resume.tex").removesuffix(".tex")
-            return Response(
-                draft.tex,
-                media_type="text/plain; charset=utf-8",
-                headers={
-                    "Content-Disposition": f'attachment; filename="{name}_tailored.tex"',
-                    "Cache-Control": "no-store",
-                },
-            )
-        data = drafts.blob(posting_id, "preview" if kind == "png" else "pdf")
-        if not data:
-            return PlainTextResponse("Not there yet.", status_code=404)
-        return Response(
-            data,
-            media_type="image/png" if kind == "png" else "application/pdf",
-            headers={
-                "Content-Disposition": "inline",
-                "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "no-store",
-            },
-        )
-
-    def job_resume_doc(request: Request) -> Response:
-        """The draft resume as its own page (the preview's iframe)."""
-        draft = drafts.get(request.path_params["id"])
-        if draft is None or draft.doc is None:
-            return PlainTextResponse("No resume draft yet.", status_code=404)
-        return Response(
-            render_resume_doc(draft.doc),
-            media_type="text/html",
-            headers={
-                # Model-written text: inline styles only, nothing else runs.
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
-                "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "no-store",
-            },
-        )
 
     # --- applications the Mac prepares and sends (#197) -------------------- #
     def _apply_page(request, posting, *, error="", typed=None, status=200):
@@ -2516,9 +2331,6 @@ def create_app(
             Route("/jobs/boards/{id}", jobs_board, methods=["POST"]),
             Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
-            Route("/jobs/{id}/tailor", job_tailor, methods=["GET", "POST"]),
-            Route("/jobs/{id}/resume.html", job_resume_doc),
-            Route("/jobs/{id}/resume.{kind:str}", job_resume_file),
             Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),
             Route("/people", people, methods=["GET", "POST"]),
             Route("/people/{id}", person, methods=["GET", "POST"]),

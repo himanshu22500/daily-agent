@@ -36,9 +36,6 @@
   {% endfor %}
 </nav>
 {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-{% if tab == "matches" and site_applying %}
-<p class="dim small site-applying">{{ site_applying }} {{ site_names }} job{{ "" if site_applying == 1 else "s" }} the Mac will apply to on the site itself (it sends the resume on your profile there); they show under Applied once sent.</p>
-{% endif %}
 {% if tab == "matches" %}
 <details class="add-box"{% if form %} open{% endif %}>
   <summary><span class="add-plus" aria-hidden="true">+</span> Add a job</summary>
@@ -50,7 +47,7 @@
       <label class="field"><span>Location (optional)</span><input name="location" value="{{ form.get('location', '') }}" maxlength="200" placeholder="Read from the link"></label>
       <label class="field field-wide"><span>Description (optional)</span><textarea name="description" rows="5" maxlength="50000" placeholder="Read from the link; paste the job post if it can't be">{{ form.get('description', '') }}</textarea></label>
     </div>
-    <p class="dim small">Just the link is enough: the job's title, company, location and description are read from it, and anything you type wins. It goes straight to Resume, where your Mac picks and tailors the resume for it.</p>
+    <p class="dim small">Just the link is enough: the job's title, company, location and description are read from it, and anything you type wins. It goes straight to Ready to apply, with the resume for the language it asks for.</p>
     <div class="form-bar"><button type="submit" class="btn-primary">Add job</button></div>
   </form>
 </details>
@@ -111,45 +108,10 @@
     </ul>
     {% endif %}
     {% set cv = resumes_by_id.get(p.resume_id) %}
-    {% set d = drafts.get(p.id) %}
-    {% if cv and p.state in ("ready", "failed") and not p.applies_on_site %}
-    <p class="job-resume small is-final"><span aria-hidden="true">✓</span> Final resume: <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">📄 {{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
-    {% if d and d.exported_current and d.saved_resume_id == cv.id %}<p class="small dim job-folder">📁 <code class="export-path">{{ d.exported_to }}</code></p>{% endif %}
-    {% set fin = preps.get(p.id) %}
-    {% if fin and fin.finalised %}<p class="small dim job-folder"><span class="spark" aria-hidden="true">✦</span> {% if fin.error %}Original sent automatically: {{ fin.error }}{% else %}Tailored resume finalised automatically{% endif %}</p>{% endif %}
-    {% elif cv and p.state in ("scored", "approved") %}
+    {% if cv and p.state in ("ready", "failed") %}
+    <p class="job-resume small is-final"><span aria-hidden="true">✓</span> Resume: <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">📄 {{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
+    {% elif cv and p.state == "scored" %}
     <p class="job-resume small"><span aria-hidden="true">📄</span> Send <a href="/resume/{{ cv.id }}.pdf" target="_blank" rel="noopener">{{ cv.label }}</a>{% if p.resume_why %} <span class="dim">· {{ p.resume_why }}</span>{% endif %}</p>
-    {% endif %}
-    {% set t = tailored.get(p.id) %}
-    {% set prep = preps.get(p.id) if p.state == "approved" else none %}
-    {% if prep and prep.state == "failed" %}
-    <p class="form-error small">Couldn't settle the resume on your Mac: {{ prep.error }}. Work on it by hand below.</p>
-    {% elif prep and prep.state in ("planning", "built") and prep.why %}
-    <p class="small job-prep"><span class="spark" aria-hidden="true">✦</span> Claude tailors it; you pick the original or the tailored one. <span class="dim">{{ prep.why }}</span></p>
-    {% endif %}
-    {% if resumes_by_id and p.state in ("scored", "approved") %}
-    <div class="job-tailor small">
-      {% if bank_empty and not (d and d.has_version) %}
-      <span class="dim">Tailoring waits for your work: <a href="/resume#bank">add it to the experience bank</a> first.</span>
-      {% elif prep and prep.deciding %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is planning a resume for this job from your experience bank.</span>
-      {% elif d and d.state in ("build", "building") %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is {{ "revising" if d.has_version else "writing" }} your tailored resume.</span>
-      {% elif d and d.state in ("save", "saving") %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Your Mac is finalising the resume.</span>
-      {% elif d and d.state == "ready" %}
-      <a href="/jobs/{{ p.id }}/tailor#draft"><span class="spark" aria-hidden="true">✦</span> Tailored resume ready to review{% if d.version > 1 %} (version {{ d.version }}){% endif %} →</a>
-      {% elif t and t.plan %}
-      <a href="/jobs/{{ p.id }}/tailor"><span class="spark" aria-hidden="true">✦</span> Resume plan: {{ t.plan.edits|length }} {{ "line" if t.plan.from_bank else "edit" }}{{ "" if t.plan.edits|length == 1 else "s" }}{% if t.plan.stretches %} · {{ t.plan.stretches|length }} stretch{{ "" if t.plan.stretches|length == 1 else "es" }}{% endif %}{% if t.plan.gaps %} · {{ t.plan.gaps|length }} gap{{ "" if t.plan.gaps|length == 1 else "s" }}{% endif %}{% if t.plan.keywords_missing %} · {{ t.plan.keywords_missing|length }} missing keyword{{ "" if t.plan.keywords_missing|length == 1 else "s" }}{% endif %} →</a>
-      {% elif t and t.waiting %}
-      <span class="ai-head"><span class="spark pulse" aria-hidden="true">✦</span> Claude is writing a resume for this job from your experience bank.</span>
-      {% else %}
-      <form method="post" action="/jobs/{{ p.id }}/tailor" class="inline-form-left">
-        {% if t and t.state == "failed" %}<span class="form-error">Tailoring failed ({{ t.error }}).</span> {% endif %}
-        <button type="submit" class="act">✦ Tailor resume to this JD</button>
-      </form>
-      {% endif %}
-    </div>
     {% endif %}
     {% if p.state == "new" %}
     {% if p.unscorable %}<p class="form-error small">Couldn't score it: {{ p.score_error }}</p>
@@ -239,8 +201,12 @@
       <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
       {% elif p.state == "approved" %}
       {% if resumes_by_id %}
-      <a class="act act-go" href="/jobs/{{ p.id }}/tailor{{ '#draft' if d and d.has_version else '' }}">{{ "Review the resume" if d and d.has_version else "Work on the resume" }} →</a>
-      {% if cv %}<button type="submit" name="do" value="ready" class="act" title="{{ cv.label }} is final: move the job to Ready to apply">{{ "Send the original as is" if d and d.has_version else "Send it as is" }}</button>{% endif %}
+      <label class="job-pick small"><span>Resume</span>
+        <select name="resume_id">
+          {% for r in resumes_by_id.values() %}<option value="{{ r.id }}"{% if r.id == (cv.id if cv else "") %} selected{% endif %}>{{ r.label }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit" name="do" value="ready" class="act act-go" title="Send this resume: move the job to Ready to apply">Send it</button>
       {% endif %}
       <button type="submit" name="do" value="applied" class="act act-quiet">I applied</button>
       <button type="submit" name="do" value="skip" class="act">Skip</button>
@@ -251,17 +217,11 @@
       <a class="act act-go" href="/jobs/{{ p.id }}/apply">{{ "Your answers" if app.state == "needs_you" else "See it" }}</a>
       <button type="submit" name="do" value="retry" class="act">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
       {% endif %}
-      {% if p.applies_on_site %}
-      {# The site sends the resume on the reader's profile (#238, #240): the Mac tries again. #}
-      <button type="submit" name="do" value="ready" class="act" title="Your Mac applies on {{ p.source_label }} again">Try again</button>
-      <button type="submit" name="do" value="applied" class="act">I applied</button>
-      {% else %}
-      {% if not (cr and cr.open) %}
+      {% if not p.applies_on_site and not (cr and cr.open) %}
       <button type="submit" name="do" value="chrome" class="act act-go" title="Claude fills it in your own Chrome on the Mac; you watch, and step in when it's stuck">{{ "Try again in my Chrome" if cr else "Apply in my Chrome" }}</button>
       {% endif %}
       <button type="submit" name="do" value="applied" class="act">I applied</button>
       <button type="submit" name="do" value="reopen" class="act act-quiet">Change the resume</button>
-      {% endif %}
       <button type="submit" name="do" value="skip" class="act">Skip</button>
       {% elif p.state == "skipped" %}
       <button type="submit" name="do" value="unskip" class="act">Un-skip</button>
@@ -273,9 +233,9 @@
 {% elif tab == "matches" %}
 <p class="empty-note">No matches yet. Jobs you add here, and later from LinkedIn alerts and company job boards, are scored by Claude on your Mac and listed best first.</p>
 {% elif tab == "resume" %}
-<p class="empty-note">No resumes to settle. Approve a match and it comes here until its resume is final: send one as is, or tailor it and finalise.</p>
+<p class="empty-note">No resumes to change. An approved job goes straight to Ready to apply with the resume for its language; "Change the resume" brings it here to send another.</p>
 {% elif tab == "ready" %}
-<p class="empty-note">Nothing ready to apply. A job lands here once its resume is final; then all that's left is applying on the site.</p>
+<p class="empty-note">Nothing ready to apply. A job lands here once you approve it, with the resume for its language; then all that's left is applying on the site.</p>
 {% elif tab == "applied" %}
 <p class="empty-note">No applications yet. "I applied" adds the company to Companies, at Applied.</p>
 {% else %}

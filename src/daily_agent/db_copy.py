@@ -53,9 +53,6 @@ STORE_MODULES = (
     "questions",
     "ratings",
     "resume",
-    "resume_drafts",
-    "resume_prep",
-    "resume_tailoring",
     "videos",
     "web_feed",
 )
