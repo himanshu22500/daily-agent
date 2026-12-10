@@ -1,19 +1,19 @@
 """The reader's resumes, kept in the app (#186, #215).
 
-Upload PDFs on the Resume page, each with a name ("Backend", "Full-stack"):
-one resume can't hold everything from every job and still fit different
-roles, so the reader keeps several. One is the default (the one they last
-chose with "Make default", else the newest upload); outreach and the
-assistant use it. For a job, Claude's matcher picks the best of them
-(``job_postings.resume_id``) and applying attaches that one.
+Upload PDFs on the Resume page, each with a name. The reader keeps one
+resume per language they apply with, named for it ("Python", "Node.js",
+"Go", "Java"; #283), the same resume but for the Skills section. One is the
+default (the one they last chose with "Make default", else the newest
+upload); outreach and the assistant use it. For a job, ``pick_resume`` picks
+the one for the language the post asks for most, without asking Claude (the
+default when the post names none), and applying attaches that one
+(``job_postings.resume_id``). Resumes aren't tailored per job any more
+(#283; #216-#279 did).
 
 The **experience bank** (``experience_bank``) is one free-text note of
 everything the reader has worked on and approved: employers, titles, dates,
-education, projects, numbers. It's the one record of their work (#268): the
-resume tailor (#216) and writer (#220) build every tailored resume from it
-alone, never from the uploaded resumes or ones tailored for other jobs, so a
-stretch written for one job can't come back as a fact for the next. The
-matcher reads it too.
+education, projects, numbers. It's the one record of their work (#268). The
+matcher reads it, and Apply in my Chrome sends it to Claude.
 
 Each file lives in the shared database (base64 text, so SQLite and Postgres
 store it the same way), so the feed server shows and serves it and the Mac
@@ -29,10 +29,10 @@ resume (``parse_check``) and shown on the Resume page.
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,7 +47,7 @@ from .resume_check import Problem
 MAX_BYTES = 5 * 1024 * 1024
 MAX_TEXT = 20_000
 MAX_NAME = 60
-MAX_BANK = 60_000  # the whole bank goes to the tailor and writer (#268)
+MAX_BANK = 60_000
 
 
 class ResumeError(ValueError):
@@ -68,7 +68,7 @@ class ResumeRow(SQLModel, table=True):
     name: str = ""
     default_at: str = ""
     # #220: the job posting a tailored resume was built for ("" = a base
-    # resume the reader uploaded).
+    # resume the reader uploaded). Tailoring is gone (#283); the column stays.
     made_for: str = ""
     # #226: what resume parsers would trip on (resume_check.dumps); "" = not
     # checked yet. Added to older tables by ``Resumes._migrate``.
@@ -162,12 +162,6 @@ def _checked(data: bytes) -> str:
         return resume_check.dumps(resume_check.check(data))
     except Exception:  # noqa: BLE001 - a check must never block an upload
         return ""
-
-
-def bank_fingerprint(text_: str) -> str:
-    """A short fingerprint of the bank's text: a plan made from another
-    text is out of date (#268)."""
-    return hashlib.sha1(str(text_ or "").encode()).hexdigest()[:12]
 
 
 def clean_filename(name: str) -> str:
@@ -274,22 +268,6 @@ class Resumes:
         versions = self.all()
         return versions[0] if versions else None
 
-    def original(self) -> Resume | None:
-        """The reader's default among the resumes they uploaded, never one
-        tailored to a job (#268): the one they last made default, else their
-        newest upload. It's what goes as is when tailoring fails, and its
-        LaTeX twin is the format a tailored resume is written in."""
-        with session_scope(self._engine) as session:
-            rows = session.exec(
-                select(ResumeRow.id, ResumeRow.default_at, ResumeRow.uploaded_at).where(
-                    (ResumeRow.made_for == "") | (ResumeRow.made_for.is_(None))
-                )
-            ).all()
-        if not rows:
-            return None
-        best = max(rows, key=lambda r: (r[1] or "", r[2] or "", r[0]))
-        return self.get(best[0])
-
     def get(self, resume_id: str) -> Resume | None:
         return next((r for r in self.all() if r.id == resume_id), None)
 
@@ -297,6 +275,10 @@ class Resumes:
         """The resume picked for a job, or the default if there's no pick
         (or it was deleted since)."""
         return (self.get(resume_id) if resume_id else None) or self.current()
+
+    def pick(self, title: str, description: str) -> tuple[Resume | None, str]:
+        """The resume to send for a job, and why (``pick_resume``)."""
+        return pick_resume(title, description, self.all())
 
     def file(self, resume_id: str) -> tuple[str, bytes] | None:
         with session_scope(self._engine) as session:
@@ -365,3 +347,110 @@ class Resumes:
                 row.text, row.updated_at = cleaned, stamp
                 session.add(row)
         return cleaned
+
+
+# --- the resume for a job's language (#283) ------------------------------------------ #
+# Each language: how a resume's name says it's that one, and how a job post
+# asks for it (with a weight: the language itself counts 1; its frameworks,
+# or what a frontend might use too, count less).
+_Patterns = tuple[tuple[re.Pattern, float], ...]
+_I = re.IGNORECASE
+LANGUAGES: tuple[tuple[str, re.Pattern, _Patterns], ...] = (
+    (
+        "Python",
+        re.compile(r"\bpython\b", _I),
+        (
+            (re.compile(r"\bpython\b", _I), 1.0),
+            (re.compile(r"\b(?:django|fastapi|flask)\b", _I), 0.5),
+        ),
+    ),
+    (
+        "Node.js",
+        re.compile(r"\bnode(?:\.?js)?\b|\bjavascript\b|\btypescript\b", _I),
+        (
+            (re.compile(r"\bnode(?:\.|\s)?js\b", _I), 1.0),
+            # "Node" as a name ("Node, Go"), not a graph's or a cluster's node.
+            (re.compile(r"(?<![\w.-])Node(?![\w-]|\.?\s?js)"), 1.0),
+            (re.compile(r"\b(?:nest|express)(?:\.|\s)?js\b", _I), 0.5),
+            # A full-stack post's frontend says these too: they count least.
+            (re.compile(r"\b(?:javascript|typescript)\b", _I), 0.25),
+        ),
+    ),
+    (
+        "Go",
+        re.compile(r"\bgo(?:lang)?\b", _I),
+        (
+            (re.compile(r"\bgolang\b", _I), 1.0),
+            # "Go" as a name, never "go-to-market", "go live" or "go beyond".
+            (
+                re.compile(
+                    r"(?<![\w-])Go(?![\w-])"
+                    r"(?!\s+(?:to|live|beyond|ahead|above|through|deep|further)\b)"
+                ),
+                1.0,
+            ),
+        ),
+    ),
+    (
+        "Java",
+        re.compile(r"\bjava\b(?![\s-]*script)", _I),
+        (
+            (re.compile(r"\bjava\b(?![\s-]*script)", _I), 1.0),
+            (
+                re.compile(r"\b(?:spring(?:\s*boot)?|j2ee|hibernate|kotlin|jvm)\b", _I),
+                0.5,
+            ),
+        ),
+    ),
+)
+TITLE_WEIGHT = 3.0  # a language in the job's title counts this many times
+
+
+def language_of(resume: Resume) -> str:
+    """The language a resume's name says it's for ("" for none)."""
+    for language, named, _asks in LANGUAGES:
+        if named.search(resume.label):
+            return language
+    return ""
+
+
+def language_counts(title: str, description: str) -> dict[str, float]:
+    """How much a job post asks for each language (0 when it doesn't)."""
+    counts: dict[str, float] = {}
+    for language, _named, asks in LANGUAGES:
+        total = 0.0
+        for pattern, weight in asks:
+            total += weight * (
+                TITLE_WEIGHT * len(pattern.findall(title or ""))
+                + len(pattern.findall(description or ""))
+            )
+        counts[language] = total
+    return counts
+
+
+def pick_resume(
+    title: str, description: str, resumes: Sequence[Resume]
+) -> tuple[Resume | None, str]:
+    """The resume to send for a job (#283), and a one-line why: the one for
+    the language the post asks for most (``LANGUAGES``), else the default
+    (the first of ``resumes``, as ``Resumes.all`` lists them). No Claude
+    call: the reader's resumes differ only in the language they list."""
+    if not resumes:
+        return None, ""
+    default = next((r for r in resumes if r.is_default), resumes[0])
+    by_language: dict[str, Resume] = {}
+    for resume in resumes:
+        language = language_of(resume)
+        if language and language not in by_language:
+            by_language[language] = resume
+    counts = language_counts(title, description)
+    asked = {lang: n for lang, n in counts.items() if n > 0 and lang in by_language}
+    if not asked:
+        return default, "Your default: the post asks for none of your languages"
+    top = max(asked.values())
+    leaders = [lang for lang, n in asked.items() if n == top]
+    if language_of(default) in leaders:
+        chosen = language_of(default)  # a tie goes to the default
+    else:
+        chosen = leaders[0]
+    return by_language[chosen], f"The post asks for {chosen}"

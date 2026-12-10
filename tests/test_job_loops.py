@@ -1,12 +1,11 @@
 """The job pipeline's own loops (#259), offline.
 
 - The loop split: the Ask loop keeps questions, interviews, the assistant,
-  research and messages; find + score, resume work, applying, and the quick
-  things (Apply in my Chrome starts, folder copies) each run in a loop of
-  their own, and the reader's actions wake the right one.
+  research and messages; find + score, applying, and the quick things
+  (Apply in my Chrome starts) each run in a loop of their own, and the
+  reader's actions wake the right one.
 - Scoring runs a few Claude calls at once, never more than ``parallel``.
-- The Naukri / Instahyre sources and applies take turns with the jobs
-  browser's profile.
+- Openers of the jobs browser's profile take turns.
 - The Claude plan's limit: the reset time is read from the error, every call
   then fails fast until it, and claimed work goes back without counting an
   attempt.
@@ -27,14 +26,6 @@ import pytest
 from sqlmodel import Session
 from starlette.testclient import TestClient
 from test_jobs_inbox import NOW, TODAY, job
-from test_portal_apply import NOW as SITE_NOW
-from test_portal_apply import FakeInstahyre, applier
-from test_portal_apply import add as add_site_job
-from test_resume_drafts import APPROVED as EDITS
-from test_resume_drafts import _printer, _writer
-from test_resume_drafts import _setup as draft_setup
-from test_resume_prep import _setup as prep_setup
-from test_resume_tailoring import _setup as tailor_setup
 
 from daily_agent import cli
 from daily_agent.agents.claude_code import (
@@ -55,26 +46,19 @@ from daily_agent.feed.job_apply import ApplySync
 from daily_agent.feed.job_loops import (
     APPLYING,
     JOBS,
+    LOOPS,
     QUICK,
-    RESUMES,
     ApplyWork,
     JobLoops,
     QuickWork,
-    ResumeWork,
 )
 from daily_agent.feed.job_postings import MAX_SCORE_ATTEMPTS, NEW, SCORED, JobPostings
 from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.feed.questions import QuestionSync
-from daily_agent.feed.resume_drafts import BUILD, DraftRow, DraftStore, DraftSync
-from daily_agent.feed.resume_prep import PLANNING as PREP_PLANNING
-from daily_agent.feed.resume_prep import PrepStore, ResumePrep
-from daily_agent.feed.resume_tailoring import PENDING as PLAN_PENDING
-from daily_agent.feed.resume_tailoring import TailorRow, TailorStore, TailorSync
 from daily_agent.feed.story_queue import SyncReport
 from daily_agent.models import Insight
 from daily_agent.sources import job_portals
-from daily_agent.sources.portal_apply import MAX_TRIES
 from daily_agent.web.app import create_app
 
 UTC = timezone.utc
@@ -292,61 +276,7 @@ def test_a_plan_limit_puts_jobs_back_without_counting_a_try(db):
     assert asyncio.run(sync.run_once()).written == 2
 
 
-# --- the resume steps wait out the limit too ------------------------------------------ #
-def test_tailoring_waits_out_a_plan_limit(db):
-    _, _, (posting_id,) = tailor_setup(db, 88)
-    store = TailorStore(db)
-    store.request(posting_id, now=NOW)
-
-    async def tailor(request):
-        raise limited()
-
-    sync = TailorSync(db, tailor, today=lambda: TODAY, clock=lambda: NOW, auto=False)
-    for _ in range(4):
-        report = asyncio.run(sync.run_once())
-        assert report.failed == 0 and len(report.errors) == 1
-    assert store.get(posting_id).state == PLAN_PENDING
-    assert _attempts(store._engine, TailorRow, posting_id) == 0
-
-
-def test_a_draft_build_waits_out_a_plan_limit(db):
-    base, posting = draft_setup(db)
-    drafts = DraftStore(db)
-    drafts.build(posting.id, base.id, EDITS, now=NOW)
-
-    async def write(request):
-        raise limited()
-
-    sync = DraftSync(db, write, _printer, today=lambda: TODAY, clock=lambda: NOW)
-    for _ in range(4):
-        assert asyncio.run(sync.run_once()).failed == 0
-    assert drafts.get(posting.id).state == BUILD
-    assert _attempts(drafts._engine, DraftRow, posting.id) == 0
-
-
-def test_the_resume_prep_waits_out_a_plan_limit(db):
-    # #268: the prep itself calls no Claude; its plans wait out the limit.
-    _, _, posting = prep_setup(db)
-
-    async def tailor(request):
-        raise limited()
-
-    prep = ResumePrep(db, clock=lambda: NOW)
-    loop = ResumeWork(
-        resume_prep=prep,
-        tailor=TailorSync(
-            db, tailor, today=lambda: TODAY, clock=lambda: NOW, auto=False
-        ),
-    )
-    for _ in range(4):
-        assert asyncio.run(loop.run_once()).failed == 0
-    assert PrepStore(db).get(posting.id).state == PREP_PLANNING
-    store = TailorStore(db)
-    assert store.get(posting.id).state == PLAN_PENDING
-    assert _attempts(store._engine, TailorRow, posting.id) == 0
-
-
-# --- and so do Ask answers and on-site applies ---------------------------------------- #
+# --- and so do Ask answers ---------------------------------------- #
 async def test_a_question_waits_for_the_reset_without_counting_an_attempt(db):
     InsightStore(db).add(
         Insight(
@@ -375,27 +305,6 @@ async def test_a_question_waits_for_the_reset_without_counting_an_attempt(db):
     assert question.retry_at == reset and question.error.startswith("claude error 429")
     await sync.run_once()  # not before the reset
     assert len(asked) == 1
-
-
-def test_applying_on_a_job_site_waits_out_a_plan_limit(db):
-    posting = add_site_job(db, 1, score=90)
-
-    class Limited(FakeInstahyre):
-        async def goto(self, url, *, capture=""):
-            raise limited(SITE_NOW + timedelta(hours=2))
-
-    clock = [SITE_NOW]
-    step = applier(db, Limited(), clock=clock)
-    report = asyncio.run(step.run_once())
-    assert (report.checked, report.failed) == (1, 0)
-    clock[0] = SITE_NOW + timedelta(hours=1)
-    assert asyncio.run(step.run_once()).checked == 0  # waits for the reset
-    for n in range(1, MAX_TRIES + 2):  # more passes than tries: none counted
-        clock[0] = SITE_NOW + timedelta(hours=3 * n)
-        assert asyncio.run(step.run_once()).failed == 0
-    assert JobPostings(db).get(posting.id).state == SCORED
-    step.browser = FakeInstahyre()
-    assert asyncio.run(step.run_once()).written == 1
 
 
 # --- one opener of the jobs browser at a time ---------------------------------------- #
@@ -473,33 +382,20 @@ class Step:
         return 0
 
 
-def test_resume_work_decides_then_plans_then_builds():
-    calls: list = []
-    work = ResumeWork(
-        resume_prep=Step("prep", calls, SyncReport(written=1)),
-        tailor=Step("tailor", calls, SyncReport(written=1, failed=1)),
-        drafts=Step("drafts", calls, SyncReport(errors=["x"])),
-    )
-    report = asyncio.run(work.run_once())
-    assert calls == ["prep", "tailor", "prep.advance", "drafts"]
-    assert (report.written, report.failed, report.errors) == (2, 1, ["x"])
-    assert asyncio.run(ResumeWork().run_once()) == SyncReport()
-
-
 def test_apply_work_applies_then_reads_the_mail():
     calls: list = []
     work = ApplyWork(
         apply=Step("ats", calls, SyncReport(written=1, remaining=4)),
-        portal_apply=[Step("instahyre", calls), Step("naukri", calls)],
         job_mail=Step("mail", calls, SyncReport(written=1, remaining=2)),
     )
     report = asyncio.run(work.run_once())
-    assert calls == ["ats", "instahyre", "naukri", "mail"]
+    assert calls == ["ats", "mail"]
     # Only the mail backlog keeps the loop going (as in the Ask loop before).
     assert (report.written, report.remaining) == (2, 2)
 
 
 def test_job_loops_run_the_stages_that_are_on():
+    assert LOOPS == (JOBS, APPLYING, QUICK)  # no resume loop any more (#283)
     calls: list = []
     loops = JobLoops(jobs=Step(JOBS, calls), quick=Step(QUICK, calls))
     assert [name for name, _ in loops.loops()] == [JOBS, QUICK]
@@ -507,55 +403,11 @@ def test_job_loops_run_the_stages_that_are_on():
     assert calls == [JOBS, QUICK]
 
 
-def test_quick_work_starts_chrome_runs_then_copies_to_the_folder():
+def test_quick_work_starts_chrome_runs():
     calls: list = []
-
-    class Drafts:
-        async def run_exports(self) -> SyncReport:
-            calls.append("exports")
-            return SyncReport(written=1)
-
-        async def run_once(self):  # pragma: no cover - the resume loop's
-            raise AssertionError("builds never run in the quick loop")
-
-    work = QuickWork(chrome_apply=Step("chrome", calls), drafts=Drafts())
+    work = QuickWork(chrome_apply=Step("chrome", calls, SyncReport(queued=1)))
     report = asyncio.run(work.run_once())
-    assert calls == ["chrome", "exports"] and report.written == 1
-
-
-async def test_a_folder_copy_does_not_wait_behind_a_build(db, tmp_path):
-    base, posting = draft_setup(db)
-    drafts = DraftStore(db)
-    drafts.build(posting.id, base.id, EDITS, now=NOW)
-    folder = tmp_path / "resumes"
-    sync = DraftSync(
-        db,
-        _writer([]),
-        _printer,
-        today=lambda: TODAY,
-        clock=lambda: NOW,
-        export_dir=folder,
-    )
-    assert (await sync.run_once()).written == 1  # version 1
-    building, release = asyncio.Event(), asyncio.Event()
-    write = sync.write
-
-    async def slow_write(request):  # a revision that takes minutes
-        building.set()
-        await release.wait()
-        return await write(request)
-
-    sync.write = slow_write
-    other = JobPostings(db).add(job(2, company="Swiggy", title="SDE-2"), now=NOW)
-    drafts.build(other.id, base.id, EDITS, now=NOW)  # another job's build
-    resumes = asyncio.create_task(ResumeWork(drafts=sync).run_once())
-    await building.wait()
-    drafts.export(posting.id, "SDE-2", now=NOW)  # "Save to my resumes folder"
-    report = await asyncio.wait_for(QuickWork(drafts=sync).run_once(), 5)
-    assert report.written == 1 and len(list(folder.rglob("*.pdf"))) == 1
-    assert not resumes.done()  # the build is still going
-    release.set()
-    assert (await resumes).written == 1
+    assert calls == ["chrome"] and report.queued == 1
 
 
 def test_the_cli_splits_the_ask_loop_from_the_job_loops(db):
@@ -566,13 +418,10 @@ def test_the_cli_splits_the_ask_loop_from_the_job_loops(db):
     assert not hasattr(ask, "portal_apply") and not hasattr(ask, "chrome_apply")
     loops = cli._job_loops(settings)
     assert isinstance(loops.jobs, JobSync) and loops.jobs.parallel == 2
-    assert isinstance(loops.resumes.resume_prep, ResumePrep)
-    assert isinstance(loops.resumes.tailor, TailorSync)
-    assert isinstance(loops.resumes.drafts, DraftSync)
+    assert not hasattr(loops, "resumes")  # nothing is tailored (#283)
     assert isinstance(loops.applying.apply, ApplySync)
-    assert loops.applying.portal_apply == []  # no jobs-browser session here
+    assert not hasattr(loops.applying, "portal_apply")  # not on Naukri (#283)
     assert loops.applying.job_mail is None  # no Gmail here
-    assert loops.quick.drafts is loops.resumes.drafts  # folder copies, at once
     if sys.platform != "darwin":
         assert loops.quick.chrome_apply is None  # Apply in my Chrome: Mac only
 
@@ -609,8 +458,7 @@ def _ready_job(db, n: int):
         now=NOW,
     )
     store.score(posting.id, 80, ["a"], [], min_score=60, now=NOW)
-    store.approve(posting.id, now=NOW)
-    return store.mark_ready(posting.id, now=NOW)
+    return store.approve(posting.id, now=NOW)  # straight to ready (#283)
 
 
 def test_the_web_app_runs_each_loop_and_wakes_the_right_one(db):
@@ -619,7 +467,6 @@ def test_the_web_app_runs_each_loop_and_wakes_the_right_one(db):
     ask.calls = calls
     loops = JobLoops(
         jobs=Step(JOBS, calls),
-        resumes=Step(RESUMES, calls),
         applying=Step(APPLYING, calls),
         quick=Step(QUICK, calls),
     )
@@ -643,8 +490,8 @@ def test_the_web_app_runs_each_loop_and_wakes_the_right_one(db):
         assert calls == [stage]
 
     with TestClient(app, follow_redirects=False) as client:
-        _until(lambda: len(calls) == 5)  # every loop's first pass
-        assert sorted(calls) == sorted(["ask", JOBS, RESUMES, APPLYING, QUICK])
+        _until(lambda: len(calls) == 4)  # every loop's first pass
+        assert sorted(calls) == sorted(["ask", JOBS, APPLYING, QUICK])
         wakes(
             lambda: client.post(
                 "/jobs/boards", data={"url": "https://jobs.lever.co/acme/3c3c/apply"}
@@ -661,36 +508,11 @@ def test_the_web_app_runs_each_loop_and_wakes_the_right_one(db):
                     "description": "Go and Postgres.",
                 },
             ),
-            RESUMES,
+            QUICK,  # ready at once (#283): Apply in my Chrome may queue it
         )
         wakes(lambda: client.post(f"/jobs/{first.id}", data={"do": "retry"}), APPLYING)
         wakes(lambda: client.post(f"/jobs/{second.id}", data={"do": "chrome"}), QUICK)
         wakes(lambda: client.post("/assistant", data={"text": "Hi"}), "ask")
-
-
-def test_the_folder_copy_wakes_the_quick_loop_and_edits_the_resume_loop(db):
-    base, posting = draft_setup(db)
-    DraftStore(db).build(posting.id, base.id, EDITS, now=NOW)
-    asyncio.run(
-        DraftSync(
-            db, _writer([]), _printer, today=lambda: TODAY, clock=lambda: NOW
-        ).run_once()
-    )
-    calls: list = []
-    loops = JobLoops(resumes=Step(RESUMES, calls), quick=Step(QUICK, calls))
-    app = create_app(db, job_loops=loops, job_loop=True, question_poll_seconds=3600)
-    url = f"/jobs/{posting.id}/tailor"
-    with TestClient(app, follow_redirects=False) as client:
-        _until(lambda: len(calls) == 2)
-        for form, stage in (
-            ({"do": "export", "folder": "SDE-2"}, QUICK),
-            ({"do": "revise", "notes": "one page"}, RESUMES),
-        ):
-            calls.clear()
-            assert client.post(url, data=form).status_code == 303
-            _until(lambda: stage in calls)
-            time.sleep(0.1)
-            assert calls == [stage]
 
 
 def test_without_job_loop_the_pipeline_never_runs(db):

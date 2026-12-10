@@ -1,5 +1,39 @@
 # Decisions
 
+## 2026-12-10 — No more per-job resume tailoring or applying on Naukri / Instahyre (#283)
+
+The maintainer judged the tailoring pipeline not worth the time and Claude
+usage it cost, and applying through Naukri's and Instahyre's own Apply not
+worth doing. They decided:
+
+- **Four fixed resumes, one per language: Python, Node.js, Go, Java.** They
+  are the same resume except the Skills section's "Languages & Frameworks"
+  line, which lists only that language (and language-neutral REST /
+  GraphQL). Work experience is unchanged and still says what the work was
+  built in. The live app keeps only these four; Python is the default.
+- **The resume is picked by the post's language, without Claude**
+  (`feed/resume.pick_resume`): language mentions counted in the post, the
+  title counting 3x, frameworks and JavaScript / TypeScript counting less.
+  The default goes when the post names none of the four; a tie goes to the
+  default.
+- **Approving goes straight to Ready to apply** (by hand, automatically at
+  `DAILY_AGENT_JOB_AUTO_APPROVE_SCORE`, or by pasting a link). The Resume tab
+  is only for "Change the resume", where a dropdown picks another of the
+  four.
+- **The matcher reads the default resume and the experience bank** instead
+  of every resume (the four differ only in one line), which cuts its prompt.
+- **Removed:** tailoring plans (#216), the builder and drafts (#220, #224),
+  "Save to my resumes folder" (#228), the resume prep and hands-off finalise
+  (#233, #258), the resume loop (#259), `DAILY_AGENT_AUTO_TAILOR`,
+  `_AUTO_FINALISE`, `_RESUME_LATEX_DIR`, `_RESUME_EXPORT_DIR`. The tables
+  `resume_tailoring`, `resume_drafts`, `resume_prep` and the column
+  `resumes.made_for` stay for now: no drops in the same PR as the code.
+- **Removed:** applying on Instahyre (#238) and Naukri (#240) and their
+  settings and commands, and the Instahyre source (its jobs could only be
+  applied to on Instahyre). The Naukri source stays for jobs that send
+  applicants to the company's site; a Naukri job applied to on Naukri itself
+  is skipped at scoring, with no Claude call.
+
 ## 2026-12-07 — One login for every Workday site (#281)
 
 The reader asked for Workday applications to always use their profile email

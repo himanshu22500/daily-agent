@@ -137,8 +137,8 @@ class Settings(BaseSettings):
     # they stay visible under Skipped.
     job_min_score: int = 60
     # Hands-off lane (#258): a match scored at least this is approved by
-    # itself (never a Naukri / Instahyre on-site job or a skipped company).
-    # 0 = off.
+    # itself, straight to Ready to apply with the resume for its language
+    # (#283); never a skipped company. 0 = off.
     job_auto_approve_score: int = 70
     # How many jobs Claude scores at once on the Mac (#259).
     job_score_parallel: int = 2
@@ -155,10 +155,11 @@ class Settings(BaseSettings):
     # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
     # often, on the Mac. A newly added board is read on the next pass.
     job_board_hours: float = 4.0
-    # Naukri and Instahyre (#236): the jobs they recommend, read on the Mac
-    # from the session saved by `daily-agent jobs login`, every this many
-    # hours, reading at most job_portal_reads full posts per site per check.
-    # Off without a saved session (the server never has one).
+    # Naukri (#236): the jobs it recommends, read on the Mac from the session
+    # saved by `daily-agent jobs login`, every this many hours, reading at
+    # most job_portal_reads full posts per check. Only jobs that send
+    # applicants to the company's site are used (#283). Off without a saved
+    # session (the server never has one).
     job_portals: bool = True
     job_portal_hours: float = 2.0
     job_portal_reads: int = 25
@@ -167,39 +168,6 @@ class Settings(BaseSettings):
     # cities and remote, at its years of experience, posted in the last 3
     # days. They take turns, a few per check. 0 turns them off.
     naukri_searches: int = 4
-    # Instahyre jobs (#238): Instahyre sends the resume on your profile there,
-    # so the Mac applies to each one scored at least job_min_score itself, on
-    # Instahyre (Apply now, in the jobs browser), at most this many a day.
-    # They never wait in Matches / Resume / Ready. Off: they wait, unlisted.
-    instahyre_apply: bool = True
-    instahyre_apply_per_day: int = 15
-    # Naukri jobs applied to on Naukri (#240), the same way: Naukri's Apply
-    # sends the resume on your Naukri profile. Claude answers the recruiter's
-    # questions Naukri asks from your job profile (and its answers bank) and
-    # resume; a required one only you can answer hands the job back to you.
-    # A Naukri job that sends you to the company's site goes through Matches /
-    # Resume / Ready like any other. Off: the Naukri-applied ones wait, unlisted.
-    naukri_apply: bool = True
-    naukri_apply_per_day: int = 15
-    # Approved jobs' resumes (#233): on the Mac, Claude picks the best of all
-    # your resumes for each approved job and sends it as is, or plans and
-    # builds a tailored one for you to review and finalise. Off: by hand on
-    # the job. (Plans for matches you haven't approved are made only when
-    # asked: "Tailor resume to this JD".)
-    auto_tailor: bool = True
-    # Hands-off lane (#258): once the tailored resume is built and reads
-    # correctly in resume parsers, finalise it by itself (My resumes, the
-    # resumes folder, Ready to apply); if tailoring fails, send Claude's pick
-    # as is. Off: you pick original or tailored, as before.
-    auto_finalise: bool = True
-    # The folder you build your resume from in LaTeX (.tex variants, .sty,
-    # images), on the Mac. When set, tailored resumes (#220) are written in
-    # it and compiled with tectonic, so they look exactly like yours (#224).
-    resume_latex_dir: str = ""
-    # "Save to my resumes folder" on a tailored resume (#228) writes it here on
-    # the Mac, as "<N> - <Role> (<Company>)/<First_Last>_Resume.pdf". Empty: off.
-    resume_export_dir: str = "~/Downloads/resumes"
-    tailor_per_run: int = 2
     # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
     # off (also false), dry_run (fill the form and screenshot it, never
     # submit) or submit. At most auto_apply_per_day are submitted per local

@@ -389,27 +389,3 @@ def test_effort_flag_only_when_asked():
         effort="medium",
     )
     assert medium[medium.index("--effort") + 1] == "medium"
-
-
-def test_resume_build_runs_at_build_effort(monkeypatch):
-    """The resume build applies approved lines, so it runs at a lower effort
-    with room in its timeout (measured 2026-12-07)."""
-    import asyncio
-
-    from daily_agent.agents import resume_writer
-
-    seen = {}
-
-    async def fake_run(prompt, **kwargs):
-        seen.update(kwargs)
-        return claude_code.ClaudeResult(
-            text="", structured={"body": "\\section{A}"}, cost_usd=0.0
-        )
-
-    monkeypatch.setattr(resume_writer, "run_claude", fake_run)
-    request = resume_writer.TexRequest(
-        company="Acme", title="SWE", template_body="\\section{T}"
-    )
-    asyncio.run(resume_writer.write_tex_body("claude-code:opus", request))
-    assert seen["effort"] == resume_writer.BUILD_EFFORT
-    assert seen["timeout"] >= 900

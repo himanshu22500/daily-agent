@@ -34,7 +34,7 @@ from daily_agent.feed.job_filter import (
 )
 from daily_agent.feed.job_postings import (
     APPLIED,
-    APPROVED,
+    READY,
     ATS,
     EXPIRED,
     NEW,
@@ -604,7 +604,7 @@ def test_expire_is_scoped_to_one_board(db):
         NewPosting(LEVER, "acme:1", "https://x.io/3", "Three", "Co")
     )
     approved = store.approve(add("acme:2", "Four").id)
-    assert approved.state == APPROVED
+    assert approved.state == READY  # approving makes it ready (#283)
     expired = store.expire(GREENHOUSE, [], prefix="acme:", reason="Gone", now=NOW)
     assert expired == 2
     assert (

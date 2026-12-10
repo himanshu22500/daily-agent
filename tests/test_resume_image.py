@@ -1,4 +1,4 @@
-"""Preview a resume as an image on the tailoring page (#230). Offline: the
+"""Preview a resume as an image (#230). Offline: the
 PDFs are built in the test and drawn with PDFium."""
 
 from __future__ import annotations
@@ -8,13 +8,10 @@ import zlib
 
 import pytest
 from starlette.testclient import TestClient
-from test_jobs_inbox import NOW, job
 from test_resume import make_pdf
 
-from daily_agent.feed.job_postings import JobPostings
 from daily_agent.feed.resume import Resumes
 from daily_agent.feed.resume_image import PreviewError, first_page_png, png
-from daily_agent.feed.resume_tailoring import TailorStore
 from daily_agent.web.app import create_app
 
 
@@ -70,48 +67,3 @@ def test_the_image_route(db):
     assert res.status_code == 200 and res.headers["content-type"] == "image/png"
     assert decode(res.content)[0] == 1000
     assert client.get("/resume/nope.png").status_code == 404
-
-
-def test_the_tailoring_page_previews_the_resume_sent_as_is(db):
-    # #268: a tailored resume is built from the bank, so the dropdown only
-    # picks a resume to send as is; the job's own is previewed.
-    resumes = Resumes(db)
-    ai = resumes.upload("ai.pdf", make_pdf("Asha Rao AI RAG"), name="AI resume")
-    swe = resumes.upload("swe.pdf", make_pdf("Asha Rao Backend"), name="SWE resume")
-    postings = JobPostings(db)
-    posting = postings.add(job(1, company="Frayto", title="Backend Developer"), now=NOW)
-    postings.score(
-        posting.id,
-        80,
-        ["a"],
-        [],
-        min_score=60,
-        resume_id=ai.id,
-        resume_why="Closest to the JD's Python services",
-        now=NOW,
-    )
-    client = TestClient(create_app(db))
-    url = f"/jobs/{posting.id}/tailor"
-
-    page = client.get(url).text
-    assert "Or send a resume as is" in page
-    assert f'<img src="/resume/{ai.id}.png" alt="Page 1 of AI resume"' in page
-    assert f'href="/resume/{ai.id}.pdf"' in page
-    assert "Why: Closest to the JD&#39;s Python services" in page
-    assert '<span class="kw" data-peek-pick>This job\'s</span>' in page
-    assert f'data-pick="{ai.id}"' in page
-    assert f'<option value="{ai.id}" data-label="AI resume" selected>' in page
-    assert f'<option value="{swe.id}" data-label="SWE resume">' in page
-
-    # Asking for a plan picks no resume: the preview stays the job's own.
-    TailorStore(db).request(posting.id, now=NOW)
-    page = client.get(url).text
-    assert f'<option value="{ai.id}" data-label="AI resume" selected>' in page
-    assert "data-peek-pick hidden" not in page
-
-
-def test_no_resumes_no_preview(db):
-    posting = JobPostings(db).add(job(1), now=NOW)
-    page = TestClient(create_app(db)).get(f"/jobs/{posting.id}/tailor").text
-    assert "data-peek" not in page and "Or send a resume as is" not in page
-    assert "Add your work to the experience bank on" in page

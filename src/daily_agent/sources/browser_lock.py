@@ -1,9 +1,8 @@
 """One opener at a time for a persistent Chrome profile (#259).
 
-The Naukri and Instahyre sources (finding jobs) and the on-site applies there
-(``portal_apply``) all open the jobs browser's saved profile
-(``job_portals.PROFILE_DIR``). They run in different background loops, and
-Chrome refuses a second opener of the same profile ("Failed to create a
+The Naukri source (finding jobs) and the CLI's checks open the jobs
+browser's saved profile (``job_portals.PROFILE_DIR``). They can run at once
+(a background loop and a command), and Chrome refuses a second opener of the same profile ("Failed to create a
 ProcessSingleton for your profile directory"). ``job_portals.chrome()`` wraps
 every browser it makes in ``locked``, so whoever comes second waits for the
 first to close it.

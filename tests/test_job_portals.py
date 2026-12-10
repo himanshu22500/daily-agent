@@ -1,6 +1,5 @@
-"""Naukri and Instahyre from the logged-in session (#236): reading each site's
-answers, telling a sign-out or a refusal apart, the two sources against a fake
-browser (lists, the profile pre-filter, known jobs, the read cap, closed jobs,
+"""Naukri from the logged-in session (#236): reading the site's answers,
+telling a sign-out or a refusal apart, the source against a fake browser (lists, the profile pre-filter, known jobs, the read cap, closed jobs,
 stops), Naukri's keyword searches (#256), the day's wait after a stop, and the
 CLI wiring. Offline: the answers below are shaped like the sites' real ones
 (seen on 2026-12-04) with made-up values; ``fixtures/naukri/search.json`` is a
@@ -31,23 +30,17 @@ from daily_agent.feed.job_profile import JobProfile, Profile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.sources import job_portals
 from daily_agent.sources.job_portals import (
-    INSTAHYRE,
-    INSTAHYRE_JOB_API,
     NAUKRI,
     NAUKRI_RECOM_API,
     NAUKRI_RECOMMENDED,
     NAUKRI_SEARCH_CAPTURE,
     STOPPED_WAIT,
     Fetched,
-    InstahyreSource,
     Loaded,
     NaukriSearch,
     NaukriSource,
     PortalStopped,
     fetch_stop,
-    instahyre_full,
-    instahyre_jobs,
-    instahyre_listed,
     naukri_closed,
     naukri_clusters,
     naukri_full,
@@ -130,53 +123,6 @@ def n_detail(
     if apply_url:
         details["applyRedirectUrl"] = apply_url
     return {"loggedIn": True, "jobDetails": details}
-
-
-def i_item(job_id, title, company, *, strong=False, active=True, places="Bangalore"):
-    return {
-        "id": f"9{job_id}",
-        "is_active": True,
-        "is_strong_match": strong,
-        "employer": {
-            "company_name": company,
-            "instahyre_note": f"{company} makes things.",
-        },
-        "job": {
-            "id": job_id,
-            "title": title,
-            "hiring_company_name": company,
-            "opportunity_url": f"/job-{job_id}-{title.lower().replace(' ', '-')}/",
-            "locations": places,
-            "keywords": ["Python", "Go"],
-            "is_active": active,
-        },
-    }
-
-
-def matching(*items, next_page=None):
-    return {
-        "meta": {
-            "offset": 0,
-            "limit": 30,
-            "total_count": len(items),
-            "next": next_page,
-        },
-        "objects": list(items),
-    }
-
-
-def i_detail(job_id, *, active=True):
-    return {
-        "id": job_id,
-        "title": "Backend Engineer",
-        "is_active": active,
-        "locations": ["Bangalore", "Pune"],
-        "keywords": ["Python", "Kubernetes"],
-        "description": "<html><body><p>Scale our <b>platform</b>.</p></body></html>",
-        "workex_min": 3,
-        "workex_max": 6,
-        "job_function_names": ["Backend Development"],
-    }
 
 
 # --- reading Naukri --------------------------------------------------------------- #
@@ -270,55 +216,12 @@ def test_naukri_closed_job_lands_on_a_search():
     )
 
 
-# --- reading Instahyre ---------------------------------------------------------- #
-def test_instahyre_match_becomes_a_posting():
-    new, strong = instahyre_listed(
-        i_item(442739, "Backend Engineer", "Acme", strong=True)
-    )
-    assert strong
-    assert new.source == INSTAHYRE and new.external_id == "442739"
-    assert new.url == "https://www.instahyre.com/job-442739-backend-engineer/"
-    assert new.location == "Bangalore"
-    assert "Skills: Python, Go" in new.description
-    assert "About the company: Acme makes things." in new.description
-    multi = instahyre_listed(i_item(1, "SDE", "Beta", places="Bangalore,Pune"))[0]
-    assert multi.location == "Bangalore, Pune"
-
-
-def test_instahyre_closed_or_broken_matches_are_dropped():
-    assert instahyre_listed(i_item(1, "SDE", "Acme", active=False)) is None
-    assert instahyre_listed({**i_item(1, "SDE", "Acme"), "is_active": False}) is None
-    broken = i_item(1, "SDE", "Acme")
-    broken["job"]["opportunity_url"] = "https://elsewhere.example/job-1/"
-    assert instahyre_listed(broken) is None
-
-
-def test_instahyre_strong_matches_come_first_once_each():
-    weak = i_item(1, "SDE", "Acme")
-    strong = i_item(2, "Backend Engineer", "Beta", strong=True)
-    jobs = instahyre_jobs([matching(weak, strong), matching(weak), None])
-    assert [j.external_id for j in jobs] == ["2", "1"]
-
-
-def test_instahyre_full_post():
-    listed = instahyre_listed(i_item(7, "SDE", "Acme"))[0]
-    full = instahyre_full(listed, i_detail(7))
-    assert full.title == "Backend Engineer"
-    assert full.location == "Bangalore, Pune"
-    assert full.description.startswith("Scale our platform.")
-    assert "Experience: 3–6 years" in full.description
-    assert "Job functions: Backend Development" in full.description
-    assert instahyre_full(listed, {"description": " "}) is listed
-
-
 # --- stops ---------------------------------------------------------------------- #
 def test_login_pages_and_block_pages_stop_the_check():
     login = Loaded(
         "https://www.naukri.com/nlogin/login?URL=//www.naukri.com/x", "Login"
     )
     assert page_stop(NAUKRI, login).startswith("Signed out of Naukri")
-    i_login = Loaded("https://www.instahyre.com/login/?next=/candidate/", "Login")
-    assert page_stop(INSTAHYRE, i_login).startswith("Signed out of Instahyre")
     for title in ("Access Denied", "Just a moment...", "Attention Required!"):
         why = page_stop(NAUKRI, Loaded("https://www.naukri.com/mnjuser/x", title))
         assert why.startswith("Naukri refused the check")
@@ -327,7 +230,7 @@ def test_login_pages_and_block_pages_stop_the_check():
 
 
 def test_answers_that_stop_the_check():
-    assert fetch_stop(INSTAHYRE, Fetched(401, {"logged_out": True})).startswith(
+    assert fetch_stop(NAUKRI, Fetched(401, {"logged_out": True})).startswith(
         "Signed out"
     )
     assert fetch_stop(NAUKRI, Fetched(200, {"isLoggedIn": False})).startswith(
@@ -344,7 +247,7 @@ def test_stopped_knows_its_own_messages():
     assert stopped(NAUKRI, job_portals.signed_out(NAUKRI))
     assert stopped(NAUKRI, job_portals.refused(NAUKRI, "HTTP 403"))
     assert not stopped(NAUKRI, "Timeout 45000ms exceeded")
-    assert not stopped(NAUKRI, job_portals.signed_out(INSTAHYRE))
+    assert not stopped(NAUKRI, "Signed out of LinkedIn")
 
 
 def test_headless_user_agent_is_made_ordinary():
@@ -397,10 +300,6 @@ async def _no_sleep(_seconds):
 def naukri(db, fake, **kw):
     kw.setdefault("searches", 0)  # the searches' own tests turn them on
     return NaukriSource(db, browser=fake, sleep=_no_sleep, **kw)
-
-
-def instahyre(db, fake, **kw):
-    return InstahyreSource(db, browser=fake, sleep=_no_sleep, **kw)
 
 
 def _job_page(job_id):
@@ -541,51 +440,6 @@ def test_a_stop_while_reading_keeps_what_was_read(db):
     found = asyncio.run(source.find(since=None))
     assert [p.external_id for p in found] == ["031226000001"]
     assert source.last_run.stopped.startswith("Naukri refused the check")
-
-
-def test_instahyre_pages_through_matches_and_reads_posts(db):
-    first = matching(
-        i_item(1, "Backend Engineer", "Acme"),
-        i_item(2, "Backend Engineer", "Beta", strong=True),
-        next_page="/api/v1/...&offset=30",
-    )
-    second = matching(i_item(3, "Software Engineer", "Gamma"))
-    fake = FakeBrowser(
-        pages={
-            "opportunities": Loaded(
-                job_portals.INSTAHYRE_OPPORTUNITIES, "Opportunities - Instahyre"
-            )
-        },
-        answers={
-            ("GET", r"candidate_matching\?.*offset=0$"): Fetched(200, first),
-            ("GET", r"candidate_matching\?.*offset=30$"): Fetched(200, second),
-            ("GET", r"employer_public_jobs/1$"): Fetched(404, {}),
-            ("GET", r"employer_public_jobs/2$"): Fetched(200, i_detail(2)),
-            ("GET", r"employer_public_jobs/3$"): Fetched(
-                200, i_detail(3, active=False)
-            ),
-        },
-    )
-    source = instahyre(db, fake)
-    found = asyncio.run(source.find(since=None))
-    assert [p.external_id for p in found] == ["2"]
-    assert found[0].description.startswith("Scale our platform.")
-    run = source.last_run
-    assert (run.listed, run.read, run.gone) == (3, 1, 2)
-    assert INSTAHYRE_JOB_API.format(id=2) in [c[1] for c in fake.calls]
-
-
-def test_instahyre_logged_out_answer_raises(db):
-    fake = FakeBrowser(
-        pages={
-            "opportunities": Loaded(
-                job_portals.INSTAHYRE_OPPORTUNITIES, "Opportunities"
-            )
-        },
-        answers={("GET", "candidate_matching"): Fetched(401, {"logged_out": True})},
-    )
-    with pytest.raises(PortalStopped, match="Signed out of Instahyre"):
-        asyncio.run(instahyre(db, fake).find(since=None))
 
 
 # --- Naukri's keyword searches (#256) -------------------------------------------- #
@@ -859,9 +713,9 @@ def test_stop_is_recorded_and_waits_a_day_then_a_login_check_clears_it(db):
     assert source.interval == timedelta(hours=job_portals.DEFAULT_HOURS)
 
 
-def test_portal_sources_are_both_sites_every_n_hours(db):
+def test_portal_sources_are_naukri_every_n_hours(db):
     sources = portal_sources(db, hours=2, reads=5, searches=3, browser=FakeBrowser())
-    assert [s.name for s in sources] == [NAUKRI, INSTAHYRE]
+    assert [s.name for s in sources] == [NAUKRI]  # Instahyre is gone (#283)
     assert all(s.interval == timedelta(hours=2) and s.reads == 5 for s in sources)
     assert sources[0].searches == 3
     assert portal_sources(db, hours=0)[0].every == timedelta(minutes=30)
@@ -886,17 +740,18 @@ def test_portals_are_wired_only_where_a_session_was_saved(monkeypatch, tmp_path,
     saved.mkdir()
     monkeypatch.setattr(job_portals, "PROFILE_DIR", saved)
     wired = cli._portal_sources(settings)
-    assert [s.name for s in wired] == [NAUKRI, INSTAHYRE]
+    assert [s.name for s in wired] == [NAUKRI]
     assert wired[0].searches == 2
     settings.job_portals = False
     assert cli._portal_sources(settings) == []
 
 
 def test_portal_names_reject_unknown_sites():
-    assert cli._portal_names("all") == (NAUKRI, INSTAHYRE)
+    assert cli._portal_names("all") == (NAUKRI,)
     assert cli._portal_names("Naukri") == (NAUKRI,)
-    with pytest.raises(Exception):
-        cli._portal_names("monster")
+    for gone in ("monster", "instahyre"):
+        with pytest.raises(Exception):
+            cli._portal_names(gone)
 
 
 # --- /jobs --------------------------------------------------------------------- #
@@ -909,7 +764,7 @@ def test_jobs_page_says_when_a_site_signed_you_out(db):
     assert "jobs login" not in client.get("/jobs").text
     store = JobPostings(db)
     store.record_check(NAUKRI, now=NOW, error=job_portals.signed_out(NAUKRI))
-    store.record_check(INSTAHYRE, now=NOW, error="Timeout 45000ms exceeded")
+    store.record_check("linkedin", now=NOW, error="Timeout 45000ms exceeded")
     page = client.get("/jobs").text
     assert "Signed out of Naukri: on the Mac, run `daily-agent jobs login`" in page
     assert "Timeout" not in page  # an ordinary failure isn't a stop

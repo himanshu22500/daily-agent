@@ -19,7 +19,7 @@ from .claude_code import ClaudeCodeError, is_claude_code, run_claude
 
 TIMEOUT_SECONDS = 300.0
 RESUME_CHARS = 5000  # per resume
-MAX_RESUMES = 8  # base resumes first, then ones tailored to a job (#220)
+MAX_RESUMES = 8
 BANK_CHARS = 6000
 DESCRIPTION_CHARS = 6000
 
@@ -45,7 +45,8 @@ backend or full-stack engineering role, and any AI engineering role that
 builds software: LLM applications, RAG, agents, evals, AI platform or ML
 infrastructure, AI-heavy backend work. Whatever the stack: a different
 language, framework, database, cloud or AI tooling is NOT a reason to score
-lower or a concern; their resume is tailored to the JD's stack (#250).
+lower or a concern: they apply with a resume for each of Python, Node.js, Go
+and Java (#283).
 Score it on the work (backend systems, APIs, data, scale, AI products),
 level and the rest. The wrong role, below 50: frontend-only (React/Angular/
 UI engineer with no backend work), mobile-only (Android, iOS, React Native,
