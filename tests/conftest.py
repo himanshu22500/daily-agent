@@ -63,16 +63,6 @@ def _plan_limit_not_paused():
 
 
 @pytest.fixture(autouse=True)
-def _no_job_site_session(monkeypatch, tmp_path_factory):
-    # The Mac's saved Naukri / Instahyre session (#236) would make any CLI test
-    # that builds the jobs inbox open real Chrome on the real sites.
-    from daily_agent.sources import job_portals
-
-    missing = tmp_path_factory.getbasetemp() / "no-jobs-browser-in-tests"
-    monkeypatch.setattr(job_portals, "PROFILE_DIR", missing)
-
-
-@pytest.fixture(autouse=True)
 def _no_shared_database(monkeypatch):
     # A DAILY_AGENT_DATABASE_URL in the shell or a .env would point CLI tests at
     # the real shared database; an empty env var wins over both.

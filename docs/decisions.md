@@ -1,5 +1,31 @@
 # Decisions
 
+## 2026-12-11 — Jobs come only from LinkedIn (#286)
+
+Followed company boards (Greenhouse / Lever / Ashby, #194) and Naukri (#236)
+brought many jobs, and the applications sent to them almost never got a
+reply. The maintainer decided to apply only to jobs from LinkedIn:
+
+- **Sources left:** LinkedIn's job-alert emails, read through Gmail (#195),
+  and LinkedIn's public search, logged out (#257). Pasting a job link by hand
+  still works for any site (Workday, Greenhouse, Lever, Ashby, any page).
+- **Removed:** the "Watch a company's careers page" box on `/jobs` and its
+  routes, `jobs watch` / `unwatch` / `boards`, the `job_boards` store and the
+  board sources; the Naukri source (`sources/job_portals.py`), its browser
+  lock, `jobs login` / `jobs portals` and its sign-in notes on `/jobs`; the
+  settings `DAILY_AGENT_JOB_BOARD_HOURS`, `_JOB_PORTALS`,
+  `_JOB_PORTAL_HOURS`, `_JOB_PORTAL_READS` and `_NAUKRI_SEARCHES`; the
+  "applied to on the site itself" guard (#283), which had nothing left to
+  guard; and expiring jobs taken down from a board.
+- **Kept:** `sources/ats_boards.py`, trimmed to reading one Greenhouse /
+  Lever / Ashby job for a pasted link; the Greenhouse / Lever / Ashby form
+  filler (#197), which now only gets jobs pasted from those sites (LinkedIn
+  jobs go through Apply in my Chrome); the source labels of the old jobs,
+  which stay as history.
+- **Live data:** the open jobs (new, scored, approved, ready, failed) from
+  Naukri and the boards were skipped; applied ones stay. The `job_boards`
+  table stays until a later PR drops it.
+
 ## 2026-12-10 — No more per-job resume tailoring or applying on Naukri / Instahyre (#283)
 
 The maintainer judged the tailoring pipeline not worth the time and Claude

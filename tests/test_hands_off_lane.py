@@ -58,21 +58,16 @@ def test_auto_approve_takes_good_matches_only(db):
     good = _scored(db, 1, 82, title="Backend Engineer")
     edge = _scored(db, 2, 70, title="Platform Engineer")
     low = _scored(db, 3, 65, title="Data Engineer")
-    # A job applied to on Naukri itself isn't used (#283); a Naukri job with
-    # a company link goes through the inbox like any other.
-    on_site = _scored(db, 4, 90, source="naukri", title="SDE Naukri")
-    linked = _scored(
-        db, 5, 90, source="naukri", title="SDE Linked", apply_url="https://x.io/a"
-    )
+    best = _scored(db, 5, 90, title="SDE Linked", apply_url="https://x.io/a")
     skipped_co = _scored(db, 6, 95, company="Globex", title="SRE")
     done = store.auto_approve(
         min_score=70, skips=lambda c: c == "Globex", now=NOW + timedelta(minutes=1)
     )
-    assert [p.id for p in done] == [linked.id, good.id, edge.id]  # best first
-    for p in (good, edge, linked):
+    assert [p.id for p in done] == [best.id, good.id, edge.id]  # best first
+    for p in (good, edge, best):
         now = store.get(p.id)
         assert now.state == READY and now.auto_approved is not None
-    for p in (low, on_site, skipped_co):
+    for p in (low, skipped_co):
         assert store.get(p.id).state == SCORED and store.get(p.id).auto_approved is None
     assert store.auto_approve(min_score=0) == []  # 0 is off
 
@@ -165,7 +160,6 @@ async def _pass(app):
 
 def test_ready_jobs_are_queued_best_first_one_at_a_time(db, tmp_path):
     low, high = _ready(db, 1, 72), _ready(db, 2, 91)
-    _ready(db, 3, 99, source="naukri")  # applied on Naukri: not here
     seen, notes = [], []
     app = _chrome(
         db,

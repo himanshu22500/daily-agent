@@ -74,7 +74,6 @@ from ..feed.job_search import (
     JobSearch,
 )
 from ..feed.instagram_posts import InstagramStore, InstagramSync, shortcode_of
-from ..feed.job_boards import BoardError, JobBoards
 from ..feed.job_postings import (
     APPLIED as JOB_APPLIED,
     APPROVED as JOB_APPROVED,
@@ -98,7 +97,7 @@ from ..feed.job_applications import (
     application_target,
 )
 from ..feed.job_apply import retry as retry_application
-from ..feed.job_loops import APPLYING, JOBS, LOOPS, QUICK, JobLoops
+from ..feed.job_loops import APPLYING, LOOPS, QUICK, JobLoops
 from ..feed.mock_interviews import DEFAULT_QUESTIONS, InterviewError, InterviewStore
 from ..feed.preferences import Preferences
 from ..feed.prep import PrepStore, PrepSync
@@ -113,7 +112,6 @@ from ..feed.story_queue import sync_forever
 from ..feed.videos import VideoStore, VideoSync
 from ..feed.web_feed import FOR_YOU, INTERVIEW, PREP_TYPES, VIEWS, WebFeed
 from ..sources.instagram import InstagramAuthError, InstagramError, is_instagram_link
-from ..sources.job_portals import PORTALS, stopped
 from ..sources.youtube import BadSourceLink, YouTubeError
 from .render import (
     ago,
@@ -388,7 +386,6 @@ def create_app(
     postings = JobPostings(db_path)
     job_profile = JobProfile(db_path)
     job_mail = JobMailStore(db_path)  # applications updated from email (#196)
-    job_boards = JobBoards(db_path)
     applications = Applications(db_path)  # applications the Mac sends (#197)
     chrome_runs = ChromeRuns(db_path)  # Apply in my Chrome (#243)
     assistant = (
@@ -411,7 +408,6 @@ def create_app(
     ask_wake = asyncio.Event()
     # The job pipeline's loops (#259), each woken when the reader acts.
     job_wakes = {stage: asyncio.Event() for stage in LOOPS}
-    find_wake = job_wakes[JOBS]
     apply_wake, quick_wake = job_wakes[APPLYING], job_wakes[QUICK]
 
     def post_media(key: str):
@@ -1340,8 +1336,6 @@ def create_app(
         error="",
         form=None,
         status=200,
-        board_error="",
-        board_form=None,
     ):
         tab = request.query_params.get("tab", "")
         tab = "resume" if tab == "approved" else tab  # the old tab's links
@@ -1367,27 +1361,11 @@ def create_app(
                 "appliable": {p.id for p in listed if application_target(p)},
                 "profile": job_profile.get(),
                 "linkedin_hint": _linkedin_hint(),
-                # Naukri checks that stopped (#236): what to do.
-                "portal_stops": _portal_stops(),
                 "error": error,
                 "form": form or {},
-                # Watched careers boards (#194).
-                "boards": job_boards.boards(),
-                "board_error": board_error,
-                "board_form": board_form or {},
-                "boards_open": bool(board_error)
-                or request.query_params.get("boards") == "1",
             },
             status,
         )
-
-    def _portal_stops() -> list[str]:
-        """Why a job site's checks stopped (signed out, refused), per site."""
-        return [
-            state.last_error
-            for state in postings.source_states()
-            if state.name in PORTALS and stopped(state.name, state.last_error)
-        ]
 
     def _linkedin_hint() -> str:
         """The LinkedIn job alerts setup hint (#195): "connect" while Gmail
@@ -1522,7 +1500,7 @@ def create_app(
         if posting is None:
             raise KeyError(posting_id)
         if do == "chrome":
-            if posting.state not in ("ready", "failed") or posting.applies_on_site:
+            if posting.state not in ("ready", "failed"):
                 raise ChromeApplyError(
                     "Only a job that's ready to apply can be applied to in Chrome."
                 )
@@ -1558,35 +1536,6 @@ def create_app(
                 raise PostingError("That resume isn't there any more.")
             return postings.mark_ready(posting_id, chosen, "Your choice")
         return postings.mark_ready(posting_id, why=posting.resume_why or "Sent as is")
-
-    async def jobs_boards(request: Request) -> Response:
-        """Watch a careers board: a pasted link and an optional company."""
-        if not _same_origin(request):
-            return PlainTextResponse("Cross-site request refused.", status_code=403)
-        form = await _form(request)
-        try:
-            board = await run_in_threadpool(
-                job_boards.add, form.get("url", ""), form.get("company", "")
-            )
-        except BoardError as exc:
-            return _jobs_inbox(
-                request, board_error=str(exc), board_form=form, status=400
-            )
-        find_wake.set()  # the Mac reads the new board on its next pass
-        return RedirectResponse(f"/jobs?boards=1#board-{board.id}", status_code=303)
-
-    async def jobs_board(request: Request) -> Response:
-        """A watched board's ``do=remove``."""
-        if not _same_origin(request):
-            return PlainTextResponse("Cross-site request refused.", status_code=403)
-        form = await _form(request)
-        if form.get("do") != "remove":
-            return PlainTextResponse("Unknown action.", status_code=400)
-        try:
-            await run_in_threadpool(job_boards.remove, request.path_params["id"])
-        except KeyError:
-            return PlainTextResponse("No such board.", status_code=404)
-        return RedirectResponse("/jobs?boards=1#boards", status_code=303)
 
     # --- applications the Mac prepares and sends (#197) -------------------- #
     def _apply_page(request, posting, *, error="", typed=None, status=200):
@@ -2327,8 +2276,6 @@ def create_app(
             Route("/companies/{id}", company, methods=["GET", "POST"]),
             Route("/jobs", jobs_inbox, methods=["GET", "POST"]),
             Route("/jobs/profile", job_profile_page, methods=["GET", "POST"]),
-            Route("/jobs/boards", jobs_boards, methods=["POST"]),
-            Route("/jobs/boards/{id}", jobs_board, methods=["POST"]),
             Route("/jobs/{id}", job_action, methods=["POST"]),
             Route("/jobs/{id}/apply", job_apply, methods=["GET", "POST"]),
             Route("/jobs/{id}/apply/{attempt}.jpg", job_apply_shot),

@@ -633,7 +633,7 @@ class ChromeApply:
             return None
         tried = self.runs.posting_ids()
         for posting in self.postings.by_state(READY, best_first=True):
-            if posting.id in tried or posting.applies_on_site:
+            if posting.id in tried:
                 continue
             if self.skip is not None and self.skip(posting):
                 continue

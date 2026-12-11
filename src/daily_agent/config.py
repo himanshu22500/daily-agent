@@ -152,22 +152,6 @@ class Settings(BaseSettings):
     linkedin_search_queries: int = 3
     linkedin_search_pages: int = 1
     linkedin_search_new: int = 15
-    # Watched careers boards (Greenhouse, Lever, Ashby; #194) are read this
-    # often, on the Mac. A newly added board is read on the next pass.
-    job_board_hours: float = 4.0
-    # Naukri (#236): the jobs it recommends, read on the Mac from the session
-    # saved by `daily-agent jobs login`, every this many hours, reading at
-    # most job_portal_reads full posts per check. Only jobs that send
-    # applicants to the company's site are used (#283). Off without a saved
-    # session (the server never has one).
-    job_portals: bool = True
-    job_portal_hours: float = 2.0
-    job_portal_reads: int = 25
-    # Naukri keyword searches per check (#256), besides its recommended jobs:
-    # the job profile's roles (and backend / AI keywords that fit them) in its
-    # cities and remote, at its years of experience, posted in the last 3
-    # days. They take turns, a few per check. 0 turns them off.
-    naukri_searches: int = 4
     # Apply for approved Greenhouse / Lever / Ashby jobs from the Mac (#197):
     # off (also false), dry_run (fill the form and screenshot it, never
     # submit) or submit. At most auto_apply_per_day are submitted per local

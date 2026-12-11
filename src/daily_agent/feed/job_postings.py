@@ -2,8 +2,8 @@
 
 Part of the job-hunt autopilot: **find → match → approve → apply → track**.
 
-- **Find.** A *job source* (``JobSource``: LinkedIn alert emails, a company's
-  Greenhouse / Lever / Ashby board, or the reader pasting a link) hands in
+- **Find.** A *job source* (``JobSource``: LinkedIn's job emails and its
+  public search, #286; or the reader pasting a link) hands in
   ``NewPosting``s; ``JobPostings.add`` stores each once. ``(source,
   external_id)`` is unique, and a dedup key (normalized company + title +
   city) keeps the same job seen on two sources from showing twice.
@@ -38,9 +38,8 @@ States::
 ``approved`` is the Resume stage: the reader is changing the resume.
 ``failed`` (an application attempt stopped and handed over, #197) keeps why
 in ``skip_reason``; ``mark_ready`` again tries again.
-``expired`` (the post is gone) is set by ``expire``, for sources that list
-every open job (a company's job board, #194), on jobs still new, scored,
-approved or ready; one listed again comes back.
+``expired`` (the post was taken down) was set for jobs from followed company
+boards (#194), which aren't followed any more (#286); those jobs keep it.
 
 Every method takes and returns plain values (``NewPosting`` in, ``Posting``
 out); an unknown id raises ``KeyError``, a move the state doesn't allow or a
@@ -103,7 +102,6 @@ _APPROVE_FROM = (NEW, SCORED, SKIPPED, FAILED)
 _READY_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
 _REOPEN_FROM = (READY, FAILED)
 _SKIP_FROM = (NEW, SCORED, APPROVED, READY, FAILED)
-_EXPIRE_FROM = (NEW, SCORED, APPROVED, READY)
 _FAIL_FROM = (APPROVED, READY, FAILED)
 
 # --- how a job is applied to ------------------------------------------------------ #
@@ -130,12 +128,9 @@ _ATS_HOSTS = (
 
 # --- sources -------------------------------------------------------------------- #
 MANUAL = "manual"
-# Sites whose own Apply sends the resume on the reader's profile there:
-# Instahyre (#238) and Naukri (#240). Applying there isn't used any more
-# (#283): such a job is skipped at scoring. Not a Naukri job that sends
-# applicants to the company's own site (it has an apply link): that one goes
-# through the inbox like any other (``Posting.applies_on_site``).
-SITE_APPLIED = frozenset({"instahyre", "naukri"})
+# Jobs come only from LinkedIn now (#286). The other names label the jobs the
+# dropped sources brought in (company boards #194, Naukri and Instahyre #236),
+# which stay as history.
 SOURCE_NAMES: dict[str, str] = {
     MANUAL: "Added by you",
     "linkedin": "LinkedIn",
@@ -279,13 +274,6 @@ class Posting:
     @property
     def scored(self) -> bool:
         return self.score is not None
-
-    @property
-    def applies_on_site(self) -> bool:
-        """Applied to on the site it came from, with the resume on the
-        reader's profile there (``SITE_APPLIED``), which isn't used any more
-        (#283): never a job with a link to the company's own site."""
-        return self.source in SITE_APPLIED and not self.apply_url
 
     @property
     def unscorable(self) -> bool:
@@ -908,11 +896,10 @@ class JobPostings:
         now: datetime | None = None,
     ) -> list[Posting]:
         """Approve each match scored at least ``min_score`` as if the reader
-        had (#258): ``ready``, stamped ``auto_approved``. Never a job applied
-        to on its own site (``applies_on_site``), a company ``skips`` names,
-        or one approved automatically before (the reader skipped it and
-        un-skipped it: theirs now). ``min_score`` 0 is off. Returns the jobs
-        approved."""
+        had (#258): ``ready``, stamped ``auto_approved``. Never a company
+        ``skips`` names, or one approved automatically before (the reader
+        skipped it and un-skipped it: theirs now). ``min_score`` 0 is off.
+        Returns the jobs approved."""
         if min_score <= 0:
             return []
         stamp = _iso(_now(now))
@@ -932,7 +919,7 @@ class JobPostings:
             candidates = [_posting(row) for row in rows]
         approved = []
         for posting in candidates:
-            if posting.applies_on_site or (skips and skips(posting.company)):
+            if skips and skips(posting.company):
                 continue
             with session_scope(self._engine) as session:
                 got = session.execute(
@@ -1125,74 +1112,3 @@ class JobPostings:
                 .values(name=name, **{"last_error": "", **values})
                 .on_conflict_do_update(index_elements=["name"], set_=values)
             )
-
-    def expire(
-        self,
-        source: str,
-        still_open: Iterable[str],
-        *,
-        prefix: str = "",
-        reason: str = "",
-        now: datetime | None = None,
-    ) -> int:
-        """For a source that lists *every* open job (a company's job board):
-        which of its jobs are still listed. ``source``'s postings whose
-        ``external_id`` starts with ``prefix`` (one board's: ``"<token>:"``)
-        and isn't in ``still_open`` become ``expired``, with ``reason`` shown
-        as the why; only those still new, scored, approved or ready (applied, skipped
-        and failed jobs keep their state). An expired one that's listed again
-        comes back: scored if it has a score, else new. Returns how many
-        expired."""
-        listed = set(still_open)
-        why = " ".join(str(reason or "").split())[:MAX_SHORT] or "No longer listed"
-        stamp = _iso(_now(now))
-        with session_scope(self._engine) as session:
-            rows = session.exec(
-                select(
-                    PostingRow.id,
-                    PostingRow.external_id,
-                    PostingRow.state,
-                    PostingRow.score,
-                )
-                .where(PostingRow.source == source)
-                .where(PostingRow.state.in_((*_EXPIRE_FROM, EXPIRED)))
-                .where(PostingRow.external_id.startswith(prefix, autoescape=True))
-            ).all()
-            # LIKE ignores case on SQLite: the prefix is checked again here.
-            ours = [row for row in rows if row[1].startswith(prefix)]
-            gone = [
-                pid
-                for pid, eid, state, _ in ours
-                if eid not in listed and state != EXPIRED
-            ]
-            back = {
-                pid: SCORED if score is not None else NEW
-                for pid, eid, state, score in ours
-                if eid in listed and state == EXPIRED
-            }
-            expired = 0
-            if gone:
-                expired = len(
-                    session.execute(
-                        update(PostingRow)
-                        .where(PostingRow.id.in_(gone))
-                        .where(PostingRow.state.in_(_EXPIRE_FROM))
-                        .values(
-                            state=EXPIRED,
-                            skip_reason=why,
-                            claimed_at=None,
-                            updated_at=stamp,
-                        )
-                        .returning(PostingRow.id)
-                    ).all()
-                )
-            for state in (SCORED, NEW):
-                ids = [pid for pid, to in back.items() if to == state]
-                if ids:
-                    session.execute(
-                        update(PostingRow)
-                        .where(PostingRow.id.in_(ids))
-                        .where(PostingRow.state == EXPIRED)
-                        .values(state=state, skip_reason="", updated_at=stamp)
-                    )
-        return expired

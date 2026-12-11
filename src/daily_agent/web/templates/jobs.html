@@ -24,12 +24,6 @@
   <span><strong>Find LinkedIn jobs from your email</strong><br><span class="dim small">Connect Gmail first: on the Mac, run <code>daily-agent messages connect gmail</code>. Then turn on LinkedIn job alerts (emailed daily) and the jobs show up here.</span></span>
 </div>
 {% endif %}
-{% for why in portal_stops %}
-<div class="panel job-nudge portal-stop" role="status">
-  <span class="spark" aria-hidden="true">✦</span>
-  <span>{{ why }}</span>
-</div>
-{% endfor %}
 <nav class="tabs job-tabs" aria-label="Jobs">
   {% for name, (label, n) in tabs.items() %}
   <a class="tab{% if name == tab %} on{% endif %}" href="/jobs?tab={{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ label }}{% if n %} <span class="count">{{ n }}</span>{% endif %}</a>
@@ -50,36 +44,6 @@
     <p class="dim small">Just the link is enough: the job's title, company, location and description are read from it, and anything you type wins. It goes straight to Ready to apply, with the resume for the language it asks for.</p>
     <div class="form-bar"><button type="submit" class="btn-primary">Add job</button></div>
   </form>
-</details>
-<details class="add-box boards-box" id="boards"{% if boards_open %} open{% endif %}>
-  <summary><span class="add-plus" aria-hidden="true">+</span> {% if boards %}Watching {{ boards|length }} careers board{{ "" if boards|length == 1 else "s" }}{% else %}Watch a company's careers page{% endif %}</summary>
-  <div class="job-form">
-    {% if board_error %}<p class="form-error" role="alert">{{ board_error }}</p>{% endif %}
-    {% if boards %}
-    <ul class="board-list">
-      {% for b in boards %}
-      <li class="board-row" id="board-{{ b.id }}">
-        <div class="co-main">
-          <a class="job-title" href="{{ b.careers_url }}" target="_blank" rel="noopener noreferrer">{{ b.company }}</a>
-          <span class="job-meta">{{ b.ats_label }} · {% if b.last_checked_at %}checked {{ b.last_checked_at|ago_long }}{% if not b.last_error %} · {{ b.open_count }} open · {{ b.match_count }} fit you · {{ b.last_new }} new{% endif %}{% else %}waiting for its first check{% endif %}</span>
-          {% if b.last_error %}<span class="form-error small">{{ b.last_error }}</span>{% endif %}
-        </div>
-        <form method="post" action="/jobs/boards/{{ b.id }}">
-          <button type="submit" name="do" value="remove" class="act" aria-label="Stop watching {{ b.company }}">Remove</button>
-        </form>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    <form method="post" action="/jobs/boards">
-      <div class="fields">
-        <label class="field field-wide"><span>Careers link (Greenhouse, Lever or Ashby)</span><input name="url" value="{{ board_form.get('url', '') }}" required maxlength="2000" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://jobs.lever.co/acme"></label>
-        <label class="field"><span>Company (optional)</span><input name="company" value="{{ board_form.get('company', '') }}" maxlength="200" autocomplete="off"></label>
-      </div>
-      <p class="dim small">Read on your Mac every few hours. Jobs that fit your profile's roles, cities and avoid words come in here for Claude to score; ones taken down move to Skipped as expired.</p>
-      <div class="form-bar"><button type="submit" class="btn-primary">Watch</button></div>
-    </form>
-  </div>
 </details>
 {% endif %}
 {% if postings %}
@@ -217,7 +181,7 @@
       <a class="act act-go" href="/jobs/{{ p.id }}/apply">{{ "Your answers" if app.state == "needs_you" else "See it" }}</a>
       <button type="submit" name="do" value="retry" class="act">{{ "Try again" if app.state == "needs_you" else "Prepare again" }}</button>
       {% endif %}
-      {% if not p.applies_on_site and not (cr and cr.open) %}
+      {% if not (cr and cr.open) %}
       <button type="submit" name="do" value="chrome" class="act act-go" title="Claude fills it in your own Chrome on the Mac; you watch, and step in when it's stuck">{{ "Try again in my Chrome" if cr else "Apply in my Chrome" }}</button>
       {% endif %}
       <button type="submit" name="do" value="applied" class="act">I applied</button>
@@ -231,7 +195,7 @@
   {% endfor %}
 </ul>
 {% elif tab == "matches" %}
-<p class="empty-note">No matches yet. Jobs you add here, and later from LinkedIn alerts and company job boards, are scored by Claude on your Mac and listed best first.</p>
+<p class="empty-note">No matches yet. Jobs from LinkedIn (its job emails and its search), and ones you add here, are scored by Claude on your Mac and listed best first.</p>
 {% elif tab == "resume" %}
 <p class="empty-note">No resumes to change. An approved job goes straight to Ready to apply with the resume for its language; "Change the resume" brings it here to send another.</p>
 {% elif tab == "ready" %}

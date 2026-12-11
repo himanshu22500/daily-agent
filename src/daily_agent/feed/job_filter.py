@@ -1,8 +1,8 @@
 """A cheap first filter for jobs found in bulk (#194).
 
-A company's job board lists every open job (hundreds, at a big company);
-Claude shouldn't be asked to score them all. Before anything reaches the jobs
-inbox, each job is checked against the job profile, without a model:
+LinkedIn's search (#257) returns many jobs; Claude shouldn't be asked to
+score them all. Before anything reaches the jobs inbox, each job is checked
+against the job profile, without a model:
 
 - **Title.** It must fit one of the profile's roles, by loose word matching:
   every word of a role (without level words like "Senior", "II" or "SDE-2"'s
@@ -23,7 +23,7 @@ inbox, each job is checked against the job profile, without a model:
   (the title only: a description mentions too much in passing).
 
 An empty part of the profile doesn't filter. The source caps what it keeps
-per board (newest first) either way, so even an empty profile can't flood
+per check (newest first) either way, so even an empty profile can't flood
 the inbox. Must-have keywords, level, pay and the rest are Claude's to judge.
 """
 
