@@ -1,8 +1,7 @@
 """What was said in each application, kept for the interviews (2026-12-05).
 
-Every way the Mac applies — Apply in my Chrome (#243), Naukri's questionnaire
-(#240), Greenhouse / Lever / Ashby forms (#197) — answers screening questions
-on the reader's behalf. The reader wants to know what was said before an
+Every way the Mac applies — Apply in my Chrome (#243), Greenhouse / Lever /
+Ashby forms (#197) — answers screening questions on the reader's behalf. The reader wants to know what was said before an
 interviewer brings it up, so:
 
 - ``record`` keeps each question and answer per job (``application_answers``;

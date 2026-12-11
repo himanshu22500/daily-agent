@@ -10,7 +10,6 @@ from test_resume import make_pdf
 
 from daily_agent.feed.job_postings import (
     APPROVED,
-    EXPIRED,
     FAILED,
     READY,
     SKIPPED,
@@ -62,16 +61,6 @@ def test_ready_and_back(db):
         store.mark_ready(applied.id, now=NOW)
     with pytest.raises(PostingError):
         store.reopen_resume(scored(db, 4).id, now=NOW)  # only ready or failed
-
-
-def test_a_ready_job_taken_down_expires(db):
-    store = JobPostings(db)
-    posting = store.add(
-        job(1, source="greenhouse", external_id="acme:1", company="Acme"), now=NOW
-    )
-    store.mark_ready(posting.id, now=NOW)
-    assert store.expire("greenhouse", set(), prefix="acme:", now=NOW) == 1
-    assert store.get(posting.id).state == EXPIRED
 
 
 def test_the_stages_on_the_jobs_page(db):

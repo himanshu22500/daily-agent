@@ -6,7 +6,7 @@ description, so adding a job on ``/jobs`` needs only the link.
 1. Workday (``<tenant>.wdN.myworkdayjobs.com/[<locale>/]<site>/job/...``):
    the public CXS JSON at ``/wday/cxs/<tenant>/<site>/job/...``;
 2. Greenhouse, Lever and Ashby job links (``target_from_link``): their
-   public job APIs, mapped like a watched board's jobs (``ats_boards``);
+   public job APIs (``sources/ats_boards.py``);
 3. any other page: its ``JobPosting`` JSON-LD;
 4. else the page's ``<title>`` (and ``og:site_name`` as the company) with its
    visible text as the description, when that text is a sensible size.
@@ -27,15 +27,19 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
 import httpx
 
-from ..sources.ats_boards import fetch_board, greenhouse_jobs, html_text, lever_jobs
-from .job_applications import target_from_link
-from .job_boards import ASHBY, GREENHOUSE, LEVER, Board
+from ..sources.ats_boards import (
+    Board,
+    fetch_board,
+    greenhouse_jobs,
+    html_text,
+    lever_jobs,
+)
+from .job_applications import ASHBY, GREENHOUSE, LEVER, target_from_link
 from .job_postings import MAX_DESCRIPTION, MAX_SHORT
 
 _LOG = logging.getLogger(__name__)
@@ -196,19 +200,7 @@ async def _workday(
 async def _ats(
     client: httpx.AsyncClient, ats: str, token: str, job_id: str
 ) -> FetchedJob | None:
-    board = Board(
-        id="",
-        company=_pretty(token),
-        ats=ats,
-        token=token,
-        careers_url="",
-        added_at=datetime.now(timezone.utc),
-        last_checked_at=None,
-        last_error="",
-        open_count=0,
-        match_count=0,
-        last_new=0,
-    )
+    board = Board(ats=ats, token=token, company=_pretty(token))
     company = ""
     if ats == GREENHOUSE:
         res = await client.get(

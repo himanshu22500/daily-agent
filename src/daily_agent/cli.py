@@ -1746,13 +1746,13 @@ def _research_sync(settings, model: str):
 
 def _job_sync(settings, model: str):
     """The jobs inbox (#192): find jobs and score them, in the jobs loop on the
-    Mac. Sources plug in here (LinkedIn alerts, job boards: later issues)."""
+    Mac. Jobs come only from LinkedIn (#286): its job emails and its public
+    search. Naukri and followed company boards were dropped."""
     from datetime import datetime as _dt
 
     from .agents.job_matcher import match_job
     from .feed.job_sync import JobSync
     from .feed.prep_progress import local_zone
-    from .sources.ats_boards import board_sources
 
     zone = local_zone(settings.timezone)
     sources = []
@@ -1764,13 +1764,9 @@ def _job_sync(settings, model: str):
     # only, so only where claude runs (the Mac), never the server.
     if settings.linkedin_search and claude_available():
         sources.append(_linkedin_search(settings))
-    sources.extend(_portal_sources(settings))
     return JobSync(
         settings.db,
-        sources=[
-            *sources,
-            *board_sources(settings.db, hours=settings.job_board_hours),
-        ],
+        sources=sources,
         score=lambda request: match_job(model, request),
         today=lambda: _dt.now(zone).date(),
         min_score=settings.job_min_score,
@@ -1803,22 +1799,6 @@ def _apply_sync(settings, model: str, *, headless: bool | None = None):
         zone=zone,
         notify=_telegram_notifier(settings),
         feed_url=settings.feed_url,
-    )
-
-
-def _portal_sources(settings, *, headless: bool = True):
-    """Naukri (#236), read from the session `jobs login` saved:
-    only where that session exists (the Mac), never on the server."""
-    from .sources.job_portals import PROFILE_DIR, chrome, portal_sources
-
-    if not settings.job_portals or not PROFILE_DIR.is_dir():
-        return []
-    return portal_sources(
-        settings.db,
-        hours=settings.job_portal_hours,
-        reads=settings.job_portal_reads,
-        searches=settings.naukri_searches,
-        browser=chrome(headless=headless),
     )
 
 
@@ -2295,74 +2275,6 @@ def jobs_list(
             console.print(f"       skipped: {p.skip_reason}", markup=False)
 
 
-@jobs_app.command("watch")
-def jobs_watch(
-    url: str = typer.Argument(
-        ..., help="The company's Greenhouse, Lever or Ashby link."
-    ),
-    company: str = typer.Option(
-        "", help="The company's name (default: from the link)."
-    ),
-) -> None:
-    """Watch a company's careers board for new jobs (#194)."""
-    from .feed.job_boards import BoardError, JobBoards
-
-    try:
-        board = JobBoards(get_settings().db).add(url, company)
-    except BoardError as exc:
-        console.print(str(exc), style="red", markup=False)
-        raise typer.Exit(2)
-    console.print(
-        f"Watching {board.company}'s {board.ats_label} board ({board.careers_url}). "
-        "It's read on the Mac's next jobs pass (or now: daily-agent jobs run).",
-        markup=False,
-    )
-
-
-@jobs_app.command("unwatch")
-def jobs_unwatch(
-    board: str = typer.Argument(..., help="The board's link or id (see jobs boards)."),
-) -> None:
-    """Stop watching a careers board (the jobs it found stay)."""
-    from .feed.job_boards import BoardError, JobBoards, parse_board_link
-
-    boards = JobBoards(get_settings().db)
-    found = boards.get(board)
-    if found is None:
-        try:
-            found = boards.find(parse_board_link(board))
-        except BoardError:
-            found = None
-    if found is None:
-        console.print(f"Not watching {board}.", markup=False)
-        raise typer.Exit(1)
-    boards.remove(found.id)
-    console.print(f"Stopped watching {found.company}'s {found.ats_label} board.")
-
-
-@jobs_app.command("boards")
-def jobs_boards() -> None:
-    """The careers boards being watched, and how each one's last check went."""
-    from .feed.job_boards import JobBoards
-
-    boards = JobBoards(get_settings().db).boards()
-    if not boards:
-        console.print("No boards watched yet: daily-agent jobs watch <link>.")
-    for b in boards:
-        if b.last_checked_at is None:
-            state = "not checked yet"
-        else:
-            state = f"checked {b.last_checked_at:%Y-%m-%d %H:%M} UTC: " + (
-                f"error: {b.last_error}"
-                if b.last_error
-                else f"{b.open_count} open, {b.match_count} fit, {b.last_new} new"
-            )
-        console.print(
-            f"{b.id}  {b.company} [{b.ats_label}]  {b.careers_url}\n       {state}",
-            markup=False,
-        )
-
-
 @jobs_app.command("sources")
 def jobs_sources() -> None:
     """Each job source: its last check, what it found, and any error."""
@@ -2396,11 +2308,6 @@ def jobs_sources() -> None:
         console.print(
             "LinkedIn job alerts: Gmail isn't connected on this machine "
             "(daily-agent messages connect gmail).",
-            markup=False,
-        )
-    if not _portal_sources(settings):
-        console.print(
-            "Naukri: no saved session on this machine (daily-agent jobs login).",
             markup=False,
         )
 
@@ -2476,164 +2383,6 @@ def jobs_alerts(
         console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
     console.print(f"{run.summary()}.", markup=False, soft_wrap=True)
     console.print("Dry run: nothing was stored.")
-
-
-def _portal_names(site: str) -> tuple[str, ...]:
-    from .sources.job_portals import PORTALS
-
-    chosen = PORTALS if site == "all" else (site.strip().lower(),)
-    if any(name not in PORTALS for name in chosen):
-        console.print("--site is naukri or all.", markup=False)
-        raise typer.Exit(2)
-    return chosen
-
-
-async def _enter_pressed() -> None:
-    """Returns once Enter is pressed here (never, without a terminal). A daemon
-    thread reads it, so a window closed first doesn't leave the command
-    waiting on the keyboard."""
-    import threading
-
-    loop = asyncio.get_running_loop()
-    done = loop.create_future()
-
-    def read() -> None:
-        try:
-            input()
-        except EOFError:
-            return  # no terminal: closing the window is the only way
-        loop.call_soon_threadsafe(lambda: done.done() or done.set_result(None))
-
-    threading.Thread(target=read, daemon=True).start()
-    await done
-
-
-def _check_portals(settings, names: tuple[str, ...], *, headless: bool = True) -> int:
-    """Check the chosen job sites now and store what they add; print how each
-    went. Returns how many sites failed."""
-    from .feed.job_postings import source_label
-
-    sync = _job_sync(settings, settings.ask_model)
-    sync.sources = [
-        s for s in _portal_sources(settings, headless=headless) if s.name in names
-    ]
-    report = asyncio.run(sync.find(force=True))
-    failed = {error.split(":", 1)[0] for error in report.errors}
-    for source in sync.sources:
-        label = source_label(source.name)
-        if source.name in failed:
-            continue
-        console.print(
-            f"{label}: {source.last_run.summary()}.", markup=False, soft_wrap=True
-        )
-    for error in report.errors:
-        console.print(f"  {error}", style="red", markup=False, soft_wrap=True)
-    console.print(
-        f"Added {report.queued} new job(s); Claude scores them on the next pass "
-        "(or run `daily-agent jobs run`).",
-        markup=False,
-    )
-    return len(failed)
-
-
-@jobs_app.command("login")
-def jobs_login(
-    site: str = typer.Option("all", help="naukri or all."),
-    check: bool = typer.Option(
-        True, help="Check the sites for jobs once you're logged in."
-    ),
-) -> None:
-    """Log in to Naukri once, in the jobs browser on this Mac
-    (#236). Its session is what `jobs portals` and the jobs loop read jobs with;
-    run this again whenever a site signs you out."""
-    from .sources.job_portals import PROFILE_DIR, open_for_login
-
-    settings = get_settings()
-    names = _portal_names(site)
-    console.print(
-        "A Chrome window opens on the login page"
-        + ("s" if len(names) > 1 else "")
-        + ". Log in, then close the window (or press Enter here).",
-        markup=False,
-    )
-    asyncio.run(open_for_login(names, wait_for_enter=_enter_pressed))
-    console.print(f"Session saved in {PROFILE_DIR}.", markup=False)
-    if check and settings.job_portals:
-        console.print("Checking the sites for jobs…", markup=False)
-        if _check_portals(settings, names):
-            raise typer.Exit(1)
-
-
-@jobs_app.command("portals")
-def jobs_portals(
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Show what would be added; store nothing."
-    ),
-    site: str = typer.Option("all", help="naukri or all."),
-    reads: int = typer.Option(
-        None,
-        help="Read at most N full posts per site (default: 3 with --dry-run, "
-        "else job_portal_reads).",
-    ),
-    show: bool = typer.Option(False, "--show", help="Show the browser window."),
-) -> None:
-    """Naukri jobs from your logged-in session (#236): check them
-    now, or preview what they'd add with --dry-run."""
-    from .feed.job_postings import APPLY_KINDS, source_label
-    from .sources.job_portals import PortalStopped
-
-    settings = get_settings()
-    names = _portal_names(site)
-    sources = [
-        s for s in _portal_sources(settings, headless=not show) if s.name in names
-    ]
-    if not sources:
-        console.print(
-            "No saved Naukri session here (or DAILY_AGENT_JOB_PORTALS "
-            "is off): run `daily-agent jobs login` first.",
-            markup=False,
-        )
-        raise typer.Exit(1)
-    if not dry_run:
-        if reads is not None:
-            settings.job_portal_reads = max(0, reads)
-        if _check_portals(settings, names, headless=not show):
-            raise typer.Exit(1)
-        return
-    failed = 0
-    for source in sources:
-        source.reads = 3 if reads is None else max(0, reads)
-        label = source_label(source.name)
-        try:
-            found = asyncio.run(source.find(since=None))
-        except PortalStopped as exc:
-            console.print(f"{label}: {exc}", style="red", markup=False, soft_wrap=True)
-            failed += 1
-            continue
-        except Exception as exc:  # noqa: BLE001 - shown, nothing stored
-            console.print(f"{label}: couldn't check: {exc}", style="red", markup=False)
-            failed += 1
-            continue
-        console.print(
-            f"{label}: {source.last_run.summary()}. Would add {len(found)}:",
-            markup=False,
-            soft_wrap=True,
-        )
-        for new in found:
-            place = f" · {new.location}" if new.location else ""
-            how = APPLY_KINDS.get(new.apply_kind) or f"apply on {label}"
-            console.print(
-                f"  {new.company} — {new.title}{place}  [{how}]",
-                markup=False,
-                soft_wrap=True,
-            )
-            details = [new.url, f"{len(new.description):,} characters of description"]
-            if new.posted_at:
-                details.append(f"posted {new.posted_at:%Y-%m-%d}")
-            console.print("      " + "; ".join(details), markup=False, soft_wrap=True)
-    console.print("Dry run: nothing was stored.")
-    if failed:
-        raise typer.Exit(1)
 
 
 @jobs_app.command("mail")

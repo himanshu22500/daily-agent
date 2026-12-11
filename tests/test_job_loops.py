@@ -58,7 +58,6 @@ from daily_agent.feed.job_sync import JobSync
 from daily_agent.feed.questions import QuestionSync
 from daily_agent.feed.story_queue import SyncReport
 from daily_agent.models import Insight
-from daily_agent.sources import job_portals
 from daily_agent.web.app import create_app
 
 UTC = timezone.utc
@@ -307,64 +306,6 @@ async def test_a_question_waits_for_the_reset_without_counting_an_attempt(db):
     assert len(asked) == 1
 
 
-# --- one opener of the jobs browser at a time ---------------------------------------- #
-class FakeChrome:
-    """``ChromeBrowser``'s shape: a profile directory, opened and closed."""
-
-    events: list[str] = []
-
-    def __init__(self, profile_dir=None, *, headless=True):
-        self.profile_dir = profile_dir or job_portals.PROFILE_DIR
-
-    async def __aenter__(self):
-        self.events.append("open")
-        await asyncio.sleep(0.01)
-        return self
-
-    async def __aexit__(self, *exc):
-        self.events.append("close")
-
-
-async def _use(factory, name: str, *, fail: bool = False) -> None:
-    async with factory() as _browser:
-        FakeChrome.events.append(f"{name} in")
-        await asyncio.sleep(0.02)
-        if fail:
-            raise RuntimeError("the page broke")
-        FakeChrome.events.append(f"{name} out")
-
-
-async def test_finding_and_applying_take_turns_with_the_jobs_browser(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setattr(job_portals, "ChromeBrowser", FakeChrome)
-    monkeypatch.setattr(FakeChrome, "events", [])
-    find, apply = job_portals.chrome(), job_portals.chrome(headless=False)
-    await asyncio.gather(_use(find, "find"), _use(apply, "apply"))
-    assert FakeChrome.events == [
-        "open",
-        "find in",
-        "find out",
-        "close",
-        "open",
-        "apply in",
-        "apply out",
-        "close",
-    ]
-    # A failure inside lets the next one in.
-    FakeChrome.events.clear()
-    results = await asyncio.gather(
-        _use(find, "find", fail=True), _use(apply, "apply"), return_exceptions=True
-    )
-    assert isinstance(results[0], RuntimeError) and results[1] is None
-    assert FakeChrome.events[-3:] == ["apply in", "apply out", "close"]
-    # Another profile isn't held up.
-    FakeChrome.events.clear()
-    other = job_portals.chrome(profile_dir=tmp_path / "other")
-    await asyncio.gather(_use(find, "find"), _use(other, "other"))
-    assert FakeChrome.events.index("other in") < FakeChrome.events.index("find out")
-
-
 # --- the loop split ------------------------------------------------------------------- #
 class Step:
     """A sync that records its passes (and ``advance``, for resume prep)."""
@@ -492,12 +433,6 @@ def test_the_web_app_runs_each_loop_and_wakes_the_right_one(db):
     with TestClient(app, follow_redirects=False) as client:
         _until(lambda: len(calls) == 4)  # every loop's first pass
         assert sorted(calls) == sorted(["ask", JOBS, APPLYING, QUICK])
-        wakes(
-            lambda: client.post(
-                "/jobs/boards", data={"url": "https://jobs.lever.co/acme/3c3c/apply"}
-            ),
-            JOBS,
-        )
         wakes(
             lambda: client.post(
                 "/jobs",

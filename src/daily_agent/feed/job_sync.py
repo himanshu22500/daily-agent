@@ -14,10 +14,9 @@ its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
    (``agents/job_matcher.py``). The resume to send is the one for the
    language the post asks for (``feed/resume.pick_resume``, #283; no Claude
    call). Below ``min_score`` a job is skipped (it stays under Skipped). A
-   company on the profile's skip list is skipped without asking Claude, and
-   so is a job applied to on Naukri or Instahyre itself
-   (``Posting.applies_on_site``: not used any more, #283). Nothing is scored while there's neither a profile
-   nor a resume to score against. Up to ``parallel`` are scored at once
+   company on the profile's skip list is skipped without asking Claude.
+   Nothing is scored while there's neither a profile nor a resume to score
+   against. Up to ``parallel`` are scored at once
    (#259). When the Claude plan's limit is hit (``PlanLimitError``) the
    posting is put back without counting the attempt.
 3. **Approve** (#258). A match scored at least ``auto_approve`` (0 = off) is
@@ -187,15 +186,8 @@ class JobSync:
         slots = asyncio.Semaphore(self.parallel)
 
         async def score_one(posting: Posting) -> None:
-            unwanted = ""
             if profile.skips(posting.company):
                 unwanted = f"{posting.company} is on your skip list"
-            elif posting.applies_on_site:  # #283: not applied to on the site
-                unwanted = (
-                    f"Applied to on {posting.source_label} itself, which isn't "
-                    "used any more"
-                )
-            if unwanted:
                 try:
                     self.postings.skip(posting.id, unwanted, now=self.clock())
                 except PostingError:

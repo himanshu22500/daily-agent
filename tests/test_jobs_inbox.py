@@ -552,46 +552,6 @@ def test_the_sync_picks_the_resume_for_the_posts_language(db):
     )
 
 
-def test_a_job_applied_to_on_naukri_itself_is_skipped_unscored(db):
-    # #283: applying on Naukri / Instahyre isn't used; no Claude call for it.
-    Resumes(db).save_bank("Five years of Go")
-    seen: list = []
-    sync = JobSync(
-        db,
-        [],
-        _scorer({"On site": 90, "Company site": 90}, seen),
-        today=lambda: TODAY,
-        clock=lambda: NOW,
-    )
-    on_site = sync.postings.add(
-        job(
-            1,
-            source="naukri",
-            external_id="111",
-            title="On site",
-            url="https://www.naukri.com/job-listings-1",
-        )
-    )
-    elsewhere = sync.postings.add(
-        job(
-            2,
-            source="naukri",
-            external_id="222",
-            title="Company site",
-            url="https://www.naukri.com/job-listings-2",
-            apply_url="https://jobs.lever.co/acme/2",
-        )
-    )
-    asyncio.run(sync.run_once())
-    assert [r.title for r in seen] == ["Company site"]
-    skipped = sync.postings.get(on_site.id)
-    assert skipped.state == SKIPPED
-    assert (
-        skipped.skip_reason == "Applied to on Naukri itself, which isn't used any more"
-    )
-    assert sync.postings.get(elsewhere.id).state == SCORED
-
-
 def test_the_bank_alone_is_enough_to_score(db):
     Resumes(db).save_bank("Five years of Go")
     sync = JobSync(
@@ -926,3 +886,43 @@ def test_the_matcher_ignores_the_stack_but_not_frontend_or_mobile_only():
     assert "whatever the" in SYSTEM_PROMPT.lower() and "NOT a reason" in SYSTEM_PROMPT
     assert "frontend-only" in SYSTEM_PROMPT
     assert "mobile-only" in SYSTEM_PROMPT
+
+
+def test_expired_jobs_show_why_without_un_skip(db, client):
+    # Followed company boards expired jobs taken down (#194); boards aren't
+    # followed any more (#286), but the jobs they expired keep showing why.
+    from sqlalchemy import update
+
+    from daily_agent.db import make_engine, session_scope
+    from daily_agent.feed.job_postings import EXPIRED, PostingRow
+
+    posting = JobPostings(db).add(job(1, source="greenhouse", external_id="acme:1"))
+    with session_scope(make_engine(db)) as session:
+        session.execute(
+            update(PostingRow)
+            .where(PostingRow.id == posting.id)
+            .values(state=EXPIRED, skip_reason="No longer on Acme's board")
+        )
+    page = client.get("/jobs?tab=skipped").text
+    assert f'id="job-{posting.id}"' in page and "No longer on Acme&#39;s board" in page
+    assert "Un-skip" not in page
+
+
+def test_jobs_come_only_from_linkedin(db, monkeypatch):
+    # #286: no Naukri, no followed company boards; LinkedIn's job emails (with
+    # Gmail) and its public search (where claude runs) are the only sources.
+    from daily_agent.config import Settings
+
+    monkeypatch.setattr(cli, "claude_available", lambda: True)
+
+    def sources(**over) -> list[str]:
+        settings = Settings(_env_file=None, db_path=db, database_url="", **over)
+        return [source.name for source in cli._job_sync(settings, "opus").sources]
+
+    gmail = {
+        "gmail_client_id": "id",
+        "gmail_client_secret": "s",
+        "gmail_refresh_token": "t",
+    }
+    assert sources(**gmail) == ["linkedin", "linkedin_search"]
+    assert sources(gmail_refresh_token="", linkedin_search=False) == []
