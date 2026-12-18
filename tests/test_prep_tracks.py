@@ -15,6 +15,7 @@ from daily_agent.feed.prep_tracks import (
     DESIGN_TYPE,
     DRILL_TYPE,
     DSA,
+    FUNDAMENTALS,
     PREP_TYPES,
     PROBLEM_TYPE,
     RESUME,
@@ -47,13 +48,21 @@ O(U log k) per query.
 
 
 def test_every_prep_type_has_one_track():
-    assert PREP_TYPES == ("interview", "concept", "dsa", "drill", "design")
+    assert PREP_TYPES == (
+        "interview",
+        "concept",
+        "dsa",
+        "drill",
+        "design",
+        "fundamental",
+    )
     assert [track_of(t) for t in PREP_TYPES] == [
         RESUME,
         RESUME,
         DSA,
         DSA,
         DESIGN,
+        FUNDAMENTALS,
     ]
     assert track_of("gotcha") is None and types_for(DSA) == ("dsa", "drill")
 

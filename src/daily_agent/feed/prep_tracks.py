@@ -1,13 +1,15 @@
 """Interview prep tracks and the shared way to put prep cards in the feed (#130).
 
-The maintainer prepares for interviews with three tracks, each a deck in the
+The maintainer prepares for interviews with four tracks, each a deck in the
 Interview tab:
 
 - **Resume** (``interview`` flashcards and ``concept`` explainers from the
   resume deep dive, #108);
 - **DSA** (``dsa`` problems and ``drill`` "which pattern?" quizzes);
 - **System design** (``design`` walkthroughs, building blocks and recall
-  cards).
+  cards);
+- **CS & Python** (``fundamental`` questions: networking, OS, databases,
+  concurrency, Python internals, from lumen-desk mock rounds).
 
 Every prep card is an ``insights`` row whose key starts with ``prep:``, status
 ``web-only`` (never Telegram). Features that add cards (pack imports, daily
@@ -41,8 +43,13 @@ STATUS = "web-only"
 SCORE = 0.5
 
 # Tracks, in the order the Interview tab shows them.
-RESUME, DSA, DESIGN = "resume", "dsa", "design"
-TRACKS: dict[str, str] = {RESUME: "Resume", DSA: "DSA", DESIGN: "System design"}
+RESUME, DSA, DESIGN, FUNDAMENTALS = "resume", "dsa", "design", "cs"
+TRACKS: dict[str, str] = {
+    RESUME: "Resume",
+    DSA: "DSA",
+    DESIGN: "System design",
+    FUNDAMENTALS: "CS & Python",
+}
 
 # Prep types (``insights.type``).
 CARD_TYPE = "interview"  # resume flashcard: question + hidden answer
@@ -50,11 +57,13 @@ CONCEPT_TYPE = "concept"  # resume concept explainer
 PROBLEM_TYPE = "dsa"  # a DSA problem whose solution reveals in steps
 DRILL_TYPE = "drill"  # "which pattern?" quiz: scenario, options, answer step
 DESIGN_TYPE = "design"  # system design walkthrough, building block, recall card
+FUNDAMENTAL_TYPE = "fundamental"  # CS / Python question whose answer reveals in steps
 
 TRACK_TYPES: dict[str, tuple[str, ...]] = {
     RESUME: (CARD_TYPE, CONCEPT_TYPE),
     DSA: (PROBLEM_TYPE, DRILL_TYPE),
     DESIGN: (DESIGN_TYPE,),
+    FUNDAMENTALS: (FUNDAMENTAL_TYPE,),
 }
 PREP_TYPES: tuple[str, ...] = tuple(t for ts in TRACK_TYPES.values() for t in ts)
 

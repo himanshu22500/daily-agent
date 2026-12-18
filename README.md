@@ -386,6 +386,28 @@ uv run daily-agent prep import-notes ~/path/to/rate_limiter_notes.md \
   is replaced only by its own import; the defaults are `dsa-<folder>` and
   `notes-<file>`.
 
+### Mock rounds from lumen-desk
+
+lumen-desk's mock interviewer (the practice app for the live-interview overlay)
+writes study cards after each practice round, and they go in a fourth track,
+**CS & Python**. No model is called here.
+
+```bash
+uv run daily-agent prep import-mock ~/path/to/2026-12-19_0021-cs.study.json
+```
+
+- **One card per question asked:** the question, then **Say it** (the answer as
+  you'd say it out loud), **Key points**, **What you missed** (only when you
+  missed something) and **Likely follow-up**, one tap at a time. The prompt
+  notes the round and how you did (got it, shaky, missed).
+- **Where they go:** CS fundamentals and Python questions to CS & Python,
+  design to System design, coding and object-oriented design to DSA.
+  Behavioral questions are skipped (your own work lives in the experience bank).
+- **Running it again** updates that round's cards in place, keeping what
+  you've seen and graded. Each round is its own source (`mock-<round>`).
+- lumen-desk runs the import itself at the end of a round; the report says
+  if it couldn't.
+
 ### Practice cards from videos and study sessions
 
 Interview-prep videos and study sessions with Claude Code add practice cards
