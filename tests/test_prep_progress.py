@@ -25,6 +25,7 @@ from daily_agent.feed.prep_tracks import (
     DESIGN_TYPE,
     DRILL_TYPE,
     DSA,
+    FUNDAMENTALS,
     PROBLEM_TYPE,
     RESUME,
     PrepItem,
@@ -73,7 +74,9 @@ def test_tracks_count_cards_seen_graded_and_the_got_it_rate(tmp_path):
     db = tmp_path / "p.db"
     _seed(db)
     tracks = {t.track: t for t in PrepProgress(db).tracks()}
-    assert list(tracks) == [RESUME, DSA, DESIGN]
+    assert list(tracks) == [RESUME, DSA, DESIGN, FUNDAMENTALS]
+    cs = tracks[FUNDAMENTALS]  # no CS & Python cards yet
+    assert (cs.cards, cs.seen, cs.graded, cs.got_rate) == (0, 0, 0, None)
     dsa = tracks[DSA]
     assert (dsa.cards, dsa.seen, dsa.graded, dsa.got, dsa.got_rate) == (4, 3, 3, 1, 33)
     design = tracks[DESIGN]

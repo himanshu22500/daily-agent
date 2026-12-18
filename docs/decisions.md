@@ -2183,6 +2183,27 @@ lost. Every task stays on Claude Opus 5.5 while Claude works.
   consumer plan is allowed; forum replies disagree. That's acceptable for
   backup-only use.
 
+## 2026-12-19 — Mock rounds from lumen-desk become a CS & Python track
+
+lumen-desk's mock interviewer (the practice app for the live-interview overlay)
+now writes study cards after each round: one per technical question asked,
+with the answer as it's said out loud, the key points, what the candidate got
+wrong or left out, and the likeliest follow-up. Most of those rounds are CS
+fundamentals and Python, which none of the three tracks fit.
+
+- **A fourth track, CS & Python** (`cs`, type `fundamental`): step cards like
+  System design's, graded and rescheduled the same way. It shows in the
+  Interview tab's chips and on the Progress page; the morning drill stays DSA
+  and design.
+- **`prep import-mock <file>`** reads lumen-desk's `<report>.study.json`.
+  Concept and Python questions go to CS & Python, design to System design,
+  coding and object-oriented design to DSA. Behavioral questions are skipped:
+  answers about your own work come from the experience bank, not a mock round.
+- **One source per round** (`mock-<round id>`): importing the same file again
+  updates its cards in place and keeps what was seen and graded.
+- **No model call here.** lumen-desk writes the cards (its answer model) and
+  runs the import itself after the round.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

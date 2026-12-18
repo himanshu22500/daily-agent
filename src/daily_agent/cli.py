@@ -1340,6 +1340,35 @@ def prep_import_notes(
     )
 
 
+@prep_app.command("import-mock")
+def prep_import_mock(
+    file: Path = typer.Argument(
+        ..., help="A mock round's study file (<report>.study.json from lumen-desk)."
+    ),
+) -> None:
+    """Add a lumen-desk mock round's study cards: one per question asked."""
+    from .feed.prep_tracks import TRACKS, PrepItems
+    from .sources.mock_round import read_mock_round
+    from .sources.practice_pack import PackError
+
+    try:
+        mock = read_mock_round(file)
+    except PackError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(1)
+    report = PrepItems(get_settings().db).put(
+        mock.source_id, mock.label, mock.items, track=mock.track, replace=True
+    )
+    console.print(
+        f"{mock.label} ({mock.source_id}, mostly {TRACKS[mock.track]}): "
+        f"{len(mock.items)} card(s). {report.added} added, {report.updated} updated, "
+        f"{report.removed} removed.",
+        markup=False,
+    )
+    for reason in mock.skipped:
+        console.print(f"Skipped: {reason}", markup=False)
+
+
 @prep_app.command("status")
 def prep_status() -> None:
     """Flashcards in the feed and how far the explainers have got."""

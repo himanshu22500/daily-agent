@@ -25,6 +25,7 @@ from .prep_tracks import (
     CARD_TYPE,
     DESIGN_TYPE,
     DRILL_TYPE,
+    FUNDAMENTAL_TYPE,
     KEY_PREFIX,
     PROBLEM_TYPE,
     Step,
@@ -33,13 +34,14 @@ from .prep_tracks import (
 )
 
 # Cards whose text reveals step by step, and cards the reader grades.
-STEP_TYPES: tuple[str, ...] = (PROBLEM_TYPE, DRILL_TYPE, DESIGN_TYPE)
+STEP_TYPES: tuple[str, ...] = (PROBLEM_TYPE, DRILL_TYPE, DESIGN_TYPE, FUNDAMENTAL_TYPE)
 GRADED_TYPES: tuple[str, ...] = (CARD_TYPE, *STEP_TYPES)
 
 _KICKERS = {
     PROBLEM_TYPE: "DSA",
     DRILL_TYPE: "Pattern drill",
     DESIGN_TYPE: "System design",
+    FUNDAMENTAL_TYPE: "CS & Python",
 }
 # Tags that name a type, track or priority rather than a topic.
 _NOT_TOPICS = {
