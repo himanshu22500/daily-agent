@@ -19,6 +19,7 @@ from daily_agent.feed.prep_tracks import (
     DESIGN_TYPE,
     DRILL_TYPE,
     DSA,
+    FUNDAMENTALS,
     PROBLEM_TYPE,
     RESUME,
     PrepItem,
@@ -371,6 +372,7 @@ def test_tracks_count_visible_cards(db):
         (RESUME, "Resume", 1),
         (DSA, "DSA", 2),
         (DESIGN, "System design", 1),
+        (FUNDAMENTALS, "CS & Python", 0),
     ]
     feed.set_hidden(DESIGN_KEY, True)
     assert feed.interview_tracks()[2] == (DESIGN, "System design", 0)
