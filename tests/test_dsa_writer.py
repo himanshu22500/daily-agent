@@ -31,7 +31,7 @@ from daily_agent.agents.dsa_writer import (
 from daily_agent.feed.dsa_check import ANY_ORDER, CLASS, EXACT, FUNCTION, Case
 from daily_agent.sources.practice_pack import DSA_PATTERNS
 
-MODEL = "claude-code:claude-opus-5-5"
+MODEL = "claude-code:claude-opus-5-6"
 
 SOLUTION = """\
 import heapq

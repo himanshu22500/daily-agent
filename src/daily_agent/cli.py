@@ -714,7 +714,7 @@ def backup_check() -> None:
     claude_model = (
         settings.ask_model
         if is_claude_code(settings.ask_model)
-        else "claude-code:claude-opus-5-5"
+        else "claude-code:claude-opus-5-6"
     )
     has_claude, has_agy = claude_installed(), agy_available()
 

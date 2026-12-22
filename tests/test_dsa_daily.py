@@ -573,7 +573,7 @@ def test_cli_writes_extra_cards_and_shows_status(run_cli):
     result = run("write", "--pattern", "heap", "--drills", "2")
     assert result.exit_code == 0, result.output
     assert "Wrote 1 problem(s) and 2 drill(s)" in result.output
-    assert {model for model, _ in calls} == {"claude-code:claude-opus-5-5"}
+    assert {model for model, _ in calls} == {"claude-code:claude-opus-5-6"}
     assert [r.pattern for _, r in calls if isinstance(r, ProblemRequest)] == ["heap"]
 
     result = run("status")

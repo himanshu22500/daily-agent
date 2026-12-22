@@ -227,7 +227,7 @@ def test_classify_mail_parses_and_checks_claudes_reply(monkeypatch):
         "2026-11-30T11:30",
         companies=[{"id": "c1", "name": "Razorpay", "role": "", "stage": APPLIED}],
     )
-    got = asyncio.run(classify_mail("claude-code:claude-opus-5-5", request))
+    got = asyncio.run(classify_mail("claude-code:claude-opus-5-6", request))
     assert got == MailVerdict(
         kind=INTERVIEW_INVITE,
         confidence=HIGH,
@@ -1028,7 +1028,7 @@ def gmail_env(db, monkeypatch, tmp_path):
         return [m for m in found if since is None or m.at >= since]
 
     async def fake_classify(model, request):
-        assert model == "claude-code:claude-opus-5-5"
+        assert model == "claude-code:claude-opus-5-6"
         if "Thanks" in request.subject:
             return verdict(CONFIRMATION, new_name="Acme", new_role="SDE-2")
         # Planned against the pipeline as the first email would leave it.

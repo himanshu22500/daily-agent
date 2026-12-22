@@ -450,7 +450,7 @@ def test_write_answers_runs_claude_without_tools(monkeypatch):
 
     monkeypatch.setattr(application_writer, "run_claude", fake_run_claude)
     request = WriteRequest("Acme", "SDE-2", [FormField("a", "Say hi")], description="X")
-    got = asyncio.run(write_answers("claude-code:claude-opus-5-5", request))
+    got = asyncio.run(write_answers("claude-code:claude-opus-5-6", request))
     assert got["a"].value == "Hi"
     prompt, kwargs = calls[0]
     assert '"Say hi"' in prompt and kwargs["json_schema"] is SCHEMA
@@ -458,7 +458,7 @@ def test_write_answers_runs_claude_without_tools(monkeypatch):
     with pytest.raises(ValueError):
         asyncio.run(write_answers("google:gemini", request))
     empty = WriteRequest("Acme", "SDE-2", [])
-    assert asyncio.run(write_answers("claude-code:claude-opus-5-5", empty)) == {}
+    assert asyncio.run(write_answers("claude-code:claude-opus-5-6", empty)) == {}
 
 
 # --- the flow ------------------------------------------------------------------------ #
@@ -816,7 +816,7 @@ def test_jobs_apply_cli(db, monkeypatch, tmp_path):
         return made[-1]
 
     async def fake_write(model, request):
-        assert model == "claude-code:claude-opus-5-5"
+        assert model == "claude-code:claude-opus-5-6"
         return await fake_writer()(request)
 
     from daily_agent.sources import ats_apply
@@ -826,7 +826,7 @@ def test_jobs_apply_cli(db, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DAILY_AGENT_DB_PATH", db)
     monkeypatch.setenv("DAILY_AGENT_AUTO_APPLY", "submit")
-    monkeypatch.setenv("DAILY_AGENT_ASK_MODEL", "claude-code:claude-opus-5-5")
+    monkeypatch.setenv("DAILY_AGENT_ASK_MODEL", "claude-code:claude-opus-5-6")
     cli.get_settings.cache_clear()
     try:
         ran = CliRunner().invoke(cli.app, ["jobs", "apply", posting.id, "--dry-run"])
