@@ -114,7 +114,7 @@ class SlidesRow(SQLModel, table=True):
     key: str = Field(primary_key=True)
     # JSON list of {"caption": str, "svg": str}
     slides: str
-    # Who wrote them, e.g. "model:claude-code:claude-opus-5-5".
+    # Who wrote them, e.g. "model:claude-code:claude-opus-5-6".
     source: str = ""
     updated_at: str
 

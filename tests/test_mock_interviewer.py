@@ -155,10 +155,10 @@ async def test_each_turn_is_one_locked_down_claude_call(claude, task):
         "grade": "got",
     }
     result = await interview_turn(
-        "claude-code:claude-opus-5-5", InterviewRequest(task=task, **CARD)
+        "claude-code:claude-opus-5-6", InterviewRequest(task=task, **CARD)
     )
     (call,) = calls
-    assert call["model"] == "claude-code:claude-opus-5-5"
+    assert call["model"] == "claude-code:claude-opus-5-6"
     assert call["schema"] == SCHEMAS[task]
     assert json.loads(call["prompt"])["task"] == task
     system = " ".join(call["system"].split())

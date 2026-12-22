@@ -18,15 +18,15 @@ class Settings(BaseSettings):
 
     # Insight extraction. `claude-code:<alias>` runs the local Claude Code CLI
     # (`claude -p`); other strings are pydantic-ai models (e.g. google:...).
-    model: str = "claude-code:claude-opus-5-5"
+    model: str = "claude-code:claude-opus-5-6"
     # Feed headlines (Claude Code only) and cover illustrations.
-    headline_model: str = "claude-code:claude-opus-5-5"
-    cover_model: str = "claude-code:claude-opus-5-5"
+    headline_model: str = "claude-code:claude-opus-5-6"
+    cover_model: str = "claude-code:claude-opus-5-6"
     # Slide stories in feed cards (#158): captions + illustrations, by Claude.
-    slide_model: str = "claude-code:claude-opus-5-5"
+    slide_model: str = "claude-code:claude-opus-5-6"
     # Stories from followed YouTube channels (Claude Code only), and how often
     # each followed channel is checked for new uploads.
-    video_model: str = "claude-code:claude-opus-5-5"
+    video_model: str = "claude-code:claude-opus-5-6"
     video_check_hours: float = 3.0
     # On a day a followed channel brings no new video, queue its next older one
     # (the 6th, then the 7th, ...; issue #124).
@@ -47,10 +47,10 @@ class Settings(BaseSettings):
     # WhatsApp through the local daemon (#174): `messages connect whatsapp`.
     whatsapp_token: str = ""
     whatsapp_url: str = "http://127.0.0.1:8790"
-    instagram_model: str = "claude-code:claude-opus-5-5"
+    instagram_model: str = "claude-code:claude-opus-5-6"
     instagram_check_hours: float = 3.0
     # Concept explainers for interview prep (`daily-agent prep import`).
-    prep_model: str = "claude-code:claude-opus-5-5"
+    prep_model: str = "claude-code:claude-opus-5-6"
     # Daily system design cards (#134), also written with prep_model: case
     # studies and building blocks queued per local day, written in the
     # background by `daily-agent web` (else: `daily-agent prep design write`).
@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     web_prep_design_sync: bool = True
     # Answers to questions asked under a feed item (issue #119), and the mock
     # interviewer on prep cards (issue #133).
-    ask_model: str = "claude-code:claude-opus-5-5"
+    ask_model: str = "claude-code:claude-opus-5-6"
     # Questions a mock interview asks before Claude grades it (1-10).
     interview_questions: int = 4
     # The feed's address on the phone, for links in Telegram messages, e.g.

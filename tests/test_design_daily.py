@@ -456,7 +456,7 @@ def test_cli_status_and_write(prep_design):
     wrote = invoke("write")
     assert wrote.exit_code == 0, wrote.output
     assert "Wrote 2 card(s)" in wrote.text
-    assert models == ["claude-code:claude-opus-5-5"] * 2
+    assert models == ["claude-code:claude-opus-5-6"] * 2
 
     ahead = invoke("write", "--limit", "2", "--model", "claude-code:other")
     assert "Wrote 2 card(s)" in ahead.text and models[-1] == "claude-code:other"

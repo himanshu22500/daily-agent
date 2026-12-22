@@ -411,7 +411,7 @@ def test_match_job_parses_claudes_reply(monkeypatch):
 
     monkeypatch.setattr(job_matcher, "run_claude", fake_run_claude)
     match = asyncio.run(
-        match_job("claude-code:claude-opus-5-5", MatchRequest("Acme", "SDE-2"))
+        match_job("claude-code:claude-opus-5-6", MatchRequest("Acme", "SDE-2"))
     )
     assert match == Match(
         100,
@@ -834,13 +834,13 @@ def test_jobs_cli_runs_and_lists(db, monkeypatch, tmp_path):
     JobPostings(db).add(job(1))
 
     async def fake_match(model, request):
-        assert model == "claude-code:claude-opus-5-5"
+        assert model == "claude-code:claude-opus-5-6"
         return Match(77, "Solid fit", ["a", "b"], [])
 
     monkeypatch.setattr(job_matcher, "match_job", fake_match)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DAILY_AGENT_DB_PATH", db)
-    monkeypatch.setenv("DAILY_AGENT_ASK_MODEL", "claude-code:claude-opus-5-5")
+    monkeypatch.setenv("DAILY_AGENT_ASK_MODEL", "claude-code:claude-opus-5-6")
     cli.get_settings.cache_clear()
     try:
         ran = CliRunner().invoke(cli.app, ["jobs", "run"])

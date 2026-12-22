@@ -1,5 +1,15 @@
 # Decisions
 
+## 2026-12-22 — Every model task runs on Opus 5.6
+
+The maintainer asked to move daily-agent from Opus 5.5 to Opus 5.6. Every
+model setting now defaults to `claude-code:claude-opus-5-6`. On the Artificial
+Analysis Coding Agent Index (v2.1, read 2026-12-22), Opus 5.6 at medium effort
+scored 57.6 at $1.64 a task, against 46.8 at $1.88 for Opus 5.5 at medium.
+That index measures coding, not daily-agent's writing tasks, so output quality
+still needs watching. The full name stays pinned, as in the 2026-11-14 entry,
+and Fable stays unused. To go back, set the `DAILY_AGENT_*_MODEL` settings.
+
 ## 2026-12-11 — Jobs come only from LinkedIn (#286)
 
 Followed company boards (Greenhouse / Lever / Ashby, #194) and Naukri (#236)
