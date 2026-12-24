@@ -2214,6 +2214,15 @@ fundamentals and Python, which none of the three tracks fit.
 - **No model call here.** lumen-desk writes the cards (its answer model) and
   runs the import itself after the round.
 
+## 2026-12-24 — Applying restarts, with Easy Apply left to the reader (#292)
+
+- `DAILY_AGENT_CHROME_APPLY_EASY=false` keeps LinkedIn Easy Apply jobs, and
+  jobs whose apply kind isn't known, out of the automatic queue: automated
+  Easy Apply is activity on the reader's own LinkedIn account. They stay under
+  Ready to apply and can be started by hand. The default stays on.
+- Claude uses only the Google account with the profile's email, since the
+  apply Chrome can be signed in to more than one.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

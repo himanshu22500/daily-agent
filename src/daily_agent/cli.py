@@ -1708,6 +1708,7 @@ def _chrome_apply(settings, model: str):
     from .feed.job_applications import SUBMIT as APPLY_SUBMIT
     from .feed.job_applications import application_target
     from .feed.job_apply import apply_mode
+    from .feed.job_postings import EASY_APPLY, UNKNOWN
     from .feed.prep_progress import local_zone
     from .sources.chrome_driver import ClaudeInChrome
 
@@ -1716,9 +1717,15 @@ def _chrome_apply(settings, model: str):
     zone = local_zone(settings.timezone)
     # When the Greenhouse / Lever / Ashby lane (#197) submits by itself, the
     # jobs it takes are never queued here too (one application per job).
-    skip = None
-    if apply_mode(settings.auto_apply) == APPLY_SUBMIT:
-        skip = lambda posting: application_target(posting) is not None  # noqa: E731
+    # Easy Apply jobs can be left to the reader too (#292).
+    ats_submits = apply_mode(settings.auto_apply) == APPLY_SUBMIT
+    easy = settings.chrome_apply_easy
+
+    def skip(posting) -> bool:
+        if not easy and posting.apply_kind in (EASY_APPLY, UNKNOWN):
+            return True
+        return ats_submits and application_target(posting) is not None
+
     return ChromeApply(
         settings.db,
         ClaudeInChrome(model),

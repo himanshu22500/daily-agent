@@ -174,6 +174,10 @@ class Settings(BaseSettings):
     # or confirm (always wait for "Submit it").
     chrome_apply_auto: bool = True
     chrome_apply_per_day: int = 30
+    # Off: the Mac never queues LinkedIn Easy Apply jobs by itself, nor jobs
+    # whose apply kind isn't known (they may turn out to be Easy Apply); they
+    # stay under Ready to apply for you to start (#292).
+    chrome_apply_easy: bool = True
     chrome_apply_submit: str = "auto_if_sure"
     # Daily DSA problems and "which pattern?" drills (#138): how many per local
     # day, written by prep_model in the background (else: `prep dsa write`).

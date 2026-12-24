@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
@@ -416,5 +417,17 @@ def test_settings_and_wiring(monkeypatch):
     assert chrome.auto and chrome.per_day == 5 and chrome.submit == "confirm"
     assert chrome.skip is not None  # the ATS lane submits: its jobs aren't queued
     dry = cli._chrome_apply(config.Settings(_env_file=None), "claude-code:x")
-    assert dry.skip is None and dry.submit == AUTO_IF_SURE
+    assert dry.submit == AUTO_IF_SURE
+    easy = SimpleNamespace(apply_kind="easy_apply", apply_url="", url="")
+    unknown = SimpleNamespace(apply_kind="unknown", apply_url="", url="")
+    site = SimpleNamespace(apply_kind="external", apply_url="", url="")
+    assert not any(dry.skip(job) for job in (easy, unknown, site))
+    held = cli._chrome_apply(
+        config.Settings(_env_file=None, chrome_apply_easy=False), "claude-code:x"
+    )  # Easy Apply jobs wait for the reader (#292)
+    assert held.skip(easy) and held.skip(unknown) and not held.skip(site)
+
+
+def test_only_the_readers_google_account_is_used():
+    assert "only the one with the email in the reader's profile" in cd.SYSTEM_PROMPT
     assert ca.PER_DAY == 30
