@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -431,3 +432,19 @@ def test_settings_and_wiring(monkeypatch):
 def test_only_the_readers_google_account_is_used():
     assert "only the one with the email in the reader's profile" in cd.SYSTEM_PROMPT
     assert ca.PER_DAY == 30
+
+
+def test_the_driver_leaves_jobs_that_pay_below_the_readers_current_pay():
+    base = dict(
+        title="SE",
+        company="Acme",
+        location="Mumbai",
+        job_url="https://www.linkedin.com/jobs/view/1",
+        description="",
+        resume_path=Path("/tmp/x/cv.pdf"),
+        resume_label="Backend",
+    )
+    prompt = cd.build_prompt(DriveRequest(profile={"current_ctc": "25"}, **base))
+    assert "## The lowest pay the reader takes\n\n25 a year" in prompt
+    assert "lowest pay" not in cd.build_prompt(DriveRequest(profile={}, **base))
+    assert "is below it, don't apply" in cd.SYSTEM_PROMPT

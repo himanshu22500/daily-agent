@@ -2245,6 +2245,15 @@ fundamentals and Python, which none of the three tracks fit.
   now given without a site, for the company's own application site only.
 - Claude accepts all cookies when a site asks (the reader's choice).
 
+## 2026-12-27 — Posted pay below the reader's current pay is not applied to (#298)
+
+- The reader takes only roles that can pay at least their current pay. Jobs
+  from LinkedIn's emails arrive without the post, so the matcher can't see the
+  pay; Claude checks it in Chrome instead, against the profile's current CTC,
+  and ends the run as failed with the pay it saw. No pay stated: it applies.
+- The answers bank holds 100 answers (was 50, and full, so answers from new
+  applications were no longer kept).
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per
