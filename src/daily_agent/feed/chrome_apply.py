@@ -6,7 +6,9 @@ on ``/jobs``. That asks for a *run* (one row in ``chrome_apply``). On the Mac,
 in the Ask loop, ``ChromeApply`` takes it and starts ``drive`` (``claude -p``
 with a browser attached to the reader's Chrome over CDP,
 ``sources/chrome_driver.py``) as a background task, so the rest of the loop
-isn't held up while it works. One run at a time: there is one Chrome.
+isn't held up while it works. Up to ``parallel`` runs share that one Chrome
+(#300), each in a tab of its own; they start ``START_GAP`` apart, and never two
+at the same company at once (they'd share one account on its site).
 
 Claude opens the job in a new tab and fills it in with the job's final resume,
 the job profile and its answers bank. The reader watches. A run ends in one of:
@@ -28,8 +30,8 @@ A run left ``running`` by a Mac that stopped is handed to the reader
 (``needs_you``), never started again blindly: it may have submitted.
 
 **Hands-off** (#258). With ``auto``, the Mac queues a run itself for the
-best-scored ready job that never had one, one at a time (only while no other
-run waits to start), up to ``per_day`` a local day (``auto_day``). A run that
+best-scored ready job that never had one, while fewer than ``parallel`` go on
+and none waits to start, up to ``per_day`` a local day (``auto_day``). A run that
 stopped (needs_you, confirm, failed, stopped) stays for the reader; the job
 is never queued again. With the ``auto_if_sure`` submit policy, Claude may
 press the final Submit itself, but only if every required answer came from
@@ -101,6 +103,10 @@ STALE_AFTER = timedelta(minutes=45)
 MAX_NOTE = 2000
 # No automatic runs for this long after LinkedIn warned on one that applied.
 LINKEDIN_REST = timedelta(days=1)
+# Runs at the same time in the one Chrome (#300): never more than this, and
+# started this far apart, so LinkedIn isn't sent several job pages at once.
+MAX_PARALLEL = 3
+START_GAP = timedelta(seconds=20)
 
 # What a run reports (``Outcome.status``).
 OUT_APPLIED, OUT_NEEDS_YOU, OUT_CONFIRM, OUT_FAILED = (
@@ -328,14 +334,22 @@ class ChromeRuns:
             )
 
     def waiting(self) -> bool:
-        """A run is going, or waiting for the Mac to start it."""
+        """A run waits for the Mac to start it."""
         with session_scope(self._engine) as session:
             found = session.exec(
                 select(ChromeApplyRow.id)
-                .where(ChromeApplyRow.state.in_((*_STARTABLE, RUNNING)))
+                .where(ChromeApplyRow.state.in_(_STARTABLE))
                 .limit(1)
             ).first()
         return found is not None
+
+    def going(self) -> list[Run]:
+        """The runs Claude is working on."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(ChromeApplyRow).where(ChromeApplyRow.state == RUNNING)
+            ).all()
+        return [_run(row) for row in rows]
 
     def linkedin_hold(self, *, now: datetime) -> bool:
         """LinkedIn warned during a run that still waits for the reader, or
@@ -464,16 +478,21 @@ class ChromeRuns:
             )
 
     # --- the Mac ------------------------------------------------------------------------ #
-    def claim(self, *, now: datetime) -> Run | None:
-        """The oldest run the Mac should start, now ``running``."""
+    def claim(
+        self, *, now: datetime, hold: Callable[[str], bool] | None = None
+    ) -> Run | None:
+        """The oldest run the Mac should start, now ``running``. ``hold``:
+        jobs (by id) that must wait for now."""
         with session_scope(self._engine) as session:
             rows = session.exec(
                 select(ChromeApplyRow)
                 .where(ChromeApplyRow.state.in_(_STARTABLE))
                 .order_by(ChromeApplyRow.updated_at)
-                .limit(5)
+                .limit(5 if hold is None else 50)
             ).all()
         for row in rows:
+            if hold is not None and hold(row.posting_id):
+                continue
             with session_scope(self._engine) as session:
                 got = session.execute(
                     update(ChromeApplyRow)
@@ -602,10 +621,14 @@ _STATE_OF = {
 }
 
 
+def _company(posting: Posting) -> str:
+    return " ".join(posting.company.lower().split())
+
+
 @dataclass
 class ChromeApply:
-    """Takes "Apply in my Chrome" runs on the Mac, one at a time, in the
-    background of the Ask loop."""
+    """Takes "Apply in my Chrome" runs on the Mac, up to ``parallel`` at once,
+    in the background of the Ask loop."""
 
     db_path: str | Path
     drive: Driver
@@ -621,9 +644,14 @@ class ChromeApply:
     per_day: int = PER_DAY
     submit: str = ASK_FIRST
     skip: Callable[[Posting], bool] | None = None
-    _task: asyncio.Task | None = field(default=None, init=False, repr=False)
+    parallel: int = 1  # runs at the same time (#300), at most MAX_PARALLEL
+    _tasks: dict[str, asyncio.Task] = field(  # by run id
+        default_factory=dict, init=False, repr=False
+    )
+    _started: datetime | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        self.parallel = max(1, min(self.parallel, MAX_PARALLEL))
         self.runs = ChromeRuns(self.db_path)
         self.postings = JobPostings(self.db_path)
         self.profile = JobProfile(self.db_path)
@@ -631,15 +659,34 @@ class ChromeApply:
         self.jobs = JobSearch(self.db_path)
         self.notes = ApplicationNotes(self.db_path)
 
+    def _ours(self) -> set[str]:
+        """The runs this process is working on."""
+        self._tasks = {k: t for k, t in self._tasks.items() if not t.done()}
+        return set(self._tasks)
+
     @property
     def busy(self) -> bool:
-        return self._task is not None and not self._task.done()
+        """No room for another run now: enough go on, or the last one only
+        just started."""
+        ours = self._ours()
+        if len(ours) >= self.parallel:
+            return True
+        return (
+            bool(ours)
+            and self._started is not None
+            and self.clock() - self._started < START_GAP
+        )
+
+    def _companies(self) -> set[str]:
+        """The companies being applied to now."""
+        found = (self.postings.get(run.posting_id) for run in self.runs.going())
+        return {_company(posting) for posting in found if posting is not None}
 
     async def run_once(self) -> SyncReport:
-        """Hand back stale runs; start the next one unless one is going."""
+        """Hand back stale runs; start the next one if there's room."""
         report = SyncReport()
         for run in self.runs.stale(now=self.clock()):
-            if self.busy:  # it's ours, still working
+            if run.id in self._ours():  # still working
                 continue
             self._finish(
                 run,
@@ -654,19 +701,28 @@ class ChromeApply:
             report.remaining += 1
             return report
         self.queue_next()
-        run = self.runs.claim(now=self.clock())
+        taken = self._companies()
+
+        def hold(posting_id: str) -> bool:
+            posting = self.postings.get(posting_id)
+            return posting is not None and _company(posting) in taken
+
+        run = self.runs.claim(now=self.clock(), hold=hold if taken else None)
         if run is None:
             return report
-        self._task = asyncio.create_task(self._work(run))
+        self._started = self.clock()
+        self._tasks[run.id] = asyncio.create_task(self._work(run))
         report.queued += 1
         return report
 
     def queue_next(self) -> Run | None:
         """With ``auto``: queue a run for the best-scored ready job that never
-        had one, if no run is going or waiting to start and today's
-        ``per_day`` isn't used up (#258). Nothing while LinkedIn's warning on
-        an earlier run holds the lane."""
+        had one, if none waits to start, fewer than ``parallel`` go on and
+        today's ``per_day`` isn't used up (#258). Nothing while LinkedIn's
+        warning on an earlier run holds the lane."""
         if not self.auto or self.per_day <= 0 or self.runs.waiting():
+            return None
+        if len(self.runs.going()) >= self.parallel:
             return None
         if self.runs.linkedin_hold(now=self.clock()):
             return None
@@ -674,8 +730,9 @@ class ChromeApply:
         if self.runs.auto_count(day) >= self.per_day:
             return None
         tried = self.runs.posting_ids()
+        taken = self._companies()
         for posting in self.postings.by_state(READY, best_first=True):
-            if posting.id in tried:
+            if posting.id in tried or _company(posting) in taken:
                 continue
             if self.skip is not None and self.skip(posting):
                 continue
@@ -686,9 +743,8 @@ class ChromeApply:
         return None
 
     async def wait(self) -> None:
-        """Wait for the run in progress (the CLI and tests)."""
-        if self._task is not None:
-            await asyncio.gather(self._task, return_exceptions=True)
+        """Wait for the runs in progress (the CLI and tests)."""
+        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
 
     async def _work(self, run: Run) -> None:
         posting = self.postings.get(run.posting_id)

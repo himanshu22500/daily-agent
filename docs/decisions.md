@@ -2254,6 +2254,16 @@ fundamentals and Python, which none of the three tracks fit.
 - The answers bank holds 100 answers (was 50, and full, so answers from new
   applications were no longer kept).
 
+## 2026-12-27 — Up to three applications side by side (#300)
+
+- The reader asked for 2-3 applications at the same time.
+  `DAILY_AGENT_CHROME_APPLY_PARALLEL` (default 1, at most 3) sets it. They
+  share the one signed-in Chrome, each in its own tab. Checked with three
+  Playwright MCP servers on that Chrome: the tabs behind keep working.
+- To keep LinkedIn calm, runs start at least 20 seconds apart, and a LinkedIn
+  warning still stops every new automatic run. Runs already going finish.
+- Never two at one company at once: they'd sign in to the same account there.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

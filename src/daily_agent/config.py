@@ -167,13 +167,14 @@ class Settings(BaseSettings):
     # not up). Only on a Mac.
     chrome_apply: bool = True
     # Hands-off lane (#258): queue Apply in my Chrome by itself for ready jobs,
-    # best score first, one at a time, at most chrome_apply_per_day a local
-    # day; a job is never queued twice. chrome_apply_submit: auto_if_sure
-    # (Claude presses the final Submit itself only when no required answer
-    # was a guess; else it stops for your "Submit it", listing its guesses)
-    # or confirm (always wait for "Submit it").
+    # best score first, chrome_apply_parallel at the same time (1 to 3, #300),
+    # at most chrome_apply_per_day a local day; a job is never queued twice.
+    # chrome_apply_submit: auto_if_sure (Claude presses the final Submit itself
+    # only when no required answer was a guess; else it stops for your "Submit
+    # it", listing its guesses) or confirm (always wait for "Submit it").
     chrome_apply_auto: bool = True
     chrome_apply_per_day: int = 30
+    chrome_apply_parallel: int = 1
     # Off: the Mac never queues LinkedIn Easy Apply jobs by itself, nor jobs
     # whose apply kind isn't known (they may turn out to be Easy Apply); they
     # stay under Ready to apply for you to start (#292).
