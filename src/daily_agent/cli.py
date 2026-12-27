@@ -1735,6 +1735,7 @@ def _chrome_apply(settings, model: str):
         feed_url=settings.feed_url,
         auto=settings.chrome_apply_auto,
         per_day=settings.chrome_apply_per_day,
+        parallel=settings.chrome_apply_parallel,
         submit=submit_policy(settings.chrome_apply_submit),
         skip=skip,
     )

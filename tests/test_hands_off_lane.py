@@ -393,6 +393,190 @@ def test_guesses_are_in_the_schema_and_parsed(tmp_path):
     assert out.guesses == (("Visa?", "No"),)
 
 
+# --- side by side (#300) ------------------------------------------------------------------ #
+class Side:
+    """An app whose runs go on until the test ends them, by job title."""
+
+    def __init__(self, db, tmp_path, **over):
+        self.clock = Clock()
+        self.going: dict[str, asyncio.Future] = {}
+        self.notes: list[str] = []
+        self.app = _chrome(
+            db,
+            tmp_path,
+            [],
+            [],
+            self.notes,
+            clock=self.clock,
+            **{"parallel": 3, **over},
+        )
+        self.app.drive = self.drive
+
+    async def drive(self, request):
+        ended = self.going[request.title] = asyncio.get_running_loop().create_future()
+        try:
+            return await ended
+        finally:
+            del self.going[request.title]
+
+    async def tick(self, seconds=30):
+        self.clock.now += timedelta(seconds=seconds)
+        await self.app.run_once()
+        await asyncio.sleep(0)
+
+    async def end(self, title, outcome):
+        self.going[title].set_result(outcome)
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    async def end_all(self):
+        for title in list(self.going):
+            await self.end(title, Outcome("failed", "closed"))
+        await self.app.wait()
+
+
+def test_up_to_three_runs_go_on_side_by_side(db, tmp_path):
+    for n in range(1, 6):
+        _ready(db, n, 90 - n)
+
+    async def scenario():
+        side = Side(db, tmp_path)
+        await side.tick()
+        assert sorted(side.going) == ["Engineer 1"]
+        await side.tick(5)  # too soon after the first: LinkedIn gets one at a time
+        assert sorted(side.going) == ["Engineer 1"]
+        assert not ChromeRuns(db).waiting()  # nor is it queued yet
+        await side.tick()
+        await side.tick()
+        assert sorted(side.going) == ["Engineer 1", "Engineer 2", "Engineer 3"]
+        await side.tick()  # full
+        assert len(side.going) == 3 and len(ChromeRuns(db).posting_ids()) == 3
+        await side.end("Engineer 2", Outcome("applied", "Thanks"))
+        await side.tick()
+        assert sorted(side.going) == ["Engineer 1", "Engineer 3", "Engineer 4"]
+        await side.end_all()
+
+    asyncio.run(scenario())
+
+
+def test_the_daily_cap_counts_runs_side_by_side(db, tmp_path):
+    for n in range(1, 5):
+        _ready(db, n, 80)
+
+    async def scenario():
+        side = Side(db, tmp_path, per_day=2)
+        for _ in range(4):
+            await side.tick()
+        assert len(side.going) == 2
+        await side.end_all()
+
+    asyncio.run(scenario())
+
+
+def test_two_jobs_at_one_company_never_go_on_together(db, tmp_path):
+    first = _ready(db, 1, 95, company="Acme")
+    second = _ready(db, 2, 94, company="ACME ")
+    _ready(db, 3, 60, company="Other")
+
+    async def scenario():
+        side = Side(db, tmp_path)
+        await side.tick()
+        await side.tick()  # the other company's, though Acme's scored higher
+        assert sorted(side.going) == ["Engineer 1", "Engineer 3"]
+        runs = ChromeRuns(db)
+        assert runs.latest(second.id) is None
+        runs.request(second.id, now=side.clock.now)  # the reader's own tap waits too
+        await side.tick()
+        assert runs.latest(second.id).state == QUEUED
+        await side.end("Engineer 1", Outcome("applied", "Thanks"))
+        assert runs.latest(first.id).state == APPLIED
+        await side.tick()
+        assert sorted(side.going) == ["Engineer 2", "Engineer 3"]
+        await side.end_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_linkedin_warning_starts_nothing_more_while_others_finish(db, tmp_path):
+    for n in range(1, 5):
+        _ready(db, n, 90 - n)
+
+    async def scenario():
+        side = Side(db, tmp_path)
+        await side.tick()
+        await side.tick()
+        await side.end(
+            "Engineer 1", Outcome("needs_you", "Security check", linkedin_warning=True)
+        )
+        await side.tick()
+        await side.tick()
+        assert sorted(side.going) == ["Engineer 2"]
+        await side.end_all()
+        await side.tick()
+        assert side.going == {} and len(ChromeRuns(db).posting_ids()) == 2
+
+    asyncio.run(scenario())
+
+
+def test_only_a_dead_macs_run_is_handed_back(db, tmp_path):
+    ours, dead = _ready(db, 1, 90), _ready(db, 2, 80)
+
+    async def scenario():
+        side = Side(db, tmp_path, auto=False)
+        runs = ChromeRuns(db)
+        runs.request(dead.id, now=NOW)
+        runs.claim(now=NOW)  # another process took it, and died
+        runs.request(ours.id, now=NOW)
+        await side.tick()
+        await side.tick(ca.STALE_AFTER.total_seconds() + 60)
+        assert runs.latest(dead.id).state == NEEDS_YOU
+        assert runs.latest(ours.id).state == "running"
+        await side.end_all()
+
+    asyncio.run(scenario())
+
+
+def test_runs_side_by_side_start_one_chrome(monkeypatch, tmp_path):
+    started, up = [], []
+
+    async def ensure(url, profile):
+        if not up:
+            started.append(url)
+            await asyncio.sleep(0.01)
+            up.append(url)
+
+    async def no_claude(*args, **kwargs):
+        raise RuntimeError("no claude here")
+
+    monkeypatch.setattr(cd, "ensure_chrome", ensure)
+    monkeypatch.setattr(cd.asyncio, "create_subprocess_exec", no_claude)
+    driver = cd.ClaudeInChrome("claude-code:opus", binary="claude")
+    driver.accounts = None
+
+    def request(n):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        return DriveRequest(
+            title="SE",
+            company="Acme",
+            location="",
+            job_url="https://x.io/a",
+            description="",
+            profile={},
+            resume_path=folder / "cv.pdf",
+            resume_label="CV",
+        )
+
+    async def scenario():
+        await asyncio.gather(
+            *(driver(request(n)) for n in range(3)), return_exceptions=True
+        )
+
+    asyncio.run(scenario())
+    assert len(started) == 1
+    assert "Other applications may be going on" in cd.SYSTEM_PROMPT
+
+
 # --- wiring ------------------------------------------------------------------------------- #
 def test_settings_and_wiring(monkeypatch):
     from daily_agent import cli, config
@@ -416,6 +600,10 @@ def test_settings_and_wiring(monkeypatch):
         "claude-code:x",
     )
     assert chrome.auto and chrome.per_day == 5 and chrome.submit == "confirm"
+    assert defaults.chrome_apply_parallel == chrome.parallel == 1  # one, unless set
+    for asked, got in ((2, 2), (0, 1), (9, ca.MAX_PARALLEL)):
+        some = config.Settings(_env_file=None, chrome_apply_parallel=asked)
+        assert cli._chrome_apply(some, "claude-code:x").parallel == got
     assert chrome.skip is not None  # the ATS lane submits: its jobs aren't queued
     dry = cli._chrome_apply(config.Settings(_env_file=None), "claude-code:x")
     assert dry.submit == AUTO_IF_SURE
