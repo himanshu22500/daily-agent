@@ -389,3 +389,85 @@ def test_only_ready_jobs_can_start(db):
     response = client.post(f"/jobs/{posting.id}", data={"do": "chrome"})
     assert response.status_code == 400
     assert ChromeRuns(db).latest(posting.id) is None
+
+
+# --- LinkedIn warnings hold the hands-off lane ------------------------------------------ #
+def _auto(db, tmp_path, outcomes, notes=None):
+    app = runner(db, tmp_path, outcomes, notes=notes)
+    app.auto, app.per_day = True, 10
+    return app
+
+
+def test_a_linkedin_warning_stops_the_automatic_queue(db, tmp_path):
+    ready_job(db, 1), ready_job(db, 2)
+    notes: list[str] = []
+    warned = Outcome("failed", "LinkedIn asked for a check.", linkedin_warning=True)
+    app = _auto(db, tmp_path, [warned, Outcome("applied", "Thanks")], notes)
+    asyncio.run(one_pass(app))
+    (run,) = [r for r in app.runs.latest_for(app.runs.posting_ids()).values()]
+    assert run.state == NEEDS_YOU and run.linkedin_warning  # even if it said failed
+    assert len(notes) == 1 and "No more jobs are started" in notes[0]
+
+    asyncio.run(one_pass(app))
+    app.clock.now += timedelta(days=3)  # it waits for the reader, however long
+    asyncio.run(one_pass(app))
+    assert len(app.runs.posting_ids()) == 1
+
+    app.runs.stop(run.posting_id, now=app.clock.now)  # the reader dealt with it
+    asyncio.run(one_pass(app))
+    assert len(app.runs.posting_ids()) == 2
+
+
+def test_continue_after_a_linkedin_warning_clears_it(db, tmp_path):
+    job = ready_job(db, 1)
+    warned = Outcome("needs_you", "A security check.", linkedin_warning=True)
+    app = _auto(db, tmp_path, [warned, Outcome("needs_you", "An OTP")])
+    asyncio.run(one_pass(app))
+    app.runs.proceed(job.id, "done", now=app.clock.now)
+    asyncio.run(one_pass(app))
+    run = app.runs.latest(job.id)
+    assert run.state == NEEDS_YOU and not run.linkedin_warning
+    assert not app.runs.linkedin_hold(now=app.clock.now)
+
+
+def test_a_warning_on_an_applied_job_holds_the_lane_for_a_day(db, tmp_path):
+    ready_job(db, 1), ready_job(db, 2)
+    applied = Outcome("applied", "Sent, near the limit.", linkedin_warning=True)
+    app = _auto(db, tmp_path, [applied, Outcome("applied", "Thanks")])
+    asyncio.run(one_pass(app))
+    asyncio.run(one_pass(app))
+    assert len(app.runs.posting_ids()) == 1
+    app.clock.now += timedelta(days=1, minutes=1)
+    asyncio.run(one_pass(app))
+    assert len(app.runs.posting_ids()) == 2
+
+
+def test_an_ordinary_stop_does_not_hold_the_lane(db, tmp_path):
+    ready_job(db, 1), ready_job(db, 2)
+    app = _auto(
+        db, tmp_path, [Outcome("needs_you", "An OTP"), Outcome("applied", "Thanks")]
+    )
+    asyncio.run(one_pass(app))
+    asyncio.run(one_pass(app))
+    assert len(app.runs.posting_ids()) == 2
+
+
+def test_the_driver_reports_linkedin_warnings():
+    assert "linkedin_warning" in cd.OUTCOME_SCHEMA["required"]
+    assert "linkedin_warning" in cd.SYSTEM_PROMPT
+    result = {
+        "status": "needs_you",
+        "message": "A security check",
+        "progress": "",
+        "tab_url": "",
+        "answers": [],
+        "guesses": [],
+    }
+
+    def parsed(**extra):
+        body = {"type": "result", "subtype": "success", "is_error": False}
+        body |= {"result": "", "structured_output": {**result, **extra}}
+        return cd.outcome_from(json.dumps(body).encode())
+
+    assert parsed(linkedin_warning=True).linkedin_warning
+    assert not parsed().linkedin_warning
