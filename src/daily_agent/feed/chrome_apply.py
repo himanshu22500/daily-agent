@@ -38,6 +38,12 @@ it had to guess any, it stops at ``confirm`` and lists them (``guesses``,
 shown on the job); a job with a guess on record never submits by itself
 again. Each submission it makes alone (``auto_submitted``) sends one
 Telegram line.
+
+**LinkedIn warnings.** When LinkedIn shows a security check, an "unusual
+activity" page, a limit or a restriction, the run stops for the reader and is
+marked (``linkedin_warning``). While it waits, and for a day if the
+application still went through, the Mac queues nothing by itself: going on
+would put the reader's account at risk. Continue or Stop lifts it.
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import Integer, Text, func, text, update
+from sqlalchemy import Integer, Text, and_, func, or_, text, update
 from sqlmodel import Column, Field, SQLModel, select
 
 from ..db import column_names, create_tables, make_engine, session_scope
@@ -93,6 +99,8 @@ _WAITING = (NEEDS_YOU, CONFIRM)  # the reader's turn
 # A run stuck "running" this long was left by a Mac that stopped.
 STALE_AFTER = timedelta(minutes=45)
 MAX_NOTE = 2000
+# No automatic runs for this long after LinkedIn warned on one that applied.
+LINKEDIN_REST = timedelta(days=1)
 
 # What a run reports (``Outcome.status``).
 OUT_APPLIED, OUT_NEEDS_YOU, OUT_CONFIRM, OUT_FAILED = (
@@ -157,6 +165,10 @@ class ChromeApplyRow(SQLModel, table=True):
     auto_submitted: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
+    # LinkedIn itself showed a check, a limit or a restriction in this run.
+    linkedin_warning: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default="0")
+    )
 
 
 # Columns added after the table first shipped, with their SQL type (_migrate).
@@ -164,6 +176,7 @@ _ADDED = {
     "auto_day": "TEXT NOT NULL DEFAULT ''",  # #258
     "guesses": "TEXT NOT NULL DEFAULT ''",
     "auto_submitted": "INTEGER NOT NULL DEFAULT 0",
+    "linkedin_warning": "INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -202,6 +215,7 @@ class Run:
     auto_day: str = ""
     guesses: tuple[tuple[str, str], ...] = ()
     auto_submitted: bool = False
+    linkedin_warning: bool = False
 
     @property
     def auto_queued(self) -> bool:
@@ -238,6 +252,7 @@ def _run(row: ChromeApplyRow) -> Run:
         auto_day=row.auto_day or "",
         guesses=_pairs(row.guesses),
         auto_submitted=bool(row.auto_submitted),
+        linkedin_warning=bool(row.linkedin_warning),
     )
 
 
@@ -318,6 +333,26 @@ class ChromeRuns:
             found = session.exec(
                 select(ChromeApplyRow.id)
                 .where(ChromeApplyRow.state.in_((*_STARTABLE, RUNNING)))
+                .limit(1)
+            ).first()
+        return found is not None
+
+    def linkedin_hold(self, *, now: datetime) -> bool:
+        """LinkedIn warned during a run that still waits for the reader, or
+        that applied in the last day: nothing is queued automatically."""
+        with session_scope(self._engine) as session:
+            found = session.exec(
+                select(ChromeApplyRow.id)
+                .where(ChromeApplyRow.linkedin_warning == 1)
+                .where(
+                    or_(
+                        ChromeApplyRow.state == NEEDS_YOU,
+                        and_(
+                            ChromeApplyRow.state == APPLIED,
+                            ChromeApplyRow.updated_at > iso(now - LINKEDIN_REST),
+                        ),
+                    )
+                )
                 .limit(1)
             ).first()
         return found is not None
@@ -469,6 +504,7 @@ class ChromeRuns:
         tab_url: str | None = None,
         guesses=(),
         auto_submitted: bool = False,
+        linkedin_warning: bool = False,
         now: datetime,
     ) -> Run | None:
         """The run's result; ignored if the reader stopped it meanwhile.
@@ -480,6 +516,7 @@ class ChromeRuns:
             "updated_at": iso(now),
             "claimed_at": None,
             "note": "",
+            "linkedin_warning": int(linkedin_warning),
         }
         if progress is not None:
             values["progress"] = progress[: MAX_NOTE * 2]
@@ -550,6 +587,8 @@ class Outcome:
     answers: tuple[tuple[str, str], ...] = ()
     # Required answers it had to guess or invent (#258): (question, answer).
     guesses: tuple[tuple[str, str], ...] = ()
+    # LinkedIn showed a security check, a limit or a restriction.
+    linkedin_warning: bool = False
 
 
 Driver = Callable[[DriveRequest], Awaitable[Outcome]]
@@ -625,8 +664,11 @@ class ChromeApply:
     def queue_next(self) -> Run | None:
         """With ``auto``: queue a run for the best-scored ready job that never
         had one, if no run is going or waiting to start and today's
-        ``per_day`` isn't used up (#258)."""
+        ``per_day`` isn't used up (#258). Nothing while LinkedIn's warning on
+        an earlier run holds the lane."""
         if not self.auto or self.per_day <= 0 or self.runs.waiting():
+            return None
+        if self.runs.linkedin_hold(now=self.clock()):
             return None
         day = self.today().isoformat()
         if self.runs.auto_count(day) >= self.per_day:
@@ -728,6 +770,8 @@ class ChromeApply:
     ) -> None:
         posting = posting or self.postings.get(run.posting_id)
         state = _STATE_OF[outcome.status]
+        if outcome.linkedin_warning and state != APPLIED:
+            state = NEEDS_YOU  # the reader looks at it before anything goes on
         progress = outcome.progress or None
         done = self.runs.finish(
             run.id,
@@ -737,6 +781,7 @@ class ChromeApply:
             tab_url=outcome.tab_url,
             guesses=outcome.guesses,
             auto_submitted=alone,
+            linkedin_warning=outcome.linkedin_warning,
             now=self.clock(),
         )
         if outcome.answers and posting is not None:
@@ -748,6 +793,20 @@ class ChromeApply:
             return  # stopped meanwhile
         name = f"{posting.title} at {posting.company}"
         link = self._link(posting.id)
+        if outcome.linkedin_warning:
+            until = (
+                "for a day"
+                if state == APPLIED
+                else "until you've looked at it in the Chrome window on your "
+                "Mac and tapped Continue or Stop"
+            )
+            self._ping(
+                f"LinkedIn showed a warning while applying to {name}: "
+                f"{outcome.message}\nNo more jobs are started automatically "
+                f"{until}.\n{link}"
+            )
+            if state == NEEDS_YOU:
+                return
         if state == APPLIED:
             if posting.state != JOB_APPLIED:
                 self.postings.mark_applied(posting.id, self.jobs, today=self.today())

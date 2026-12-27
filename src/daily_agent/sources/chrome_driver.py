@@ -109,8 +109,22 @@ OUTCOME_SCHEMA = {
                 "required": ["question", "answer"],
             },
         },
+        "linkedin_warning": {
+            "type": "boolean",
+            "description": "True only if linkedin.com itself showed a security "
+            "check, a CAPTCHA, an unusual-activity or automation notice, an "
+            "application limit, or an account restriction in this run.",
+        },
     },
-    "required": ["status", "message", "progress", "tab_url", "answers", "guesses"],
+    "required": [
+        "status",
+        "message",
+        "progress",
+        "tab_url",
+        "answers",
+        "guesses",
+        "linkedin_warning",
+    ],
 }
 
 SYSTEM_PROMPT = """\
@@ -161,6 +175,11 @@ answers bank's answer when it has one for that question; otherwise choose \
 - Upload the resume file you're given wherever a resume or CV is asked for; \
 don't type it out. If the site parses the resume into fields, check them \
 against the resume and fix mistakes.
+- On linkedin.com you act in the reader's own account: open only this job's \
+page and its application form, one step at a time. If LinkedIn shows a security \
+check, a CAPTCHA, an unusual-activity or automation notice, an application \
+limit or a restriction, do nothing more there: stop with needs_you, say what it \
+showed, and set linkedin_warning to true. A closed job is not a warning.
 - Never pay, never accept anything but the site's application terms and \
 privacy consent, never message anyone.
 - Final submit: do what this run's instructions say. Without the go-ahead, \
@@ -379,6 +398,7 @@ def outcome_from(stdout: bytes) -> Outcome:
         tab_url=str(data.get("tab_url") or "").strip(),
         answers=_qa(data.get("answers")),
         guesses=_qa(data.get("guesses")),
+        linkedin_warning=data.get("linkedin_warning") is True,
     )
 
 

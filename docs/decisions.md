@@ -2223,6 +2223,17 @@ fundamentals and Python, which none of the three tracks fit.
 - Claude uses only the Google account with the profile's email, since the
   apply Chrome can be signed in to more than one.
 
+## 2026-12-27 — LinkedIn alert jobs apply by themselves, and a LinkedIn warning stops the lane
+
+- The reader wants only the jobs in LinkedIn's alert emails applied to, Easy
+  Apply included, submitted by itself when sure. LinkedIn's own search is off
+  (`DAILY_AGENT_LINKEDIN_SEARCH=false`); `DAILY_AGENT_CHROME_APPLY_EASY=true`.
+- Easy Apply runs in the reader's own account. If LinkedIn shows a security
+  check, a CAPTCHA, an unusual-activity notice, a limit or a restriction, the
+  run waits for the reader (`linkedin_warning`) and nothing more is queued
+  automatically until they tap Continue or Stop (a day, if it still applied).
+  Before, only that one run stopped and the next job started.
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per
