@@ -2234,6 +2234,17 @@ fundamentals and Python, which none of the three tracks fit.
   automatically until they tap Continue or Stop (a day, if it still applied).
   Before, only that one run stopped and the next job started.
 
+## 2026-12-27 — One password for every application site, given before the site is known (#296)
+
+- The reader asked for accounts to be made with their email and one password
+  everywhere. Every site now gets the Keychain's `shared` password (made here,
+  16 characters: some sites want 15). Workday keeps the password the reader
+  chose for it (#281), which is too short for those sites.
+- Jobs from LinkedIn's emails only have a LinkedIn link, so no login was given
+  and Claude stopped at every sign-up page (BNP Paribas, JioStar). The login is
+  now given without a site, for the company's own application site only.
+- Claude accepts all cookies when a site asks (the reader's choice).
+
 ## Collaboration
 
 Implementation starts from a `ready` GitHub Issue, uses one branch and feature per

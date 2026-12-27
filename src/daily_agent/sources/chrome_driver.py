@@ -15,8 +15,8 @@ upload (the browser may only upload from there). Its answer is JSON: the
 status, what it needs or did, and the tab's address.
 
 Accounts (#246): where the application site wants one (Workday), Claude signs
-in, creates it, or resets it, with the reader's email and a password the Mac
-keeps per site in the Keychain (``site_accounts.py``). Verification and reset
+in, creates it, or resets it, with the reader's email and the one password the
+Mac keeps for such sites in the Keychain (``site_accounts.py``). Verification and reset
 links are opened from Gmail in the same Chrome. ``DAILY_AGENT_APPLY_CREATE_
 ACCOUNTS=false`` makes it stop at the sign-in instead.
 
@@ -146,13 +146,15 @@ and if the site is already signed in as someone else, stop with needs_you.
 - If you're given an account for the application site, the site wants an \
 account and offers no Google sign-in: sign in with that email and password, or \
 create the account with them if there's none. If an account exists but the \
-password fails, use "Forgot password" and set the given password. Type that \
-password only on that site, never anywhere else, and never put it in your \
-result. When the site emails a verification or reset link: open \
+password fails, use "Forgot password" and set the given password. Type a given \
+password only on this job's own application site, never on LinkedIn, Google, a \
+job board or anywhere else, and never put it in your result. If the site \
+refuses it for its password rules, stop with needs_you and say which rule. When the site emails a verification or reset link: open \
 https://mail.google.com in a new tab (the reader is signed in), open only the \
 newest email from that site, follow its link, and close that Gmail tab. Don't \
 read, send or change anything else in Gmail. With no account given, don't \
 create one: stop with needs_you.
+- When a site asks about cookies, accept all of them and go on.
 - Never solve a CAPTCHA and never enter a code sent by SMS or phone: stop \
 with needs_you and say exactly what the reader should do in the window.
 - The goal is to get shortlisted, so never stop on a question you can answer \
@@ -304,19 +306,23 @@ def build_prompt(request: DriveRequest, account: SiteAccount | None = None) -> s
             )[:6000],
         ]
     if account is not None:
+        login = {
+            "site": account.site or "(the company's application site, once open)",
+            "email": account.email,
+            "password": account.password,
+        }
+        if account.site:
+            login["known_account"] = not account.new
+        if account.workday_password:
+            login["password_on_workday_sites"] = account.workday_password
         parts += [
             "## The account for the application site",
-            json.dumps(
-                {
-                    "site": account.site,
-                    "email": account.email,
-                    "password": account.password,
-                    "known_account": not account.new,
-                },
-                indent=1,
-            ),
-            "Use it only on that site (sign in, create the account, or reset it "
-            "to this password). known_account false: none was made with it yet.",
+            json.dumps(login, indent=1),
+            "Use it only on this job's application site, and only if it wants an "
+            "account (sign in, create the account, or reset it to this password). "
+            "known_account false: none was made with it yet. On myworkdayjobs.com, "
+            "myworkdaysite.com and myworkday.com use password_on_workday_sites "
+            "when it's given.",
         ]
     if request.first:
         parts += [
@@ -436,13 +442,14 @@ class ClaudeInChrome:
 
     def account_for(self, request: DriveRequest) -> SiteAccount | None:
         email = str(request.profile.get("email") or "").strip()
+        # "" for a LinkedIn link: the company's site shows only once it's open.
         site = site_of(request.tab_url, request.job_url)
-        if self.accounts is None or not email or not site:
+        if self.accounts is None or not email:
             return None
         try:
             return self.accounts.account(site, email)
         except Exception as exc:  # noqa: BLE001 - it stops at the sign-in instead
-            _LOG.warning("No account for %s: %s", site, exc)
+            _LOG.warning("No account for %s: %s", site or "the site", exc)
             return None
 
     async def __call__(self, request: DriveRequest) -> Outcome:

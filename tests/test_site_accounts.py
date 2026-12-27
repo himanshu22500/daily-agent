@@ -11,6 +11,7 @@ from daily_agent.feed.chrome_apply import DriveRequest
 from daily_agent.sources import chrome_driver as cd
 from daily_agent.sources.site_accounts import (
     SERVICE,
+    SHARED,
     WORKDAY,
     Keychain,
     SiteAccount,
@@ -51,7 +52,7 @@ def test_site_of_skips_the_readers_own_sites():
 def test_password_meets_usual_rules():
     for _ in range(50):
         pw = make_password()
-        assert len(pw) == 20
+        assert len(pw) == 16
         assert any(c in string.ascii_uppercase for c in pw)
         assert any(c in string.ascii_lowercase for c in pw)
         assert any(c in string.digits for c in pw)
@@ -66,7 +67,8 @@ def test_keychain_makes_once_then_reuses():
     again = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
     assert not again.new and again.password == first.password
     other = chain.account("beta.wd3.myworkdayjobs.com", "me@example.com")
-    assert other.password != first.password
+    assert other.password == first.password and other.new  # one for every site
+    assert fake.items[(SERVICE, SHARED)] == first.password
     assert any("-U" in c for c in fake.calls)
 
 
@@ -103,19 +105,41 @@ def test_an_older_workday_password_is_kept_but_the_shared_one_is_given():
     assert fake.items[(SERVICE, "acme.wd1.myworkdayjobs.com")] == "OldRandom#9"
 
 
-def test_other_sites_keep_their_own_passwords():
+def test_other_sites_get_the_one_shared_password():
     fake = FakeSecurity()
-    fake.items[(SERVICE, WORKDAY)] = "Shared!pw1"
-    got = Keychain(run=fake).account("jobs.lever.co", "me@example.com")
-    assert got.new and got.password != "Shared!pw1"
+    fake.items[(SERVICE, WORKDAY)] = "Workday!pw1"
+    fake.items[(SERVICE, SHARED)] = "Everywhere!pw22"
+    fake.items[(SERVICE, "jobs.lever.co")] = "OldRandom#9"
+    chain = Keychain(run=fake)
+    old = chain.account("jobs.lever.co", "me@example.com")
+    # Known account: Claude signs in, and resets it to the shared one if needed.
+    assert old.password == "Everywhere!pw22" and not old.new
+    assert old.workday_password == "Workday!pw1"  # it may lead on to Workday
+    assert fake.items[(SERVICE, "jobs.lever.co")] == "OldRandom#9"
+    fresh = chain.account("careers.acme.com", "me@example.com")
+    assert fresh.password == "Everywhere!pw22" and fresh.new
+    workday = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
+    assert workday.password == "Workday!pw1" and not workday.workday_password
 
 
-def test_without_a_workday_password_workday_sites_get_their_own():
+def test_a_site_not_known_yet_gets_both_passwords():
+    fake = FakeSecurity()
+    fake.items[(SERVICE, WORKDAY)] = "Workday!pw1"
+    got = Keychain(run=fake).account("", "me@example.com")
+    assert got.site == "" and got.workday_password == "Workday!pw1"
+    assert got.password == fake.items[(SERVICE, SHARED)]
+    assert set(fake.items) == {(SERVICE, WORKDAY), (SERVICE, SHARED)}
+    prompt = cd.build_prompt(request(), got)
+    assert got.password in prompt and "Workday!pw1" in prompt
+    assert '"known_account"' not in prompt
+
+
+def test_without_a_workday_password_workday_sites_get_the_shared_one():
     fake = FakeSecurity()
     chain = Keychain(run=fake)
     a = chain.account("acme.wd1.myworkdayjobs.com", "me@example.com")
     b = chain.account("beta.wd3.myworkdayjobs.com", "me@example.com")
-    assert a.password != b.password
+    assert a.password == b.password == fake.items[(SERVICE, SHARED)]
 
 
 def request(**over) -> DriveRequest:
@@ -143,6 +167,7 @@ def test_prompt_carries_the_account_and_the_rules():
     assert "create the account with them" in cd.SYSTEM_PROMPT
     assert "mail.google.com" in cd.SYSTEM_PROMPT
     assert "Never solve a CAPTCHA" in cd.SYSTEM_PROMPT
+    assert "accept all of them" in cd.SYSTEM_PROMPT  # cookies
 
 
 def test_driver_picks_the_application_sites_account():
@@ -151,10 +176,9 @@ def test_driver_picks_the_application_sites_account():
     got = driver.account_for(request())
     assert got.site == "acme.wd1.myworkdayjobs.com" and got.email == "me@example.com"
     assert driver.account_for(request(profile={})) is None
-    assert (
-        driver.account_for(request(job_url="https://www.linkedin.com/jobs/view/1"))
-        is None
-    )
+    # A LinkedIn link doesn't say where it leads: the login comes without a site.
+    linkedin = request(job_url="https://www.linkedin.com/jobs/view/1")
+    assert driver.account_for(linkedin).site == ""
 
 
 def test_accounts_can_be_turned_off(monkeypatch):
