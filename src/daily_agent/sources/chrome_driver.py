@@ -182,6 +182,12 @@ page and its application form, one step at a time. If LinkedIn shows a security 
 check, a CAPTCHA, an unusual-activity or automation notice, an application \
 limit or a restriction, do nothing more there: stop with needs_you, say what it \
 showed, and set linkedin_warning to true. A closed job is not a warning.
+- Pay: when you're given the lowest pay the reader takes, look for the pay on \
+the job post and the form before filling anything in, and again on every page. \
+Compare fixed yearly pay (convert the currency or period roughly if needed). \
+If the top of the stated range, or the only figure, is below it, don't apply: \
+failed, with the pay you saw and where. No pay stated, or a range that reaches \
+it: go on.
 - Never pay, never accept anything but the site's application terms and \
 privacy consent, never message anyone.
 - Final submit: do what this run's instructions say. Without the go-ahead, \
@@ -323,6 +329,13 @@ def build_prompt(request: DriveRequest, account: SiteAccount | None = None) -> s
             "known_account false: none was made with it yet. On myworkdayjobs.com, "
             "myworkdaysite.com and myworkday.com use password_on_workday_sites "
             "when it's given.",
+        ]
+    floor = str(request.profile.get("current_ctc") or "").strip()
+    if floor:
+        parts += [
+            "## The lowest pay the reader takes",
+            f"{floor} a year, their current pay (a plain number is lakhs of INR: "
+            "25 means INR 25,00,000).",
         ]
     if request.first:
         parts += [

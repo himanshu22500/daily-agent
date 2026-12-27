@@ -29,7 +29,7 @@ from ..db import conflict_insert, create_tables, make_engine, session_scope
 from .job_postings import company_name
 
 ROW_ID = "me"
-MAX_SHORT, MAX_ITEMS, MAX_ANSWERS = 200, 30, 50
+MAX_SHORT, MAX_ITEMS, MAX_ANSWERS = 200, 30, 100
 MAX_ANSWER = 2000
 # Years above the reader's that a post may ask for and still fit (#260).
 DEFAULT_STRETCH = 2.0
