@@ -549,3 +549,11 @@ def test_today_lists_silent_applications_and_drafts_a_follow_up(client, db):
     assert (note.kind, note.by) == (NOTE, YOU)
     # Asked: it leaves the list until another stretch of silence.
     assert "Silent applications" not in client.get("/").text
+
+
+def test_silent_applications_are_off_by_default(jobs):
+    from daily_agent.config import Settings
+
+    jobs.save_company({"name": "Zepto", "applied_on": "2026-01-01"})
+    days = Settings(_env_file=None).stale_application_days
+    assert days == 0 and silent_applications(jobs, TODAY, stale_days=days) == []

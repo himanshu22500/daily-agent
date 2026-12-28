@@ -11,7 +11,7 @@ with its stage and next step.
   came from, how long ago you applied, the next step and its date, and the
   latest thing in its log (``job_events``).
 - **Silent applications**: still in Applied with nothing logged for
-  ``stale_days`` (``DAILY_AGENT_STALE_APPLICATION_DAYS``, 14) since you
+  ``stale_days`` (``DAILY_AGENT_STALE_APPLICATION_DAYS``, off by default) since you
   applied. The clock starts on the applied date (else the day it moved into
   Applied, else the day it was added) and restarts with any later event
   except adding it or moving it into Applied: a note, a round, a move out

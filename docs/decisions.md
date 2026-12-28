@@ -26,6 +26,9 @@ Applied and Wishlist companies are still stored: they stop the app applying
 twice, and email about them (an invite, a rejection) needs them. The board only
 counts them; the "All companies" view lists them, with the funnel by source.
 
+Today's list of applications with no reply is off for the same reason:
+`DAILY_AGENT_STALE_APPLICATION_DAYS` now defaults to 0 (14 brings it back).
+
 ## 2026-12-28 — Finished LinkedIn job alerts go to Trash (#302)
 
 The maintainer asked for job-alert emails to clear themselves up. After each
