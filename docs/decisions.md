@@ -14,6 +14,18 @@ Undoing the change an email made brings the email back to the inbox.
 first pass covers the last 30 days. `DAILY_AGENT_TRASH_APPLICATION_MAIL=false`
 turns it off.
 
+## 2026-12-28 — The board shows only companies you're interviewing with (#306)
+
+With automatic applying, the board had 139 companies in Applied and most will
+never reply, so the maintainer asked for a board of real interviews only. A
+company is on it once it's in Screening, Interviewing or Offer, or has a round
+set up (an online test or AI screening counts, and shows under Screening).
+Closed companies show only if they had got that far.
+
+Applied and Wishlist companies are still stored: they stop the app applying
+twice, and email about them (an invite, a rejection) needs them. The board only
+counts them; the "All companies" view lists them, with the funnel by source.
+
 ## 2026-12-28 — Finished LinkedIn job alerts go to Trash (#302)
 
 The maintainer asked for job-alert emails to clear themselves up. After each

@@ -12,6 +12,7 @@
   {% if c.source or card.applied_ago %}
   <p class="app-facts">{% if c.source %}<span>{{ c.source }}</span>{% endif %}{% if card.applied_ago %}<span>Applied {{ card.applied_ago }}</span>{% endif %}</p>
   {% endif %}
+  {% if card.round %}<p class="app-round">{{ card.round.label }}{% if card.round.at %} · {{ card.round.day|day }}{% endif %}</p>{% endif %}
   {% if card.silent %}<p class="silent-mark">No reply in {{ card.silent_days }} days</p>{% endif %}
   {% if c.next_step or c.next_on %}
   <p class="co-next app-next{% if c.next_on and c.next_on <= today and c.active %} is-due{% endif %}">{{ c.next_step or "Next step" }}{% if c.next_on %} · {{ "today" if c.next_on == today else c.next_on|day }}{% endif %}</p>

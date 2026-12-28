@@ -741,6 +741,15 @@ class JobSearch:
             ).all()
         return sorted(map(_round, rows), key=lambda r: (r.at or "9999", r.id))
 
+    def rounds_by_company(self) -> dict[str, list[Round]]:
+        """Every company's rounds, in time order (for the board, #306)."""
+        with session_scope(self._engine) as session:
+            rounds = [_round(row) for row in session.exec(select(RoundRow)).all()]
+        found: dict[str, list[Round]] = {}
+        for r in sorted(rounds, key=lambda r: (r.at or "9999", r.id)):
+            found.setdefault(r.company_id, []).append(r)
+        return found
+
     def save_round(
         self,
         company_id: str,

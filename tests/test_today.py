@@ -122,7 +122,6 @@ def test_today_gathers_rounds_follow_ups_and_practice(db):
     assert t.design.key == DESIGN_KEY
     assert t.due == {"resume": 3, "dsa": 2, "design": 1, "cs": 0} and t.cards_due == 6
     assert t.pipeline == [
-        ("applied", "Applied", 1),
         ("interviewing", "Interviewing", 1),
     ]
     assert t.days_left == 9

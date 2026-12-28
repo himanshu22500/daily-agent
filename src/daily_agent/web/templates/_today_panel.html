@@ -106,9 +106,9 @@
   </section>
   {% if t.pipeline %}
   <section class="rail-box">
-    <h3><a href="/companies">Pipeline</a></h3>
+    <h3><a href="/companies">Interviews</a></h3>
     <div class="rail-pipe">
-      {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
+      {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies?stage={{ stage }}"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
     </div>
   </section>
   {% endif %}

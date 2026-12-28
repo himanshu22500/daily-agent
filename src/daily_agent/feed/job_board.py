@@ -1,6 +1,12 @@
-"""The applications board (#193): every application in one place, with its
-stage and next step.
+"""The applications board (#193): the companies you're interviewing with, each
+with its stage and next step.
 
+- **On the board** (#306): only companies that went past the application: in
+  Screening, Interviewing or Offer, or with a round (an online test or AI
+  screening counts; it shows under Screening while the stage is still
+  Applied). Most applications never get that far, so Applied and Wishlist are
+  only counted there (``Board.applied``, ``Board.wishlist``); the list view
+  has every company. A closed company shows if it had got that far.
 - **Cards**: one per company, in its stage's column, with the role, where it
   came from, how long ago you applied, the next step and its date, and the
   latest thing in its log (``job_events``).
@@ -21,14 +27,16 @@ stage and next step.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone, tzinfo
 
 from .job_search import (
     ACTIVE,
     APPLIED,
+    CANCELLED,
     CLOSED,
     CREATED,
+    FAILED,
     INTERVIEWING,
     OFFER,
     REJECTED,
@@ -39,10 +47,12 @@ from .job_search import (
     Event,
     JobSearch,
     Person,
+    Round,
 )
 
 STALE_DAYS = 14
 OTHER = "Other"
+COLUMNS = (SCREENING, INTERVIEWING, OFFER)  # the board's, in order (#306)
 _RANK = {stage: n for n, stage in enumerate(ACTIVE)}
 
 
@@ -54,6 +64,8 @@ class Card:
     last: Event | None = None  # the latest event that still stands
     silent_days: int | None = None  # set while it's a silent application
     people: tuple[Person, ...] = ()  # who you know there
+    # The test or screening that put it on the board while still Applied.
+    round: Round | None = None
 
     @property
     def silent(self) -> bool:
@@ -86,11 +98,17 @@ class Board:
     closed: list[tuple[str, str, list[Card]]]  # Rejected, Withdrawn
     funnel: list[FunnelRow]
     total: FunnelRow | None  # across sources, when there's more than one
+    applied: int = 0  # applied, nothing scheduled: not on the board
+    wishlist: int = 0
 
     @property
     def silent(self) -> list[Card]:
         cards = [card for _, _, cards in self.columns for card in cards]
         return _longest_first([card for card in cards if card.silent])
+
+    @property
+    def live_count(self) -> int:
+        return sum(len(cards) for _, _, cards in self.columns)
 
     @property
     def closed_count(self) -> int:
@@ -220,6 +238,28 @@ def funnel(
     return rows, total
 
 
+def board_column(
+    company: Company, events: list[Event], rounds: list[Round]
+) -> str | None:
+    """The board column a company is in; None when it isn't on the board: it
+    never got past the application (#306)."""
+    stage = company.stage
+    if stage in COLUMNS:
+        return stage
+    if stage in CLOSED:
+        got_there = furthest(company, events) >= _RANK[SCREENING] or any(
+            r.outcome != CANCELLED for r in rounds
+        )
+        return stage if got_there else None
+    # Wishlist or Applied, with a round still in play.
+    return SCREENING if round_in_play(rounds) else None
+
+
+def round_in_play(rounds: list[Round]) -> Round | None:
+    """The first round that wasn't failed or called off."""
+    return next((r for r in rounds if r.outcome not in (CANCELLED, FAILED)), None)
+
+
 def build_board(
     jobs: JobSearch,
     today: date,
@@ -229,20 +269,31 @@ def build_board(
 ) -> Board:
     companies = jobs.companies()
     history = jobs.history()
-    cards = [
-        card(c, history.get(c.id, []), today, zone=zone, stale_days=stale_days)
-        for c in companies
-    ]
+    rounds = jobs.rounds_by_company()
+    placed: dict[str | None, list[Card]] = {}
+    for c in companies:
+        events = history.get(c.id, [])
+        mine = rounds.get(c.id, [])
+        where = board_column(c, events, mine)
+        made = card(c, events, today, zone=zone, stale_days=stale_days)
+        if where == SCREENING and c.stage != SCREENING:
+            made = replace(made, round=round_in_play(mine))
+        placed.setdefault(where, []).append(made)
 
     def column(stage: str) -> tuple[str, str, list[Card]]:
-        return stage, STAGES[stage], [k for k in cards if k.company.stage == stage]
+        return stage, STAGES[stage], placed.get(stage, [])
+
+    def left_out(stage: str) -> int:
+        return sum(k.company.stage == stage for k in placed.get(None, []))
 
     rows, total = funnel(companies, history)
     return Board(
-        columns=[column(stage) for stage in ACTIVE],
+        columns=[column(stage) for stage in COLUMNS],
         closed=[column(stage) for stage in CLOSED],
         funnel=rows,
         total=total,
+        applied=left_out(APPLIED),
+        wishlist=left_out(WISHLIST),
     )
 
 

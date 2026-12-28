@@ -127,13 +127,13 @@
     </section>
     {% endif %}
     <section class="panel">
-      <h2>Pipeline</h2>
+      <h2>Interviews</h2>
       {% if t.pipeline %}
       <div class="rail-pipe">
-        {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
+        {% for stage, name, n in t.pipeline %}<a class="pipe-chip stage-{{ stage }}" href="/companies?stage={{ stage }}"><span class="stage-dot" aria-hidden="true"></span>{{ n }} {{ name }}</a>{% endfor %}
       </div>
       {% else %}
-      <p class="empty-note">No applications yet.</p>
+      <p class="empty-note">No interviews yet.</p>
       {% endif %}
       <a class="act add-link" href="/companies">+ Add a company</a>
     </section>
