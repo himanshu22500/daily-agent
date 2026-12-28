@@ -1762,6 +1762,7 @@ def _job_mail_sync(settings, model: str):
         zone=local_zone(settings.timezone),
         notify=_telegram_notifier(settings),
         feed_url=settings.feed_url,
+        trash=settings.trash_application_mail,  # #304
     )
 
 
@@ -1932,8 +1933,10 @@ The app may read and send mail, and move it to Trash (gmail.readonly +
 gmail.send + gmail.modify). It only reads
 mail with the people you add in the app, and LinkedIn's job alert emails (to
 find jobs for the Jobs page; your LinkedIn account isn't used). It only sends
-what you send. It only moves LinkedIn's job alerts to Trash, once every job in
-one is applied to or skipped (DAILY_AGENT_TRASH_FINISHED_ALERTS=false: never).
+what you send. It moves two kinds of mail to Trash: LinkedIn's job alerts, once
+every job in one is applied to or skipped, and application confirmations
+and rejections that are on your board (DAILY_AGENT_TRASH_FINISHED_ALERTS=false and
+DAILY_AGENT_TRASH_APPLICATION_MAIL=false turn these off).
 """
 
 

@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     # Move a LinkedIn job email to Gmail's Trash once every job in it is
     # applied to or skipped (#302). Needs a Gmail sign-in that allows it.
     trash_finished_alerts: bool = True
+    # Move an application's confirmation or rejection email to Trash once the
+    # board has it (#304). Invites, offers, tests and replies always stay.
+    trash_application_mail: bool = True
     # LinkedIn's public job search (#257), logged out (no account, no
     # cookies), on the Mac only, every linkedin_search_hours. Each check runs
     # linkedin_search_queries of the role x city searches (in turn), reads up

@@ -1,5 +1,19 @@
 # Decisions
 
+## 2026-12-28 — Application confirmations and rejections go to Trash (#304)
+
+The maintainer asked for these too. A confirmation or rejection email moves to
+Gmail's Trash when Claude was sure what it is and the board has it. All other
+application mail stays: invites, offers, tests, replies, codes, and anything
+unclear. So do starred emails, a rejection from a company that isn't on the
+board (the email is the only record of it), and a confirmation that changed
+nothing for a company already closed, since it may be a new application.
+Undoing the change an email made brings the email back to the inbox.
+
+`job_mail.trash` records what was done, so each email is looked at once. The
+first pass covers the last 30 days. `DAILY_AGENT_TRASH_APPLICATION_MAIL=false`
+turns it off.
+
 ## 2026-12-28 — Finished LinkedIn job alerts go to Trash (#302)
 
 The maintainer asked for job-alert emails to clear themselves up. After each
