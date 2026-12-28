@@ -988,6 +988,7 @@ def test_it_is_wired_only_where_gmail_is_connected(db):
     )
     sync = cli._job_mail_sync(connected, "claude-code:x")
     assert isinstance(sync, JobMailSync) and isinstance(sync.gmail, Gmail)
+    assert sync.trash
     assert str(sync.zone) == "Asia/Kolkata" and sync.feed_url == "https://feed.example"
     assert isinstance(cli._job_loops(connected).applying.job_mail, JobMailSync)
 
@@ -995,6 +996,157 @@ def test_it_is_wired_only_where_gmail_is_connected(db):
 def test_the_table_is_copied():
     assert "job_mail" in STORE_MODULES
     assert "job_mail" in {t.name for t in store_tables()}
+
+
+# --- confirmations go to Trash (#304) -------------------------------------------------- #
+class TidyGmail(FakeGmail):
+    def __init__(self, found, labels=None, *, allowed=True, broken=False) -> None:
+        super().__init__(found)
+        self.marks = {m.id: {"INBOX"} for m in found} | (labels or {})
+        self.allowed, self.broken = allowed, broken
+        self.trashed: list[str] = []
+        self.restored: list[str] = []
+
+    async def can_trash(self) -> bool:
+        return self.allowed
+
+    async def labels(self, message_id):
+        marks = self.marks.get(message_id)
+        return None if marks is None else frozenset(marks)
+
+    async def trash(self, message_id) -> None:
+        if self.broken:
+            raise RuntimeError("Gmail said 500")
+        self.trashed.append(message_id)
+        self.marks[message_id] = {"TRASH"}
+
+    async def restore(self, message_id) -> None:
+        self.restored.append(message_id)
+
+
+def tidy_sync(db, verdicts: dict, labels=None, *, trash=True, clock=None, **kw):
+    """One email per verdict, its subject also its id."""
+    sync = make_sync(
+        db, [mail(m, m) for m in verdicts], verdicts, trash=trash, clock=clock
+    )
+    sync.gmail = TidyGmail(sync.gmail.found, labels, **kw)
+    return sync
+
+
+def test_only_sure_confirmations_on_the_board_go_to_trash(db):
+    jobs = JobSearch(db)
+    live = add(jobs, {"name": "Zepto", "stage": APPLIED, "applied_on": "2026-11-29"})
+    closed = add(jobs, {"name": "Swiggy", "stage": REJECTED})
+    sync = tidy_sync(
+        db,
+        {
+            "new": verdict(CONFIRMATION, new_name="Razorpay"),
+            "again": verdict(CONFIRMATION, live.id),
+            "starred": verdict(CONFIRMATION, live.id),
+            "gone": verdict(CONFIRMATION, live.id),
+            "unsure": verdict(CONFIRMATION, live.id, confidence=LOW),
+            "retry": verdict(CONFIRMATION, closed.id),
+            "nobody": verdict(CONFIRMATION),
+            "invite": verdict(INTERVIEW_INVITE, live.id),
+            "test": verdict(ASSESSMENT, live.id),
+            "reply": verdict(RECRUITER_REPLY, live.id),
+            "no": verdict(REJECTION, live.id),
+            "code": verdict(OTHER),
+        },
+        {"starred": {"INBOX", "STARRED"}, "gone": None},
+    )
+    report = run(sync, limit=20)
+    assert report.errors == []
+    # Only the email that added Razorpay goes: "no" closed Zepto in this same
+    # pass, so "again" could be a new application (the next test has it open).
+    assert sync.gmail.trashed == ["new"]
+
+
+def test_a_confirmation_of_an_application_already_there_goes_too(db):
+    live = add(JobSearch(db), {"name": "Zepto", "stage": APPLIED})
+    sync = tidy_sync(
+        db,
+        {"a": verdict(CONFIRMATION, live.id), "s": verdict(CONFIRMATION, live.id)},
+        {"s": {"INBOX", "STARRED"}},
+    )
+    run(sync)
+    assert sync.gmail.trashed == ["a"]
+    assert asyncio.run(sync.tidy()) == 0  # each email is looked at once
+    assert sync.gmail.trashed == ["a"]
+
+
+def test_undo_brings_the_email_back(db):
+    clock = [NOW]
+    sync = tidy_sync(
+        db, {"m": verdict(CONFIRMATION, new_name="Acme")}, clock=lambda: clock[0]
+    )
+    run(sync)
+    assert sync.gmail.trashed == ["m"] and sync.gmail.restored == []
+    undo(sync.store, JobSearch(db), JobPostings(db), "m", now=NOW)
+    clock[0] = NOW + timedelta(minutes=11)
+    run(sync)
+    assert sync.gmail.restored == ["m"]
+    run(sync, force=True)
+    assert sync.gmail.restored == ["m"] and sync.gmail.trashed == ["m"]
+
+
+@pytest.mark.parametrize(
+    ("allowed", "trash"), [(False, True), (True, False)], ids=["no scope", "off"]
+)
+def test_no_confirmation_moves_without_permission_or_when_off(db, allowed, trash):
+    sync = tidy_sync(
+        db,
+        {"m": verdict(CONFIRMATION, new_name="Acme")},
+        trash=trash,
+        allowed=allowed,
+    )
+    assert run(sync).errors == [] and sync.gmail.trashed == []
+
+
+def test_a_failed_move_is_noted_and_tried_again(db):
+    sync = tidy_sync(db, {"m": verdict(CONFIRMATION, new_name="Acme")}, broken=True)
+    report = run(sync)
+    assert report.written == 1 and report.errors == ["mail tidy: Gmail said 500"]
+    sync.gmail.broken = False
+    run(sync, force=True)
+    assert sync.gmail.trashed == ["m"]
+
+
+def test_a_table_from_before_gets_the_trash_column(db):
+    from sqlalchemy import text
+
+    from daily_agent.db import column_names, make_engine, session_scope
+
+    JobMailStore(db)
+    with session_scope(make_engine(db)) as session:
+        session.execute(text("ALTER TABLE job_mail DROP COLUMN trash"))
+    JobMailStore(db)
+    with session_scope(make_engine(db)) as session:
+        assert "trash" in column_names(session, "job_mail")
+
+
+def test_gmail_reads_labels_and_restores():
+    calls: list[tuple[str, str, bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "t"})
+        calls.append((request.method, request.url.path, request.content))
+        if request.url.path.endswith("/gone"):
+            return httpx.Response(404, json={"error": {"message": "Not found"}})
+        if request.url.path.endswith("/down"):
+            return httpx.Response(500, json={"error": {"message": "Oops"}})
+        return httpx.Response(200, json={"id": "m1", "labelIds": ["STARRED"]})
+
+    gmail = Gmail("c", "s", "r", transport=httpx.MockTransport(handler))
+    assert asyncio.run(gmail.labels("m1")) == {"STARRED"}
+    assert asyncio.run(gmail.labels("gone")) is None
+    with pytest.raises(gmail_module.GmailError):
+        asyncio.run(gmail.labels("down"))
+    asyncio.run(gmail.restore("m1"))
+    method, path, body = calls[-1]
+    assert (method, path) == ("POST", "/gmail/v1/users/me/messages/m1/modify")
+    assert json.loads(body) == {"addLabelIds": ["INBOX"], "removeLabelIds": ["TRASH"]}
 
 
 # --- the CLI ------------------------------------------------------------------------ #

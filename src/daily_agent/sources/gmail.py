@@ -6,8 +6,8 @@ the reader makes a Google Cloud OAuth client of type *Desktop app* with the
 Gmail API enabled. The command opens Google's consent page, catches the code
 on a loopback address (``127.0.0.1``, PKCE), and saves the refresh token in
 ``.env``. Scopes: read (``gmail.readonly``), send (``gmail.send``) and move to
-Trash (``gmail.modify``, #302; only LinkedIn job alerts whose jobs are all
-dealt with). It never deletes anything for good.
+Trash (``gmail.modify``; only LinkedIn job alerts whose jobs are all dealt
+with, #302, and application confirmations already on the board, #304). It never deletes anything for good.
 
 **Reading**: for the email addresses of the people in the app (and only
 those), messages from or to them since the last sync (the first sync looks
@@ -68,7 +68,7 @@ TIMEOUT = 30.0
 
 
 class GmailError(RuntimeError):
-    pass
+    status = 0  # Gmail's HTTP status, when it answered with an error
 
 
 # --- connecting ------------------------------------------------------------------- #
@@ -328,7 +328,9 @@ class Gmail:
                 detail = reply.json().get("error", {}).get("message", "")
             except ValueError:
                 pass
-            raise GmailError(f"Gmail said {reply.status_code}: {detail}".rstrip(": "))
+            error = GmailError(f"Gmail said {reply.status_code}: {detail}".rstrip(": "))
+            error.status = reply.status_code
+            raise error
         return reply.json() if reply.content else {}
 
     async def account(self) -> str:
@@ -403,6 +405,27 @@ class Gmail:
     async def trash(self, message_id: str) -> None:
         """Move one message to Trash (Gmail keeps it there for 30 days)."""
         await self._call("POST", f"/messages/{message_id}/trash")
+
+    async def restore(self, message_id: str) -> None:
+        """Take one message out of Trash, back to the inbox."""
+        await self._call(
+            "POST",
+            f"/messages/{message_id}/modify",
+            json={"addLabelIds": ["INBOX"], "removeLabelIds": ["TRASH"]},
+        )
+
+    async def labels(self, message_id: str) -> frozenset[str] | None:
+        """One message's labels (``STARRED``, ``TRASH``, ...); None if it's
+        gone."""
+        try:
+            raw = await self._call(
+                "GET", f"/messages/{message_id}", params={"format": "minimal"}
+            )
+        except GmailError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return frozenset(raw.get("labelIds") or [])
 
     async def send(
         self,

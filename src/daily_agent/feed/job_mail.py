@@ -39,6 +39,11 @@ Gmail is connected:
    company the email added removed (while nothing else has happened to it).
    Interview invites and offers also ping Telegram.
 
+5. **Tidy up** (``tidy``, #304). A sure confirmation that is on the board
+   goes to Gmail's Trash; every other kind stays, and so does one that is
+   starred, names a company that isn't there or was closed, or was undone. A
+   confirmation undone after it was moved comes back to the inbox.
+
 ``daily-agent jobs mail --dry-run`` shows what it would do with the real
 inbox without changing anything.
 """
@@ -55,12 +60,13 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from email.utils import parseaddr
 from pathlib import Path
 
-from sqlalchemy import Text, update
+from sqlalchemy import Text, text, update
 from sqlmodel import Column, Field, SQLModel, func, select
 
 from ..agents.application_mail import (
     ASSESSMENT,
     CONFIRMATION,
+    HIGH,
     INTERVIEW_INVITE,
     KINDS,
     OFFER,
@@ -71,7 +77,13 @@ from ..agents.application_mail import (
     MailRequest,
     MailVerdict,
 )
-from ..db import conflict_insert, create_tables, make_engine, session_scope
+from ..db import (
+    column_names,
+    conflict_insert,
+    create_tables,
+    make_engine,
+    session_scope,
+)
 from ..sources.gmail import MailItem, without_quote
 from ..sources.linkedin_alerts import is_job_mail, parse_html, text_of
 from .job_postings import (
@@ -204,6 +216,12 @@ PENDING, WORKING, DONE, FAILED, SKIPPED = (
     "skipped",
 )
 ACTED, NOTED, UNDONE = "acted", "noted", "undone"
+# Why a confirmation changed nothing though the board already has it.
+NOTHING_NEW, ALREADY_DONE = "nothing new", "already done"
+# What tidying up did with an email (#304); "" is not looked at yet.
+TRASHED, KEPT, RESTORED = "trashed", "kept", "restored"
+TIDY_LOOKBACK = timedelta(days=30)
+TIDY_PER_RUN = 50
 
 
 def gmail_link(message_id: str) -> str:
@@ -327,6 +345,7 @@ class JobMailRow(SQLModel, table=True):
     done_at: str | None = Field(default=None, index=True)
     undone_at: str = ""
     notified_at: str | None = None
+    trash: str | None = Field(default="", sa_column=Column(Text, default=""))  # #304
 
 
 @dataclass(frozen=True)
@@ -423,6 +442,11 @@ class JobMailStore:
     def __init__(self, db_path: str | Path) -> None:
         self._engine = make_engine(str(db_path))
         create_tables(self._engine, JobMailRow)
+        with session_scope(self._engine) as session:  # a table from before #304
+            if "trash" not in column_names(session, "job_mail"):
+                session.execute(
+                    text("ALTER TABLE job_mail ADD COLUMN trash TEXT DEFAULT ''")
+                )
 
     def known(self, ids: Iterable[str]) -> set[str]:
         """Which of these Gmail ids are already here."""
@@ -629,6 +653,42 @@ class JobMailStore:
                 update(JobMailRow)
                 .where(JobMailRow.id == mail_id)
                 .values(result=UNDONE, undone_at=iso(now))
+            )
+
+    def to_trash(self, *, since: datetime, limit: int) -> list[HandledMail]:
+        """Sure confirmations the board has, not looked at by ``tidy`` yet."""
+        with session_scope(self._engine) as session:
+            rows = session.exec(
+                select(JobMailRow)
+                .where(JobMailRow.state == DONE)
+                .where(JobMailRow.kind == CONFIRMATION)
+                .where(JobMailRow.confidence == HIGH)
+                .where(JobMailRow.result.in_((ACTED, NOTED)))
+                .where(JobMailRow.error.in_(("", NOTHING_NEW, ALREADY_DONE)))
+                .where(JobMailRow.company_id != "")
+                .where(func.coalesce(JobMailRow.trash, "") == "")
+                .where(JobMailRow.received_at >= iso(since))
+                .order_by(JobMailRow.received_at, JobMailRow.id)
+                .limit(limit)
+            ).all()
+        return [_handled(row) for row in rows]
+
+    def to_restore(self) -> list[str]:
+        """Emails moved to Trash whose change the reader then undid."""
+        with session_scope(self._engine) as session:
+            return list(
+                session.exec(
+                    select(JobMailRow.id)
+                    .where(JobMailRow.result == UNDONE)
+                    .where(JobMailRow.trash == TRASHED)
+                    .order_by(JobMailRow.id)
+                )
+            )
+
+    def set_trash(self, mail_id: str, what: str) -> None:
+        with session_scope(self._engine) as session:
+            session.execute(
+                update(JobMailRow).where(JobMailRow.id == mail_id).values(trash=what)
             )
 
     def set_notified(self, mail_id: str, *, now: datetime) -> None:
@@ -915,7 +975,7 @@ def plan_for(
     else:
         plan.fields = fields
     if not plan.acts:
-        plan.reason = "nothing new"
+        plan.reason = NOTHING_NEW
     return plan
 
 
@@ -1003,7 +1063,9 @@ class JobMailSync:
         per_run: int = PER_RUN,
         interval: timedelta = INTERVAL,
         clock: Callable[[], datetime] = now_utc,
+        trash: bool = False,
     ) -> None:
+        self.trash = trash  # confirmations on the board go to Trash (#304)
         self.store = JobMailStore(db_path)
         self.jobs = JobSearch(db_path)
         self.postings = JobPostings(db_path)
@@ -1041,7 +1103,54 @@ class JobMailSync:
                     self.store.release(later.id)
                 break
         report.remaining = self.store.waiting_count(now=self.clock())
+        if report.checked or claimed:
+            try:
+                await self.tidy()
+            except Exception as exc:  # noqa: BLE001 - tried again next scan
+                report.errors.append(f"mail tidy: {first_line(exc)}")
+                _LOG.warning("Tidying up application mail: %s", exc)
         return report
+
+    # --- tidying up (#304) --------------------------------------------------------- #
+    async def tidy(self) -> int:
+        """Move confirmations the board has to Trash, and bring back the ones
+        undone since; how many were moved to Trash."""
+        if not self.trash:
+            return 0
+        back = self.store.to_restore()
+        found = self.store.to_trash(
+            since=self.clock() - TIDY_LOOKBACK, limit=TIDY_PER_RUN
+        )
+        if not (back or found) or not await self.gmail.can_trash():
+            return 0
+        for mail_id in back:
+            if await self.gmail.labels(mail_id) is not None:
+                await self.gmail.restore(mail_id)
+            self.store.set_trash(mail_id, RESTORED)
+        moved = 0
+        for mail in found:
+            labels = await self.gmail.labels(mail.id)
+            if (
+                labels is None
+                or labels & {"STARRED", "TRASH"}
+                or not self._on_board(mail)
+            ):
+                self.store.set_trash(mail.id, KEPT)
+                continue
+            await self.gmail.trash(mail.id)
+            self.store.set_trash(mail.id, TRASHED)
+            moved += 1
+        if moved:
+            _LOG.info("Moved %d confirmation email(s) to Trash", moved)
+        return moved
+
+    def _on_board(self, mail: HandledMail) -> bool:
+        """The board has this application: the email put it there, or its
+        company is in progress (one that was closed may be a new try)."""
+        company = self.jobs.company(mail.company_id)
+        if company is None:
+            return False
+        return mail.acted or (company.active and company.stage != WISHLIST)
 
     # --- scanning ---------------------------------------------------------------- #
     def queries(self) -> list[str]:
@@ -1139,7 +1248,7 @@ class JobMailSync:
         plan = self.plan(mail, verdict)
         now = self.clock()
         if plan.acts and self._logged(gmail_link(mail.id)):
-            plan = Plan(verdict, plan.company, reason="already done")
+            plan = Plan(verdict, plan.company, reason=ALREADY_DONE)
         if not plan.acts:
             self.store.finish(
                 mail.id,
