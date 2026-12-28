@@ -21,6 +21,11 @@ connected Gmail; **the LinkedIn account is never signed in to or driven.**
   inbox isn't fetched again. (``/jobs/view/<id>`` answers plain HTTP with a
   JavaScript challenge, so it isn't used.)
 
+- **Tidying up** (``tidy``, #302). After each check, a job email moves to
+  Gmail's Trash once every job in it is applied to, skipped or expired. One
+  with a job still waiting, one that couldn't be applied to, or one that isn't
+  in the inbox stays, and so do starred emails and emails no job was read from.
+
 The source is wired only on the Mac where Gmail is connected
 (``cli._job_sync``), so these requests come from the home IP, never the
 server. ``daily-agent jobs alerts --dry-run`` shows what it would add.
@@ -42,11 +47,15 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 
 from ..feed.job_postings import (
+    APPLIED,
     EASY_APPLY,
+    EXPIRED,
     EXTERNAL,
+    SKIPPED,
     UNKNOWN,
     JobPostings,
     NewPosting,
+    Posting,
     PostingError,
 )
 
@@ -68,6 +77,10 @@ FIRST_LOOKBACK = timedelta(days=7)
 # skipped, so looking back a bit further costs nothing.
 OVERLAP = timedelta(hours=1)
 MAILS_PER_RUN = 50
+# Tidying up (#302): how far back, and the states nothing more happens in.
+TIDY_LOOKBACK = timedelta(days=30)
+TIDY_MAILS = 100
+FINISHED = (APPLIED, SKIPPED, EXPIRED)
 
 GUEST_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
 JOB_URL = "https://www.linkedin.com/jobs/view/{id}/"
@@ -708,8 +721,10 @@ class LinkedInAlerts:
         enrich_limit: int = ENRICH_PER_RUN,
         mails: int = MAILS_PER_RUN,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        trash: bool = False,
     ) -> None:
         self.gmail = gmail
+        self.trash = trash
         self.postings = postings
         self.transport = transport
         self.sleep = sleep
@@ -753,16 +768,57 @@ class LinkedInAlerts:
         run.jobs = len(jobs)
         return list(jobs.values())
 
+    async def tidy(self) -> int:
+        """Move the job emails whose jobs are all dealt with to Trash; how
+        many were moved. Nothing without ``trash`` or Gmail's permission."""
+        if not self.trash or self.postings is None:
+            return 0
+        if not await self.gmail.can_trash():
+            _LOG.info(
+                "Finished job emails stay: run `daily-agent messages connect "
+                "gmail` again to allow moving them to Trash"
+            )
+            return 0
+        mails = await self.gmail.search(
+            f"{QUERY} -is:starred",
+            since=self.clock() - TIDY_LOOKBACK,
+            limit=TIDY_MAILS,
+        )
+        moved = 0
+        for mail in mails:
+            if is_job_mail(mail.subject) and self._finished(mail):
+                await self.gmail.trash(mail.id)
+                moved += 1
+        if moved:
+            _LOG.info("Moved %d finished job email(s) to Trash", moved)
+        return moved
+
+    def _finished(self, mail) -> bool:
+        """Every job in the email is dealt with (and there is at least one)."""
+        try:
+            jobs = parse_alert(mail.html, mail.text)
+        except Exception as exc:  # noqa: BLE001 - one odd email stays
+            _LOG.warning("LinkedIn email %s: %s", mail.id, exc)
+            return False
+        stored = [self._stored(job) for job in jobs]
+        return bool(stored) and all(
+            posting is not None and posting.state in FINISHED for posting in stored
+        )
+
     def _known(self, job: AlertJob) -> bool:
         """Already in the inbox (this job id, or the same job from elsewhere)."""
+        return self._stored(job) is not None
+
+    def _stored(self, job: AlertJob) -> Posting | None:
+        """The inbox's posting for a job in an email."""
         # Without a company yet, only the job id can match ("?" stands in).
         probe = self._posting(replace(job, company=job.company or "?"), None)
         if self.postings is None or probe is None:
-            return False
+            return None
         try:
-            return self.postings.duplicate_of(probe) is not None
+            return self.postings.duplicate_of(probe)
         except PostingError:
-            return False
+            return None
 
     async def enrich(self, jobs: list[AlertJob], run: AlertsRun) -> list[NewPosting]:
         """Each job as a ``NewPosting``; up to ``enrich_limit`` of them with

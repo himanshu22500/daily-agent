@@ -1,5 +1,18 @@
 # Decisions
 
+## 2026-12-28 — Finished LinkedIn job alerts go to Trash (#302)
+
+The maintainer asked for job-alert emails to clear themselves up. After each
+check of the alerts (every 30 minutes), an email from the last 30 days moves to
+Gmail's Trash once every job in it is applied to, skipped or expired. It stays
+while any job in it is waiting, needs the reader, couldn't be applied to or
+isn't in the inbox, and if it's starred or no job was read from it. Trash keeps
+mail for 30 days, so a mistake can be undone; nothing is deleted for good.
+
+This needs `gmail.modify`, so Gmail must be connected once more. Until then the
+app reads mail as before and moves nothing. `DAILY_AGENT_TRASH_FINISHED_ALERTS=false`
+turns it off.
+
 ## 2026-12-22 — Every model task runs on Opus 5.6
 
 The maintainer asked to move daily-agent from Opus 5.5 to Opus 5.6. Every

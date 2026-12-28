@@ -9,6 +9,8 @@ its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
    recorded in ``job_sources``. A source that fails is recorded and skipped;
    it never stops the others or the scoring. One that stops partway
    (``SourceStopped``) has what it found stored, and the stop recorded.
+   A source with a ``tidy`` then clears up after itself (LinkedIn's finished
+   job emails go to Trash, #302); a failure there is only noted.
 2. **Score.** Up to ``per_run`` new postings are claimed and Claude scores
    each against the job profile, the default resume and the experience bank
    (``agents/job_matcher.py``). The resume to send is the one for the
@@ -145,6 +147,13 @@ class JobSync:
                 source.name, now=started, found=added, error=stop
             )
             report.queued += added
+            tidy = getattr(source, "tidy", None)
+            if tidy is not None:
+                try:
+                    await tidy()
+                except Exception as exc:  # noqa: BLE001 - tried again next check
+                    report.errors.append(f"{source.name}: tidy: {first_line(exc)}")
+                    _LOG.warning("Tidying up after %s: %s", source.name, exc)
         return report
 
     def request_for(
