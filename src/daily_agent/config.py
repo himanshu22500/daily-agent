@@ -142,6 +142,9 @@ class Settings(BaseSettings):
     job_auto_approve_score: int = 70
     # How many jobs Claude scores at once on the Mac (#259).
     job_score_parallel: int = 2
+    # Move a LinkedIn job email to Gmail's Trash once every job in it is
+    # applied to or skipped (#302). Needs a Gmail sign-in that allows it.
+    trash_finished_alerts: bool = True
     # LinkedIn's public job search (#257), logged out (no account, no
     # cookies), on the Mac only, every linkedin_search_hours. Each check runs
     # linkedin_search_queries of the role x city searches (in turn), reads up

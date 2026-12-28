@@ -28,7 +28,7 @@ from daily_agent.feed.job_profile import JobProfile
 from daily_agent.feed.job_sync import JobSync
 from daily_agent.feed.messages import MessageStore
 from daily_agent.sources import gmail as gmail_module
-from daily_agent.sources.gmail import MailItem
+from daily_agent.sources.gmail import MODIFY_SCOPE, Gmail, MailItem
 from daily_agent.sources.linkedin_alerts import (
     FIRST_LOOKBACK,
     GUEST_URL,
@@ -405,6 +405,96 @@ def test_a_broken_email_doesnt_stop_the_others(monkeypatch):
     assert [p.external_id for p in found] == [ACME, GLOBEX, INITECH]
 
 
+# --- finished emails go to Trash (#302) --------------------------------------------- #
+class TidyGmail(FakeGmail):
+    def __init__(self, found, *, allowed: bool = True, broken: bool = False) -> None:
+        super().__init__(found)
+        self.allowed, self.broken = allowed, broken
+        self.trashed: list[str] = []
+
+    async def can_trash(self) -> bool:
+        return self.allowed
+
+    async def trash(self, message_id: str) -> None:
+        if self.broken:
+            raise RuntimeError("Gmail said 500")
+        self.trashed.append(message_id)
+
+
+def _tidy(db, gmail, **kw):
+    store = JobPostings(db)
+    alerts = source(gmail, FakeLinkedIn({}), store, enrich_limit=0, **kw)
+    sync = JobSync(
+        db, [alerts], score=None, today=lambda: NOW.date(), clock=lambda: NOW
+    )
+    return store, alerts, sync
+
+
+def test_an_email_goes_to_trash_once_all_its_jobs_are_dealt_with(db):
+    empty = mail("m0", "Your job alert for software engineer", "<p>No jobs</p>")
+    gmail = TidyGmail([*mails(), empty])
+    store, alerts, sync = _tidy(db, gmail, trash=True)
+    assert asyncio.run(sync.find()).errors == []
+    assert gmail.trashed == []  # every job is still waiting
+    assert "-is:starred" in gmail.asked[-1][0]
+
+    jobs = {p.external_id: p.id for p in store.by_state("new")}
+    store.skip(jobs[ACME], "no", now=NOW)
+    store.skip(jobs[GLOBEX], "no", now=NOW)
+    assert asyncio.run(alerts.tidy()) == 0  # Initech is still open
+    store.skip(jobs[INITECH], "no", now=NOW)
+    # m2 has other open jobs, m3 is an application update, m0 has no jobs.
+    assert asyncio.run(alerts.tidy()) == 1
+    assert gmail.trashed == ["m1"]
+
+
+def test_an_email_with_a_job_not_in_the_inbox_stays(db):
+    gmail = TidyGmail(mails())
+    _, alerts, _ = _tidy(db, gmail, trash=True)
+    assert asyncio.run(alerts.tidy()) == 0 and gmail.trashed == []
+
+
+@pytest.mark.parametrize(
+    ("allowed", "trash"), [(False, True), (True, False)], ids=["no scope", "off"]
+)
+def test_nothing_moves_without_permission_or_when_off(db, allowed, trash):
+    gmail = TidyGmail(mails(), allowed=allowed)
+    store, alerts, sync = _tidy(db, gmail, trash=trash)
+    asyncio.run(sync.find())
+    for posting in store.by_state("new"):
+        store.skip(posting.id, "no", now=NOW)
+    assert asyncio.run(alerts.tidy()) == 0 and gmail.trashed == []
+
+
+def test_a_failed_tidy_is_noted_and_the_check_still_counts(db):
+    gmail = TidyGmail(mails(), broken=True)
+    store, _, sync = _tidy(db, gmail, trash=True)
+    asyncio.run(sync.find())
+    for posting in store.by_state("new"):
+        store.skip(posting.id, "no", now=NOW)
+    report = asyncio.run(sync.find(force=True))
+    assert report.errors == ["linkedin: tidy: Gmail said 500"]
+    state = store.source_state("linkedin")
+    assert state.last_ok_at == NOW and not state.last_error
+
+
+@pytest.mark.parametrize("scope", [f"other {MODIFY_SCOPE}", "other", None])
+def test_gmail_trashes_one_message_and_knows_if_it_may(scope):
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "oauth2.googleapis.com":
+            body = {"access_token": "t", "expires_in": 3600}
+            return httpx.Response(200, json=body | ({"scope": scope} if scope else {}))
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"id": "m1"})
+
+    gmail = Gmail("c", "s", "r", transport=httpx.MockTransport(handler))
+    assert asyncio.run(gmail.can_trash()) is (scope == f"other {MODIFY_SCOPE}")
+    asyncio.run(gmail.trash("m1"))
+    assert calls == [("POST", "/gmail/v1/users/me/messages/m1/trash")]
+
+
 # --- wiring, the CLI and the page ------------------------------------------------- #
 def test_the_source_is_wired_only_where_gmail_is_connected(db):
     plain = Settings(_env_file=None, db_path=db, gmail_refresh_token="")
@@ -422,7 +512,7 @@ def test_the_source_is_wired_only_where_gmail_is_connected(db):
         for s in cli._job_sync(connected, "claude-code:x").sources
         if s.name == "linkedin"
     ]
-    assert isinstance(found, LinkedInAlerts)
+    assert isinstance(found, LinkedInAlerts) and found.trash
     assert "LinkedIn's job alert emails" in cli._GMAIL_GUIDE
 
 

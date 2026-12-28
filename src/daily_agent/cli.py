@@ -1852,6 +1852,7 @@ def _linkedin_alerts(settings):
             settings.gmail_refresh_token,
         ),
         JobPostings(settings.db),
+        trash=settings.trash_finished_alerts,  # #302
     )
 
 
@@ -1927,10 +1928,12 @@ Connect Gmail (one-time, on this Mac):
 4. Credentials → Create credentials → OAuth client ID → "Desktop app".
    Copy its Client ID and Client secret here.
 
-The app may read and send mail (gmail.readonly + gmail.send). It only reads
+The app may read and send mail, and move it to Trash (gmail.readonly +
+gmail.send + gmail.modify). It only reads
 mail with the people you add in the app, and LinkedIn's job alert emails (to
 find jobs for the Jobs page; your LinkedIn account isn't used). It only sends
-what you send.
+what you send. It only moves LinkedIn's job alerts to Trash, once every job in
+one is applied to or skipped (DAILY_AGENT_TRASH_FINISHED_ALERTS=false: never).
 """
 
 

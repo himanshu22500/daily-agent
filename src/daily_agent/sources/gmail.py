@@ -5,8 +5,9 @@ the job search, and send replies, through the Gmail API.
 the reader makes a Google Cloud OAuth client of type *Desktop app* with the
 Gmail API enabled. The command opens Google's consent page, catches the code
 on a loopback address (``127.0.0.1``, PKCE), and saves the refresh token in
-``.env``. Scopes: read (``gmail.readonly``) and send (``gmail.send``); it
-never deletes or labels anything.
+``.env``. Scopes: read (``gmail.readonly``), send (``gmail.send``) and move to
+Trash (``gmail.modify``, #302; only LinkedIn job alerts whose jobs are all
+dealt with). It never deletes anything for good.
 
 **Reading**: for the email addresses of the people in the app (and only
 those), messages from or to them since the last sync (the first sync looks
@@ -53,9 +54,11 @@ from ..feed.messages import (
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
+MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 SCOPES = (
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
+    MODIFY_SCOPE,
 )
 FIRST_LOOKBACK = timedelta(days=120)
 OVERLAP = timedelta(days=1)
@@ -281,6 +284,7 @@ class Gmail:
         self._token = ""
         self._expires = datetime.min.replace(tzinfo=timezone.utc)
         self._me = ""
+        self._scopes: frozenset[str] = frozenset()  # what the sign-in allows
 
     async def _access(self, client: httpx.AsyncClient) -> str:
         if self._token and self._clock() < self._expires:
@@ -301,6 +305,7 @@ class Gmail:
                 f"again ({body.get('error') or reply.status_code})"
             )
         self._token = body["access_token"]
+        self._scopes = frozenset(str(body.get("scope") or "").split())
         self._expires = self._clock() + timedelta(
             seconds=int(body.get("expires_in", 3600)) - 60
         )
@@ -385,6 +390,19 @@ class Gmail:
             )
             found.append(mail_item(raw))
         return found
+
+    async def can_trash(self) -> bool:
+        """Whether the sign-in allows moving mail to Trash (one from before
+        #302 doesn't, until the reader connects Gmail again)."""
+        async with httpx.AsyncClient(
+            transport=self._transport, timeout=TIMEOUT
+        ) as client:
+            await self._access(client)
+        return MODIFY_SCOPE in self._scopes
+
+    async def trash(self, message_id: str) -> None:
+        """Move one message to Trash (Gmail keeps it there for 30 days)."""
+        await self._call("POST", f"/messages/{message_id}/trash")
 
     async def send(
         self,

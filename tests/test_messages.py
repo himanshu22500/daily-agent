@@ -380,6 +380,7 @@ def test_connecting_gmail():
     query = parse_qs(urlsplit(url).query)
     assert query["access_type"] == ["offline"] and query["code_challenge"] == ["chal"]
     assert "gmail.send" in query["scope"][0] and "gmail.readonly" in query["scope"][0]
+    assert "gmail.modify" in query["scope"][0]  # finished job alerts to Trash
 
     def handler(request):
         form = parse_qs(request.content.decode())
