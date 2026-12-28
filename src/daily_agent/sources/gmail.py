@@ -7,7 +7,8 @@ Gmail API enabled. The command opens Google's consent page, catches the code
 on a loopback address (``127.0.0.1``, PKCE), and saves the refresh token in
 ``.env``. Scopes: read (``gmail.readonly``), send (``gmail.send``) and move to
 Trash (``gmail.modify``; only LinkedIn job alerts whose jobs are all dealt
-with, #302, and application confirmations already on the board, #304). It never deletes anything for good.
+with, #302, and application confirmations and rejections already on
+the board, #304). It never deletes anything for good.
 
 **Reading**: for the email addresses of the people in the app (and only
 those), messages from or to them since the last sync (the first sync looks

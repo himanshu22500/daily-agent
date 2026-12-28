@@ -998,7 +998,7 @@ def test_the_table_is_copied():
     assert "job_mail" in {t.name for t in store_tables()}
 
 
-# --- confirmations go to Trash (#304) -------------------------------------------------- #
+# --- confirmations and rejections go to Trash (#304) -------------------------------------------------- #
 class TidyGmail(FakeGmail):
     def __init__(self, found, labels=None, *, allowed=True, broken=False) -> None:
         super().__init__(found)
@@ -1033,7 +1033,7 @@ def tidy_sync(db, verdicts: dict, labels=None, *, trash=True, clock=None, **kw):
     return sync
 
 
-def test_only_sure_confirmations_on_the_board_go_to_trash(db):
+def test_only_sure_mail_on_the_board_goes_to_trash(db):
     jobs = JobSearch(db)
     live = add(jobs, {"name": "Zepto", "stage": APPLIED, "applied_on": "2026-11-29"})
     closed = add(jobs, {"name": "Swiggy", "stage": REJECTED})
@@ -1051,15 +1051,20 @@ def test_only_sure_confirmations_on_the_board_go_to_trash(db):
             "test": verdict(ASSESSMENT, live.id),
             "reply": verdict(RECRUITER_REPLY, live.id),
             "no": verdict(REJECTION, live.id),
+            "unsure no": verdict(REJECTION, live.id, confidence=LOW),
+            "no again": verdict(REJECTION, closed.id),
+            "no stranger": verdict(REJECTION, new_name="Initech"),
+            "offer": verdict(OFFER, live.id),
             "code": verdict(OTHER),
         },
         {"starred": {"INBOX", "STARRED"}, "gone": None},
     )
     report = run(sync, limit=20)
     assert report.errors == []
-    # Only the email that added Razorpay goes: "no" closed Zepto in this same
-    # pass, so "again" could be a new application (the next test has it open).
-    assert sync.gmail.trashed == ["new"]
+    # "new" added Razorpay, "no" closed Zepto and Swiggy was closed already.
+    # With Zepto closed in this same pass, "again" could be a new application
+    # (the next test has it open). Initech is only in its email.
+    assert sorted(sync.gmail.trashed) == ["new", "no", "no again"]
 
 
 def test_a_confirmation_of_an_application_already_there_goes_too(db):

@@ -39,10 +39,10 @@ Gmail is connected:
    company the email added removed (while nothing else has happened to it).
    Interview invites and offers also ping Telegram.
 
-5. **Tidy up** (``tidy``, #304). A sure confirmation that is on the board
-   goes to Gmail's Trash; every other kind stays, and so does one that is
-   starred, names a company that isn't there or was closed, or was undone. A
-   confirmation undone after it was moved comes back to the inbox.
+5. **Tidy up** (``tidy``, #304). A sure confirmation or rejection that is on
+   the board goes to Gmail's Trash. Every other kind stays, and so does one
+   that is starred, was undone, or isn't on the board (``_on_board``). An
+   email undone after it was moved comes back to the inbox.
 
 ``daily-agent jobs mail --dry-run`` shows what it would do with the real
 inbox without changing anything.
@@ -216,10 +216,11 @@ PENDING, WORKING, DONE, FAILED, SKIPPED = (
     "skipped",
 )
 ACTED, NOTED, UNDONE = "acted", "noted", "undone"
-# Why a confirmation changed nothing though the board already has it.
+# Why an email changed nothing though the board already has it.
 NOTHING_NEW, ALREADY_DONE = "nothing new", "already done"
 # What tidying up did with an email (#304); "" is not looked at yet.
 TRASHED, KEPT, RESTORED = "trashed", "kept", "restored"
+TIDY_KINDS = (CONFIRMATION, REJECTION)  # what may go to Trash
 TIDY_LOOKBACK = timedelta(days=30)
 TIDY_PER_RUN = 50
 
@@ -656,12 +657,13 @@ class JobMailStore:
             )
 
     def to_trash(self, *, since: datetime, limit: int) -> list[HandledMail]:
-        """Sure confirmations the board has, not looked at by ``tidy`` yet."""
+        """Sure confirmations and rejections about a company on the board
+        that ``tidy`` hasn't looked at yet."""
         with session_scope(self._engine) as session:
             rows = session.exec(
                 select(JobMailRow)
                 .where(JobMailRow.state == DONE)
-                .where(JobMailRow.kind == CONFIRMATION)
+                .where(JobMailRow.kind.in_(TIDY_KINDS))
                 .where(JobMailRow.confidence == HIGH)
                 .where(JobMailRow.result.in_((ACTED, NOTED)))
                 .where(JobMailRow.error.in_(("", NOTHING_NEW, ALREADY_DONE)))
@@ -1065,7 +1067,7 @@ class JobMailSync:
         clock: Callable[[], datetime] = now_utc,
         trash: bool = False,
     ) -> None:
-        self.trash = trash  # confirmations on the board go to Trash (#304)
+        self.trash = trash  # mail the board has goes to Trash (#304)
         self.store = JobMailStore(db_path)
         self.jobs = JobSearch(db_path)
         self.postings = JobPostings(db_path)
@@ -1113,8 +1115,8 @@ class JobMailSync:
 
     # --- tidying up (#304) --------------------------------------------------------- #
     async def tidy(self) -> int:
-        """Move confirmations the board has to Trash, and bring back the ones
-        undone since; how many were moved to Trash."""
+        """Move confirmations and rejections the board has to Trash, and
+        bring back the ones undone since; how many were moved to Trash."""
         if not self.trash:
             return 0
         back = self.store.to_restore()
@@ -1141,16 +1143,21 @@ class JobMailSync:
             self.store.set_trash(mail.id, TRASHED)
             moved += 1
         if moved:
-            _LOG.info("Moved %d confirmation email(s) to Trash", moved)
+            _LOG.info("Moved %d application email(s) to Trash", moved)
         return moved
 
     def _on_board(self, mail: HandledMail) -> bool:
-        """The board has this application: the email put it there, or its
-        company is in progress (one that was closed may be a new try)."""
+        """The board has what this email says: the email put it there; or,
+        for a rejection, the company is closed; or, for a confirmation, it is
+        in progress (one that was closed may be a new try)."""
         company = self.jobs.company(mail.company_id)
         if company is None:
             return False
-        return mail.acted or (company.active and company.stage != WISHLIST)
+        if mail.acted:
+            return True
+        if mail.kind == REJECTION:
+            return company.stage in CLOSED
+        return company.active and company.stage != WISHLIST
 
     # --- scanning ---------------------------------------------------------------- #
     def queries(self) -> list[str]:
