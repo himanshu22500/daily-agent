@@ -374,24 +374,50 @@ def test_the_funnel_counts_each_source_by_the_furthest_stage_reached(jobs):
     assert len(one) == 1 and alone is None
 
 
-def test_the_board_has_a_column_per_live_stage_and_folds_the_closed(jobs):
+def _on(board) -> dict[str, list[str]]:
+    return {
+        stage: [k.company.name for k in cards]
+        for stage, _, cards in [*board.columns, *board.closed]
+    }
+
+
+def test_the_board_has_only_companies_past_the_application(jobs):
     jobs.save_company({"name": "Zepto", "applied_on": "2026-11-01"})
+    jobs.save_company({"name": "Hotstar", "stage": WISHLIST})
     jobs.save_company({"name": "Blinkit", "stage": INTERVIEWING})
-    jobs.save_company({"name": "Swiggy", "stage": REJECTED})
+    jobs.save_company({"name": "Swiggy", "stage": REJECTED})  # no interview
+    late = jobs.save_company({"name": "Mudrex", "stage": INTERVIEWING})
+    jobs.set_stage(late.id, REJECTED)
     board = build_board(jobs, TODAY)
-    assert [(s, [k.company.name for k in cards]) for s, _, cards in board.columns] == [
-        ("wishlist", []),
-        ("applied", ["Zepto"]),
-        ("screening", []),
-        ("interviewing", ["Blinkit"]),
-        ("offer", []),
-    ]
-    assert [(s, len(cards)) for s, _, cards in board.closed] == [
-        ("rejected", 1),
-        ("withdrawn", 0),
-    ]
-    assert board.closed_count == 1
-    assert [k.company.name for k in board.silent] == ["Zepto"]
+    assert _on(board) == {
+        "screening": [],
+        "interviewing": ["Blinkit"],
+        "offer": [],
+        "rejected": ["Mudrex"],
+        "withdrawn": [],
+    }
+    assert (board.live_count, board.closed_count) == (1, 1)
+    assert (board.applied, board.wishlist) == (1, 1)
+    # The funnel still counts every application.
+    assert sum(row.applied for row in board.funnel) == 4
+
+
+@pytest.mark.parametrize(
+    ("outcome", "shown"),
+    [
+        ("upcoming", True),
+        ("waiting", True),
+        ("passed", True),
+        ("failed", False),
+        ("cancelled", False),
+    ],
+)
+def test_a_test_or_screening_puts_an_application_on_the_board(jobs, outcome, shown):
+    zepto = jobs.save_company({"name": "Zepto", "stage": APPLIED})
+    jobs.save_round(zepto.id, {"kind": "online", "outcome": outcome})
+    board = build_board(jobs, TODAY)
+    assert _on(board)["screening"] == (["Zepto"] if shown else [])
+    assert board.applied == (0 if shown else 1)
 
 
 # --- pages ------------------------------------------------------------------ #
@@ -424,8 +450,11 @@ def test_the_board_shows_each_application_and_moves_it(client, db):
             "next_on": "2020-01-01",
         }
     )
+    jobs.save_round(zepto.id, {"kind": "online", "title": "AI screening"})
     blinkit = jobs.save_company({"name": "Blinkit", "stage": INTERVIEWING})
-    jobs.save_company({"name": "Swiggy", "stage": REJECTED})
+    swiggy = jobs.save_company({"name": "Swiggy", "stage": INTERVIEWING})
+    jobs.set_stage(swiggy.id, REJECTED)
+    quiet = jobs.save_company({"name": "Hotstar", "stage": APPLIED})
 
     page = client.get("/companies").text
     assert 'class="board"' in page and 'class="view-toggle"' in page
@@ -435,10 +464,14 @@ def test_the_board_shows_each_application_and_moves_it(client, db):
     assert 'class="co-next app-next is-due">Ping the recruiter' in page
     assert "Added to Interviewing" in page  # last activity
     assert "<summary>Closed" in page and "Swiggy" in page
-    # Phones: stage tabs, Applied open first.
-    assert 'class="board-col stage-applied is-current"' in page
+    assert 'class="app-round">AI screening<' in page  # why it's in Screening
+    assert f'id="co-{quiet.id}"' not in page
+    assert "1 applied with nothing scheduled" in page and "See all companies" in page
+    # Phones: stage tabs, the first with a company open.
+    assert 'class="board-col stage-screening is-current"' in page
+    assert "stage-applied is-current" not in client.get("/companies?stage=applied").text
     assert 'href="/companies?stage=interviewing"' in page
-    assert "Funnel by source" in page and "1 silent" in page
+    assert "Funnel by source" not in page  # on the list
     tab = client.get("/companies?stage=interviewing").text
     assert 'class="board-col stage-interviewing is-current"' in tab
     assert 'name="next" value="/companies?stage=interviewing"' in tab
@@ -456,6 +489,13 @@ def test_the_board_shows_each_application_and_moves_it(client, db):
         data={"do": "stage", "stage": OFFER, "next": "//evil.example"},
     )
     assert evil.headers["location"] == f"/#co-{blinkit.id}"
+
+
+def test_a_board_without_interviews_says_so(client, db):
+    JobSearch(db).save_company({"name": "Zepto", "stage": APPLIED})
+    page = client.get("/companies").text
+    assert "No interviews yet" in page and 'class="board"' not in page
+    assert "1 applied with nothing scheduled" in page
 
 
 def test_the_list_view_is_still_there(client, db):
@@ -484,7 +524,8 @@ def test_the_company_page_shows_its_timeline(client, db):
     assert "undone" in page
     legacy(jobs, "old", "Old")
     assert "Nothing logged yet" in client.get("/companies/old").text
-    assert "Updated " in client.get("/companies").text  # its board card
+    jobs.save_round("old", {"kind": "online"})  # so it's on the board
+    assert "Updated " in client.get("/companies").text  # its card
 
 
 def test_today_lists_silent_applications_and_drafts_a_follow_up(client, db):
@@ -508,3 +549,11 @@ def test_today_lists_silent_applications_and_drafts_a_follow_up(client, db):
     assert (note.kind, note.by) == (NOTE, YOU)
     # Asked: it leaves the list until another stretch of silence.
     assert "Silent applications" not in client.get("/").text
+
+
+def test_silent_applications_are_off_by_default(jobs):
+    from daily_agent.config import Settings
+
+    jobs.save_company({"name": "Zepto", "applied_on": "2026-01-01"})
+    days = Settings(_env_file=None).stale_application_days
+    assert days == 0 and silent_applications(jobs, TODAY, stale_days=days) == []

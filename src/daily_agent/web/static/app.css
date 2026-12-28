@@ -1989,6 +1989,8 @@ html.reading .ai-fab { display: none; }
 .silent-mark { display: inline-block; margin: 6px 0 0; padding: 1px 8px; border-radius: 8px; background: color-mix(in srgb, var(--shaky) 16%, var(--surface)); color: var(--shaky); font-size: 0.78rem; font-weight: 700; }
 .app-move { margin: 8px 0 0; }
 .app-move .stage-select { min-height: 30px; padding: 2px 8px; font-size: 0.8rem; }
+.app-round { margin: 6px 0 0; font-size: 0.9rem; font-weight: 600; }
+.board-rest { margin: 12px 0 0; }
 .board-closed { margin: 12px 0 16px; padding: 0 12px; border: 1px solid var(--card-line); border-radius: 16px; background: var(--card); }
 .board-closed > summary { display: flex; align-items: center; gap: 8px; min-height: 46px; font-weight: 600; cursor: pointer; }
 .board-closed section { padding: 0 0 12px; opacity: 0.8; }

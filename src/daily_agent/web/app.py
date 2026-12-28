@@ -63,8 +63,6 @@ from ..feed.job_board import card as application_card
 from ..feed.job_mail import JobMailStore
 from ..feed.job_mail import undo as undo_mail
 from ..feed.job_search import (
-    ACTIVE,
-    APPLIED,
     CLOSE_REASONS,
     NOTE,
     OUTCOMES,
@@ -1001,16 +999,17 @@ def create_app(
         )
 
     def _companies_page(request, *, error="", form=None, status=200):
-        """The pipeline as a board (one column per stage; a phone shows one
-        stage at a time, picked with ``stage``), or as the list (#193)."""
+        """The companies you're interviewing with as a board (a phone shows one
+        stage at a time, picked with ``stage``), or every company as the list
+        (#193, #306)."""
         companies = jobs.companies()
         params = request.query_params
         view = "list" if params.get("view") == "list" else "board"
         board = build_board(jobs, today(), zone=zone, stale_days=stale_application_days)
         counts = {stage: len(cards) for stage, _, cards in board.columns}
         tab = params.get("stage", "")
-        if tab not in ACTIVE:
-            tab = next((s for s in (APPLIED, *ACTIVE) if counts.get(s)), APPLIED)
+        if tab not in counts:  # the first stage with a company in it
+            tab = next((s for s in counts if counts[s]), next(iter(counts)))
         here = "/companies?" + urlencode(
             {"view": "list"} if view == "list" else {"stage": tab}
         )

@@ -10,7 +10,7 @@ every page on a wide screen:
   with the people you know there;
 - practice: today's DSA problem (and whether its code passes), today's system
   design card, and how many cards per track are waiting;
-- the pipeline at a glance (companies per live stage) and the days left to
+- interviews at a glance (companies on the board, per column, #306) and the days left to
   the interview date, when one is set;
 - what email changed in the last 48 hours (#196), each with an Undo.
 """
@@ -24,10 +24,10 @@ from .code_practice import Attempt, CodePractice
 from .design_daily import SOURCE_ID as DESIGN_SOURCE
 from .dsa_daily import DAILY_SOURCE as DSA_SOURCE
 from .follow_ups import Waiting, waiting_on_reply
-from .job_board import STALE_DAYS, Card, silent_applications
+from .job_board import STALE_DAYS, Card, build_board, silent_applications
 from .job_mail import JobMailStore, MailUpdate, recent_updates
 from .messages import MessageStore
-from .job_search import ACTIVE, STAGES, Company, JobSearch, Person, RoundAhead
+from .job_search import Company, JobSearch, Person, RoundAhead
 from .web_feed import WebFeed
 
 
@@ -101,9 +101,9 @@ def build_today(
         ],
         due=feed.prep_due(),
         pipeline=[
-            (stage, STAGES[stage], n)
-            for stage in ACTIVE
-            if (n := sum(1 for c in companies if c.stage == stage))
+            (stage, name, len(cards))
+            for stage, name, cards in build_board(jobs, today).columns
+            if cards
         ],
         days_left=(interview_on - today).days
         if interview_on and interview_on >= today
