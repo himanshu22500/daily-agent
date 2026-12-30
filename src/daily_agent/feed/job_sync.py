@@ -23,7 +23,8 @@ its own loop (``JobLoops.jobs``, #259) where ``claude -p`` is available:
    posting is put back without counting the attempt.
 3. **Approve** (#258). A match scored at least ``auto_approve`` (0 = off) is
    approved automatically (``JobPostings.auto_approve``): straight to Ready to
-   apply with its picked resume; never a company on the skip list.
+   apply with its picked resume; never a company on the skip list, nor a post
+   whose text couldn't be read (#308: the reader decides on those).
 """
 
 from __future__ import annotations

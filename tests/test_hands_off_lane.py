@@ -74,6 +74,35 @@ def test_auto_approve_takes_good_matches_only(db):
     assert store.auto_approve(min_score=0) == []  # 0 is off
 
 
+def test_a_post_with_no_text_waits_for_the_reader(db):
+    """Its score is a guess from the title (#308): never approved by itself,
+    and skipped only when the title alone is a misfit."""
+    store = JobPostings(db)
+
+    def scored(n, score, text):
+        posting = store.add(job(n, title=f"Role {n}", description=text), now=NOW)
+        return store.score(posting.id, score, ["a"], [], min_score=75, now=NOW)
+
+    high = scored(1, 90, "")
+    middling = scored(2, 60, " \n ")
+    misfit = scored(3, 49, "")
+    read_low = scored(4, 74, "Python and Postgres")
+    read_good = scored(5, 75, "Python and Postgres")
+    assert [high.state, middling.state] == [SCORED, SCORED]
+    assert misfit.state == SKIPPED and "minimum of 50" in misfit.skip_reason
+    assert read_low.state == SKIPPED and "minimum of 75" in read_low.skip_reason
+    assert [p.id for p in store.auto_approve(min_score=75, now=NOW)] == [read_good.id]
+    assert store.get(high.id).state == SCORED
+    # The reader can still approve it.
+    assert store.approve(high.id, now=NOW).state == READY
+
+
+def test_a_lower_minimum_still_holds_for_a_post_with_no_text(db):
+    store = JobPostings(db)
+    posting = store.add(job(1, description=""), now=NOW)
+    assert store.score(posting.id, 45, ["a"], [], min_score=40, now=NOW).state == SCORED
+
+
 def test_a_job_the_reader_skipped_is_never_approved_again(db):
     store = JobPostings(db)
     posting = _scored(db, 1, 90)

@@ -1,5 +1,18 @@
 # Decisions
 
+## 2026-12-30 — A job post with no text is never applied to by itself (#308)
+
+LinkedIn often refuses the logged-out job page, so a job from an alert email can
+have no description. Claude then scores it on the title alone, and the
+maintainer saw many irrelevant jobs approved that way. Now a post with no text
+is never approved automatically, whatever its score. It waits under Matches for
+the maintainer, or is skipped when it scores below 50, the matcher's "not a fit"
+band, which a title and a city are enough to show.
+
+On the same day the maintainer raised both cutoffs to 75 on their install and
+set the job profile to accept posts asking for up to 4 years. The defaults (60
+and 70) didn't change.
+
 ## 2026-12-28 — Application confirmations and rejections go to Trash (#304)
 
 The maintainer asked for these too. A confirmation or rejection email moves to

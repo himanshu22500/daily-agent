@@ -11,11 +11,15 @@ Part of the job-hunt autopilot: **find → match → approve → apply → track
 - **Match.** On the Mac, ``JobSync`` (``feed/job_sync.py``) claims new
   postings (``claim_for_scoring``) and has Claude score them against the job
   profile and the resume (``score``). A score below the reader's minimum
-  skips the job (it stays visible under Skipped).
+  skips the job (it stays visible under Skipped). A post whose text couldn't
+  be read is scored on little more than its title, so it's skipped only when
+  the title alone is a misfit (below ``NO_TEXT_MIN``); else the reader
+  decides (#308).
 - **Approve.** The reader approves or skips each match on ``/jobs``. Nothing
   is ever submitted without an approval. A match scored at least
   ``DAILY_AGENT_JOB_AUTO_APPROVE_SCORE`` is approved automatically
-  (``auto_approve``, #258), and marked so on the page. Approving moves the
+  (``auto_approve``, #258), and marked so on the page; never a post with no
+  text (#308). Approving moves the
   job straight to ``ready`` ("Ready to apply") with the resume picked for
   its language (#283; resumes aren't tailored per job any more).
 - **Resume** (#232). ``reopen_resume`` moves a ready job back to
@@ -149,6 +153,9 @@ _SOURCE_NAME = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,59}$")
 # many times before it's left unscored (it still shows, and can be approved).
 CLAIM_TTL = timedelta(minutes=20)
 MAX_SCORE_ATTEMPTS = 3
+# A post with no text is skipped only when it scores below this: the matcher's
+# "not a fit" band, which its title and city alone can show (#308).
+NO_TEXT_MIN = 50
 
 MAX_SHORT, MAX_URL, MAX_ID = 200, 2000, 300
 MAX_DESCRIPTION = 50_000
@@ -777,7 +784,8 @@ class JobPostings:
     ) -> Posting:
         """Record Claude's fit score (0-100), its one-line ``verdict``, its
         reasons and concerns, and the resume it picked (#215). A new (or already scored) posting becomes
-        ``scored``, or ``skipped`` when the score is below ``min_score``; a
+        ``scored``, or ``skipped`` when the score is below ``min_score`` (or
+        ``NO_TEXT_MIN`` if that's lower and the post has no text, #308); a
         posting the reader already moved keeps its state."""
         value = max(0, min(100, int(score)))
         stamp = _iso(_now(now))
@@ -796,10 +804,12 @@ class JobPostings:
                     score_error="",
                     updated_at=stamp,
                 )
-                .returning(PostingRow.id)
+                .returning(PostingRow.id, PostingRow.description)
             ).first()
             if got is None:
                 raise KeyError(posting_id)
+            if not (got.description or "").strip():
+                min_score = min(min_score, NO_TEXT_MIN)
             low = value < min_score
             session.execute(
                 update(PostingRow)
@@ -897,7 +907,8 @@ class JobPostings:
     ) -> list[Posting]:
         """Approve each match scored at least ``min_score`` as if the reader
         had (#258): ``ready``, stamped ``auto_approved``. Never a company
-        ``skips`` names, or one approved automatically before (the reader
+        ``skips`` names, a post with no text (its score is a guess from the
+        title, #308), or one approved automatically before (the reader
         skipped it and un-skipped it: theirs now). ``min_score`` 0 is off.
         Returns the jobs approved."""
         if min_score <= 0:
@@ -920,6 +931,8 @@ class JobPostings:
         approved = []
         for posting in candidates:
             if skips and skips(posting.company):
+                continue
+            if not posting.description.strip():
                 continue
             with session_scope(self._engine) as session:
                 got = session.execute(
